@@ -1,7 +1,7 @@
 require('dotenv').config();
 
 // Accounts and chat history use the local SQLite database. Cloud model access
-// remains optional; local inference works without cloud credentials.
+// is optional; the server runs without cloud credentials.
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
 
@@ -19,7 +19,7 @@ function logStartupStatus(databaseConfigured) {
     console.log('[startup] Cloud chat: available');
   } else {
     console.log(`[startup] Cloud chat: unavailable — ${cloud.reason}`);
-    console.log('[startup] Messages to /api/chat will answer with a clear error instead of failing; Initium Local is unaffected.');
+    console.log('[startup] Messages to /api/chat will answer with a clear error instead of failing.');
   }
 }
 

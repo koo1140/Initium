@@ -19,7 +19,9 @@ async function attachSession(req, res, next) {
 
   try {
     const result = await db.execute({
-      sql: `SELECT users.id, users.username, users.profile_image, users.account_type, sessions.expires_at
+      // The profile image can be up to ~1.4 MB of base64. It is fetched
+      // only by /api/auth/me, not on every authenticated request.
+      sql: `SELECT users.id, users.username, users.account_type, sessions.expires_at
             FROM sessions
             JOIN users ON users.id = sessions.user_id
             WHERE sessions.id = ?`,
@@ -34,7 +36,7 @@ async function attachSession(req, res, next) {
       return next();
     }
 
-    req.user = { id: row.id, username: row.username, profileImage: row.profile_image || null, accountType: row.account_type || 'Standard basic' };
+    req.user = { id: row.id, username: row.username, accountType: row.account_type || 'Standard basic' };
     req.sessionId = sessionId;
     next();
   } catch (error) {

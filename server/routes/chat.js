@@ -6,8 +6,6 @@ const { chatLimiter, enhanceLimiter } = require('../middleware/rateLimit');
 const router = express.Router();
 
 router.post('/message', requireAuth, chatLimiter, chatController.sendMessage);
-router.post('/local/start', requireAuth, chatLimiter, chatController.startLocalMessage);
-router.post('/local/finish', requireAuth, chatLimiter, chatController.finishLocalMessage);
 router.post('/enhance', requireAuth, enhanceLimiter, chatController.enhanceReply);
 router.post('/operations', requireAuth, chatController.updateOperations);
 router.get('/usage', requireAuth, chatController.getUsage);

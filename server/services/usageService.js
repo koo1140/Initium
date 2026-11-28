@@ -7,7 +7,7 @@ function estimateTokens(value) {
 }
 
 async function addUsage(userId, model, inputTokens, outputTokens) {
-  const modelKey = model === 'local' ? 'local' : 'cloud';
+  const modelKey = 'cloud';
   const input = Math.max(0, Math.round(Number(inputTokens) || 0));
   const output = Math.max(0, Math.round(Number(outputTokens) || 0));
   if (!input && !output) return;
@@ -30,15 +30,17 @@ async function getUsage(userId) {
   });
   const usage = {
     cloud: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
-    local: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
   };
   let updatedAt = null;
 
   result.rows.forEach((row) => {
-    const model = row.model === 'local' ? 'local' : 'cloud';
+    // Rows written before Local mode was removed are folded into the
+    // cloud total so no historical usage silently disappears.
     const inputTokens = Math.max(0, Number(row.input_tokens) || 0);
     const outputTokens = Math.max(0, Number(row.output_tokens) || 0);
-    usage[model] = { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens };
+    usage.cloud.inputTokens += inputTokens;
+    usage.cloud.outputTokens += outputTokens;
+    usage.cloud.totalTokens += inputTokens + outputTokens;
     if (!updatedAt || row.updated_at > updatedAt) updatedAt = row.updated_at;
   });
 

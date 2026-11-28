@@ -1,0 +1,6829 @@
+(function () {
+      var form = document.getElementById('chat-form');
+      var input = document.getElementById('chat-input');
+      var messages = document.getElementById('chat-messages');
+      var empty = document.getElementById('chat-empty');
+      var chatLoading = document.getElementById('chat-loading');
+      var chatWrap = document.querySelector('.chat-wrap');
+      var chatInputArea = document.getElementById('chat-input-area');
+      var questionDock = document.getElementById('question-dock');
+      var queueBar = document.getElementById('queue-bar');
+      var queueList = document.getElementById('queue-list');
+      var queueCount = document.getElementById('queue-count');
+      var queueToggle = document.getElementById('queue-toggle');
+      var queueEdit = document.getElementById('queue-edit');
+      var queueForget = document.getElementById('queue-forget');
+
+      var sidebar = document.getElementById('chat-sidebar');
+      var chatMain = document.querySelector('.chat-main');
+      var sidebarToggle = document.getElementById('sidebar-toggle');
+      var sidebarToggleMobile = document.getElementById('sidebar-toggle-mobile');
+      var sidebarBackdrop = document.getElementById('chat-sidebar-backdrop');
+      var historyList = document.getElementById('history-list');
+      var historyEmpty = document.getElementById('history-empty');
+
+      // One viewport-clamped tooltip covers both static and JS-created controls.
+      var chatTooltip = document.createElement('div');
+      chatTooltip.className = 'chat-tooltip';
+      chatTooltip.setAttribute('role', 'tooltip');
+      chatTooltip.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(chatTooltip);
+      var tooltipTarget = null;
+      var tooltipSelector = 'button, a[href], [role="button"], summary, input:not([type="hidden"]), textarea, select';
+
+      function tooltipLabel(target) {
+        var label = target.getAttribute('data-tooltip') || target.getAttribute('title') || target.getAttribute('aria-label');
+        if (!label && target.hasAttribute('aria-labelledby')) {
+          label = target.getAttribute('aria-labelledby').split(/\s+/).map(function (id) {
+            var labelled = document.getElementById(id);
+            return labelled ? labelled.textContent : '';
+          }).join(' ');
+        }
+        if (!label && (target.matches('input, textarea, select'))) {
+          label = target.getAttribute('placeholder') || target.getAttribute('name');
+        }
+        if (!label) label = target.innerText || target.textContent || '';
+        label = String(label).replace(/\s+/g, ' ').trim();
+        if (!label || label.length > 120 || target.disabled || target.getAttribute('aria-hidden') === 'true') return '';
+        if (target.hasAttribute('title')) {
+          target.setAttribute('data-tooltip', target.getAttribute('title'));
+          target.removeAttribute('title');
+        }
+        return label;
+      }
+
+      function hideChatTooltip() {
+        tooltipTarget = null;
+        chatTooltip.classList.remove('is-visible');
+        chatTooltip.setAttribute('aria-hidden', 'true');
+      }
+
+      function showChatTooltip(target) {
+        if (window.innerWidth <= 860 || window.matchMedia('(pointer: coarse)').matches) return hideChatTooltip();
+        if (!(target instanceof Element) || !target.matches(tooltipSelector) || !target.getClientRects().length) return hideChatTooltip();
+        var label = tooltipLabel(target);
+        if (!label) return hideChatTooltip();
+        tooltipTarget = target;
+        chatTooltip.textContent = label;
+        chatTooltip.classList.add('is-visible');
+        chatTooltip.setAttribute('aria-hidden', 'false');
+        var rect = target.getBoundingClientRect();
+        var tipRect = chatTooltip.getBoundingClientRect();
+        var gutter = 10;
+        var left = Math.max(gutter, Math.min(window.innerWidth - tipRect.width - gutter, rect.left + (rect.width - tipRect.width) / 2));
+        var gap = 8;
+        var roomAbove = rect.top - gutter;
+        var roomBelow = window.innerHeight - rect.bottom - gutter;
+        var placeAbove = roomAbove >= tipRect.height + gap || roomAbove >= roomBelow;
+        var top = placeAbove ? rect.top - tipRect.height - gap : rect.bottom + gap;
+        top = Math.max(gutter, Math.min(window.innerHeight - tipRect.height - gutter, top));
+        chatTooltip.style.left = left + 'px';
+        chatTooltip.style.top = top + 'px';
+      }
+
+      document.addEventListener('pointerover', function (event) {
+        if (event.pointerType === 'touch') return;
+        var target = event.target.closest && event.target.closest(tooltipSelector);
+        if (target && target !== tooltipTarget) showChatTooltip(target);
+      });
+      document.addEventListener('pointerout', function (event) {
+        if (!tooltipTarget || (event.relatedTarget && tooltipTarget.contains(event.relatedTarget))) return;
+        if (event.target === tooltipTarget || tooltipTarget.contains(event.target)) hideChatTooltip();
+      });
+      document.addEventListener('focusin', function (event) {
+        var target = event.target.closest && event.target.closest('button, a[href], [role="button"], summary');
+        if (target) showChatTooltip(target);
+      });
+      document.addEventListener('focusout', function (event) {
+        if (tooltipTarget && (event.target === tooltipTarget || tooltipTarget.contains(event.target))) hideChatTooltip();
+      });
+      document.addEventListener('input', function (event) {
+        if (tooltipTarget === event.target) hideChatTooltip();
+      });
+      document.addEventListener('scroll', hideChatTooltip, true);
+      window.addEventListener('resize', hideChatTooltip);
+
+      function syncSidebarToggle(button, open, label) {
+        if (!button) return;
+        button.classList.toggle('is-collapsed', !open);
+        button.setAttribute('aria-label', label);
+        button.setAttribute('data-tooltip', label);
+      }
+
+      function sidebarIsMobileLayout() {
+        return window.matchMedia('(max-width: 860px)').matches;
+      }
+
+      // ---------- The remembered sidebar state ----------
+      // The desktop column keeps its state across a reload: the choice is
+      // written to localStorage on every open/close and read back on load,
+      // so a refresh does not throw the layout away. The phone drawer is
+      // NOT part of this - it is a transient overlay and always starts
+      // closed. The key is the same one the small script right after the
+      // sidebar element reads (it has to run before the first paint).
+      var SIDEBAR_COLLAPSED_STORAGE_KEY = 'initium-sidebar-collapsed';
+
+      function readSidebarCollapsedPref() {
+        try {
+          return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1';
+        } catch (error) {
+          return false;
+        }
+      }
+
+      function writeSidebarCollapsedPref(collapsed) {
+        try {
+          localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+        } catch (error) {
+          // Storage disabled/full (private mode) - best-effort only: the
+          // sidebar still toggles, it just does not survive a reload.
+        }
+      }
+
+      // Put the remembered state back on the column. The drawer owns
+      // .is-collapsed while it is open (it drops the class so the sheet can
+      // take the full width of the phone), so the desktop choice is
+      // re-applied whenever the layout changes.
+      function applySidebarCollapsedPref() {
+        if (!sidebar) return;
+        if (sidebarIsMobileLayout()) {
+          sidebar.classList.remove('is-collapsed');
+          return;
+        }
+        sidebar.classList.toggle('is-collapsed', readSidebarCollapsedPref());
+      }
+
+      // The top-bar toggle drives two different states: on mobile the drawer
+      // is keyed on .is-open, on desktop the sidebar is keyed on .is-collapsed
+      // and starts expanded. Read whichever applies to the current layout so
+      // the label always names the action the next click performs.
+      function syncTopSidebarToggle() {
+        if (!sidebarToggleMobile) return;
+        var open = sidebarIsMobileLayout()
+          ? sidebar.classList.contains('is-open')
+          : !sidebar.classList.contains('is-collapsed');
+        syncSidebarToggle(sidebarToggleMobile, open, open ? 'Close sidebar' : 'Open sidebar');
+      }
+
+      function syncSidebarOpenState(open) {
+        syncSidebarToggle(sidebarToggle, open, open ? 'Collapse sidebar' : 'Expand sidebar');
+        syncTopSidebarToggle();
+        // Only the desktop column is remembered, and only the desktop
+        // toggles reach this function - the drawer never does.
+        if (!sidebarIsMobileLayout()) writeSidebarCollapsedPref(!open);
+      }
+
+      if (sidebarToggle) {
+        sidebarToggle.addEventListener('click', function () {
+          sidebar.classList.toggle('is-collapsed');
+          syncSidebarOpenState(!sidebar.classList.contains('is-collapsed'));
+        });
+      }
+
+      /* ---------- Overlay layers ----------
+         The mobile drawer, the chat options popup, the rename/delete dialog
+         and the settings panel are all overlays: they float above the chat
+         and they are dismissed the same way - a tap outside, Escape, or the
+         Android Back gesture. Handling that per overlay is what let the Back
+         gesture drift: every overlay pushed its own history entry and none
+         of them knew about the others, so a Back press could land on a page
+         entry and navigate the page away instead of closing the overlay.
+
+         The stack below owns it instead. ONE history entry stands for the
+         whole stack, and it always carries the token of the TOP layer:
+
+           - a Back press pops that entry, the top layer closes and the
+             entry is re-pushed for the layer underneath, so Back unwinds one
+             overlay at a time and never touches the page URL;
+           - a page navigation (a conversation, a new chat) replaces the
+             overlay entry instead of stacking on top of it, so an overlay
+             never leaves a step behind in the history.
+
+         The shield is the other half: while a layer is open a transparent
+         full-screen sheet sits just below the top layer and over everything
+         else, so a tap on the dim area is swallowed by the overlay instead
+         of reaching the chat behind it. */
+      var overlayLayers = [];
+      var overlayTokenSeq = 0;
+      /* The state of the history step the stack owns:
+         'none'  - the current entry is a plain page entry;
+         'live'  - the current entry is the overlay's own step, so a Back
+                   press pops it instead of the page;
+         'stale' - the step is dead (every layer closed) but still current:
+                   the next URL update replaces it, or it is popped. */
+      var overlayEntryState = 'none';
+      var overlayEntryToken = null;
+      // The last popstate closed an overlay - it was not a page navigation.
+      var overlayPopConsumed = false;
+      var overlayBackTimer = null;
+
+      function overlayToken() {
+        overlayTokenSeq += 1;
+        return 'overlay-' + overlayTokenSeq;
+      }
+
+      function overlayShield() {
+        var shield = document.getElementById('overlay-shield');
+        if (!shield) {
+          shield = document.createElement('div');
+          shield.id = 'overlay-shield';
+          shield.className = 'overlay-shield';
+          shield.setAttribute('aria-hidden', 'true');
+          document.body.appendChild(shield);
+        }
+        return shield;
+      }
+
+      function syncOverlayShield() {
+        var shield = overlayShield();
+        var top = overlayLayers[overlayLayers.length - 1];
+        if (!top || top.id === 'settings') {
+          // Settings is a view of the chat column: the sidebar must stay
+          // clickable beside it, so it does not put a page-wide shield up.
+          shield.classList.remove('is-visible');
+          return;
+        }
+        // One step below the top layer: the sheet covers the page and every
+        // layer under it, and leaves the top layer itself clickable.
+        shield.style.zIndex = String(top.z - 1);
+        shield.classList.add('is-visible');
+      }
+
+      function overlayPushEntry() {
+        overlayEntryToken = overlayToken();
+        window.history.pushState({ initiumOverlay: overlayEntryToken }, '');
+        overlayEntryState = 'live';
+      }
+
+      function overlayReplaceEntry() {
+        overlayEntryToken = overlayToken();
+        window.history.replaceState({ initiumOverlay: overlayEntryToken }, '');
+        overlayEntryState = 'live';
+      }
+
+      function openOverlayLayer(layer) {
+        // layer: { id, z, close }
+        for (var i = 0; i < overlayLayers.length; i++) {
+          if (overlayLayers[i].id === layer.id) return;
+        }
+        // A layer opening in the same tick as a closing one takes over the
+        // step instead of racing it: the pending pop is called off.
+        cancelOverlayBack();
+        overlayLayers.push(layer);
+        if (overlayEntryState === 'none') {
+          overlayPushEntry();
+        } else {
+          // The stack already owns a step: aim it at the new top layer
+          // rather than pushing a second step on top of it. A dead step is
+          // reused too, so a closed overlay never leaves a step behind.
+          overlayReplaceEntry();
+        }
+        syncOverlayShield();
+      }
+
+      function closeOverlayLayer(id) {
+        var index = -1;
+        for (var i = 0; i < overlayLayers.length; i++) {
+          if (overlayLayers[i].id === id) { index = i; break; }
+        }
+        if (index === -1) return;
+        var layer = overlayLayers[index];
+        overlayLayers.splice(index, 1);
+        if (layer.close) layer.close();
+        if (!overlayLayers.length) {
+          // The stack is empty, so the step it owns is dead now. The next
+          // URL update (a conversation, a new chat) replaces it; if none
+          // follows, the scheduled pop removes it the way the Back gesture
+          // would.
+          if (overlayEntryState === 'live') {
+            overlayEntryState = 'stale';
+            scheduleOverlayBack();
+          }
+        } else if (overlayEntryState === 'live') {
+          overlayReplaceEntry();
+        }
+        syncOverlayShield();
+      }
+
+      function popTopOverlayLayer() {
+        var layer = overlayLayers.pop();
+        if (layer && layer.close) layer.close();
+        /* The shield sits one step below the top layer, so it has to follow
+           the stack down with it. Without this the sheet keeps the z-index of
+           the layer that was just popped (599 for the settings panel, 699 for
+           a rename prompt) and stays stretched over the whole page: the
+           drawer, the chat and every control under it become untappable and
+           unswipeable, which is what the Android Back gesture used to
+           leave behind. */
+        syncOverlayShield();
+      }
+
+      // True when the named layer is the one on top of the stack. A layer
+      // below another one does not own the taps: they belong to the layer
+      // above it.
+      function isTopOverlayLayer(id) {
+        var top = overlayLayers[overlayLayers.length - 1];
+        return !!top && top.id === id;
+      }
+
+      function scheduleOverlayBack() {
+        if (overlayBackTimer) return;
+        overlayBackTimer = setTimeout(function () {
+          overlayBackTimer = null;
+          // Something else claimed the step in the meantime (a layer opened
+          // on top of it, or a URL update replaced it): it must not be
+          // popped now.
+          if (overlayEntryState !== 'stale' || overlayLayers.length) return;
+          var current = window.history.state;
+          if (!current || current.initiumOverlay !== overlayEntryToken) return;
+          window.history.back();
+        }, 0);
+      }
+
+      function cancelOverlayBack() {
+        if (!overlayBackTimer) return;
+        clearTimeout(overlayBackTimer);
+        overlayBackTimer = null;
+      }
+
+      overlayShield().addEventListener('click', function () {
+        // A tap that landed on the shield (the dim area around a layer that
+        // does not cover the screen itself) closes the top layer only: the
+        // layers below keep their own Back step.
+        var top = overlayLayers[overlayLayers.length - 1];
+        if (top) closeOverlayLayer(top.id);
+      });
+
+      window.addEventListener('popstate', function (event) {
+        overlayPopConsumed = false;
+        var state = event.state || {};
+        if (state.initiumOverlay) {
+          // Landed ON an overlay step: a forward traversal back into the
+          // overlay. The layers are still open and the page did not move.
+          if (!overlayLayers.length) {
+            // Nothing is open any more, so the step is dead: it must not sit
+            // in the history claiming an overlay, or the next Back press
+            // would be read as a navigation and take the chat away.
+            window.history.replaceState({ conversationId: state.conversationId }, '');
+          }
+          overlayPopConsumed = true;
+          return;
+        }
+        if (overlayEntryState === 'live') {
+          // The Back gesture popped the overlay's own step. Close the top
+          // layer and give the step to the layer underneath, so the next
+          // Back press closes that one instead of navigating the page away.
+          overlayEntryState = 'none';
+          overlayEntryToken = null;
+          popTopOverlayLayer();
+          if (overlayLayers.length) overlayPushEntry();
+          overlayPopConsumed = true;
+          return;
+        }
+        if (overlayEntryState === 'stale') {
+          // The dead step was popped (by the scheduled pop or by the user):
+          // the page is where it was, so this is not a navigation.
+          overlayEntryState = 'none';
+          overlayEntryToken = null;
+          overlayPopConsumed = true;
+          return;
+        }
+        // A plain navigation. An overlay that is still open has lost its
+        // step (a URL update consumed it), so it cannot survive the move.
+        if (overlayLayers.length) {
+          while (overlayLayers.length) popTopOverlayLayer();
+          overlayPopConsumed = true;
+        }
+      });
+
+      /* The mobile drawer is one of the overlay layers: it owns a history
+         step, so the Android Back gesture closes it instead of navigating
+         the page away, and it sits on the shield, so a tap around it never
+         reaches the chat underneath. */
+      var mobileSidebarOpen = false;
+
+      function hideMobileSidebar() {
+        sidebar.classList.remove('is-open');
+        sidebar.classList.remove('is-dragging');
+        sidebar.style.removeProperty('transform');
+        if (sidebarBackdrop) {
+          sidebarBackdrop.classList.remove('is-visible');
+          sidebarBackdrop.classList.remove('is-dragging');
+          sidebarBackdrop.style.removeProperty('opacity');
+        }
+        syncTopSidebarToggle();
+        if (sidebarToggleMobile) sidebarToggleMobile.setAttribute('aria-expanded', 'false');
+      }
+
+      var drawerLayer = {
+        id: 'sidebar',
+        z: 100,
+        close: function () {
+          mobileSidebarOpen = false;
+          hideMobileSidebar();
+        }
+      };
+
+      function openMobileSidebar() {
+        sidebar.classList.remove('is-collapsed');
+        sidebar.classList.add('is-open');
+        if (sidebarBackdrop) sidebarBackdrop.classList.add('is-visible');
+        if (!mobileSidebarOpen) {
+          mobileSidebarOpen = true;
+          openOverlayLayer(drawerLayer);
+        }
+        syncSidebarToggle(sidebarToggle, true, 'Collapse sidebar');
+        syncTopSidebarToggle();
+        if (sidebarToggleMobile) sidebarToggleMobile.setAttribute('aria-expanded', 'true');
+      }
+
+      function closeMobileSidebar() {
+        /* The manager owns the history: a close that goes with a URL update
+           (a conversation opens, the layout changes) leaves the step for
+           that update to replace, and a user dismissal pops it, the way the
+           Back gesture would. */
+        closeOverlayLayer('sidebar');
+      }
+
+      // The layout the window was in the last time it was looked at, so the
+      // resize handler can tell a breakpoint crossing from an ordinary
+      // resize.
+      var lastSidebarLayoutWasMobile = sidebarIsMobileLayout();
+
+      if (sidebarToggleMobile) {
+        // Sync the initial button state with the sidebar: expanded on desktop,
+        // a closed drawer on mobile.
+        applySidebarCollapsedPref();
+        // The load-time restore runs with the transition switched off (the
+        // small script next to the sidebar element does that, so the column
+        // is already at its remembered width in the first frame). The normal
+        // transition goes back now: the column does not move, so nothing
+        // animates and every later toggle still does.
+        sidebar.style.removeProperty('transition');
+        syncTopSidebarToggle();
+        sidebarToggleMobile.addEventListener('click', function () {
+          if (sidebarIsMobileLayout()) {
+            if (sidebar.classList.contains('is-open')) closeMobileSidebar();
+            else openMobileSidebar();
+          } else {
+            sidebar.classList.toggle('is-collapsed');
+            syncSidebarOpenState(!sidebar.classList.contains('is-collapsed'));
+          }
+        });
+        window.addEventListener('resize', function () {
+          // Crossing the breakpoint swaps which class drives the sidebar, so
+          // the label has to be re-read from the new one - and an open drawer
+          // has no desktop meaning: the sidebar returns to being inline and
+          // expanded, so the drawer is dismissed like a user action would.
+          // The immediate hide keeps the fixed drawer's dim from flashing
+          // over the desktop layout before the popping entry is accounted
+          // for below.
+          var mobile = sidebarIsMobileLayout();
+          if (!mobile && sidebar.classList.contains('is-open')) {
+            hideMobileSidebar();
+            closeMobileSidebar();
+          }
+          // The remembered desktop state is put back when the window crosses
+          // back into the desktop layout, and the collapse class is dropped
+          // on the phone, where the drawer is a full-width sheet. Only a
+          // crossing counts: a plain resize must not undo a choice the user
+          // just made (the stored value is not written when storage is
+          // unavailable, so it can lag behind the column).
+          if (mobile !== lastSidebarLayoutWasMobile) {
+            lastSidebarLayoutWasMobile = mobile;
+            applySidebarCollapsedPref();
+          }
+          syncTopSidebarToggle();
+        });
+      }
+
+      // Long chat titles. The pill shows one clipped line that widens into
+      // any available space; a longer string overflows that box and the box
+      // scrolls sideways (wheel, trackpad, or by dragging the text) so the
+      // title is never shortened with an ellipsis. The title is a static
+      // label: it never expands, has no hover preview and no date.
+      var chatTopLeftPill = document.querySelector('.chat-top-actions.chat-top-left');
+      var chatTopTitleBox = document.getElementById('chat-top-title');
+      if (chatTopLeftPill && chatTopTitleBox) {
+        // A title that overflows is draggable, so the scroll affordance is
+        // discoverable. The flag follows the text and the pill's width.
+        var lastTitleText = chatTopTitleBox.textContent;
+        function syncTitleScrollable() {
+          if (chatTopTitleBox.textContent !== lastTitleText) {
+            // A different title starts at its beginning.
+            lastTitleText = chatTopTitleBox.textContent;
+            chatTopTitleBox.scrollLeft = 0;
+          }
+          var overflowing = chatTopTitleBox.scrollWidth > chatTopTitleBox.clientWidth + 1;
+          chatTopTitleBox.classList.toggle('is-scrollable', overflowing);
+        }
+        syncTitleScrollable();
+        // The title text is swapped on every conversation change.
+        if (window.MutationObserver) {
+          new MutationObserver(syncTitleScrollable).observe(chatTopTitleBox, { childList: true, characterData: true, subtree: true });
+        }
+        // The pill (and with it the title box) resizes with the viewport.
+        if (window.ResizeObserver) {
+          new ResizeObserver(syncTitleScrollable).observe(chatTopLeftPill);
+        } else {
+          window.addEventListener('resize', syncTitleScrollable);
+        }
+        chatTopTitleBox.addEventListener('wheel', function (event) {
+          // Native horizontal scrolling only answers shift+wheel and
+          // trackpads; translate a plain vertical wheel into horizontal
+          // travel so a mouse user can read a clipped title. At either end
+          // the page keeps scrolling naturally.
+          var maxScroll = chatTopTitleBox.scrollWidth - chatTopTitleBox.clientWidth;
+          if (maxScroll <= 0) return;
+          if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+          var atStart = chatTopTitleBox.scrollLeft <= 0;
+          var atEnd = chatTopTitleBox.scrollLeft >= maxScroll;
+          if ((event.deltaY < 0 && atStart) || (event.deltaY > 0 && atEnd)) return;
+          event.preventDefault();
+          chatTopTitleBox.scrollLeft = Math.min(maxScroll, Math.max(0, chatTopTitleBox.scrollLeft + event.deltaY));
+        }, { passive: false });
+        // Drag the title sideways to read the rest. Mouse only - touch
+        // keeps its native swipe so the page can still be scrolled.
+        var titleDrag = null;
+        chatTopTitleBox.addEventListener('pointerdown', function (event) {
+          if (event.pointerType !== 'mouse' || event.button !== 0) return;
+          if (chatTopTitleBox.scrollWidth <= chatTopTitleBox.clientWidth) return;
+          titleDrag = { id: event.pointerId, x: event.clientX, left: chatTopTitleBox.scrollLeft };
+          chatTopTitleBox.classList.add('is-dragging');
+          chatTopTitleBox.setPointerCapture(event.pointerId);
+          event.preventDefault();
+        });
+        chatTopTitleBox.addEventListener('pointermove', function (event) {
+          if (!titleDrag || event.pointerId !== titleDrag.id) return;
+          var maxScroll = chatTopTitleBox.scrollWidth - chatTopTitleBox.clientWidth;
+          chatTopTitleBox.scrollLeft = Math.min(maxScroll, Math.max(0, titleDrag.left - (event.clientX - titleDrag.x)));
+        });
+        function endTitleDrag(event) {
+          if (!titleDrag || (event && event.pointerId !== titleDrag.id)) return;
+          titleDrag = null;
+          chatTopTitleBox.classList.remove('is-dragging');
+        }
+        chatTopTitleBox.addEventListener('pointerup', endTitleDrag);
+        chatTopTitleBox.addEventListener('pointercancel', endTitleDrag);
+      }
+
+      /* ---------- Operation counter (the header pill) ----------
+         The pill on the right of the header shows what the assistant is
+         doing and how much work the open chat has had, both at once while
+         anything is running:
+
+           working:  "[loader] 2 Tasks  [check-check] 4"
+           done:     "[check-check] 4"
+
+         An "operation" is one piece of assistant work: the answer itself,
+         the generated chat title, the ==highlight== pass and the follow-up
+         suggestions. The counter is kept per chat and stored with the chat,
+         so it travels with the conversation - switching chats shows that
+         chat's own number, and coming back to it shows the same number
+         again.
+
+         Two things are at work here:
+           - the total, one per operation, kept per chat (opsTotals)
+           - the list of operations running right now (opsActive). It is
+             what the pill counts ("2 Tasks") and what the floating menu
+             it opens lists, one spinner and name per operation.
+         The loader and the tasks label sit on screen while that list has
+         members and are gone again as soon as the last one fades out;
+         with no chat open the whole pill steps out of the way. */
+      var activityToggle = document.getElementById('activity-toggle');
+      var activityLabel = document.getElementById('activity-label');
+      var activityLoader = document.getElementById('activity-loader');
+      var activityDone = document.getElementById('activity-done');
+      var activityCount = document.getElementById('activity-count');
+      var activityMenu = document.getElementById('activity-menu');
+      var activityActiveList = document.getElementById('activity-active-list');
+      var activityHistoryList = document.getElementById('activity-history-list');
+      var activityEmpty = document.getElementById('activity-empty');
+      var activityHistoryEmpty = document.getElementById('activity-history-empty');
+      var activityDetail = document.getElementById('activity-detail');
+      // The popup lives in the page shell, but an older cached shell may not
+      // contain it. Build it when absent so a new script never becomes a
+      // silent no-op just because the HTML around it is a version behind.
+      if (!activityDetail && document.body) {
+        activityDetail = document.createElement('div');
+        activityDetail.className = 'activity-detail-overlay';
+        activityDetail.id = 'activity-detail';
+        activityDetail.hidden = true;
+        activityDetail.style.display = 'none';
+        activityDetail.innerHTML =
+          '<div class="activity-detail-card" role="dialog" aria-modal="true" aria-labelledby="activity-detail-title">' +
+            '<div class="activity-detail-head">' +
+              '<div class="activity-detail-heading">' +
+                '<p class="activity-detail-kicker" id="activity-detail-kicker">Activity</p>' +
+                '<h2 class="activity-detail-title" id="activity-detail-title">Details</h2>' +
+              '</div>' +
+              '<button class="activity-detail-close" id="activity-detail-close" type="button" aria-label="Close activity details">' +
+                '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' +
+              '</button>' +
+            '</div>' +
+            '<div class="activity-detail-status-row">' +
+              '<span class="activity-detail-status" id="activity-detail-status" data-status="success">Completed</span>' +
+              '<span class="activity-detail-stamp" id="activity-detail-stamp"></span>' +
+            '</div>' +
+            '<div class="activity-detail-body" id="activity-detail-body"></div>' +
+          '</div>';
+        document.body.appendChild(activityDetail);
+      }
+      var activityDetailClose = document.getElementById('activity-detail-close');
+      var activityDetailKicker = document.getElementById('activity-detail-kicker');
+      var activityDetailTitle = document.getElementById('activity-detail-title');
+      var activityDetailStatus = document.getElementById('activity-detail-status');
+      var activityDetailStamp = document.getElementById('activity-detail-stamp');
+      var activityDetailBody = document.getElementById('activity-detail-body');
+
+      // The two header pills are moved out of the 66px header strip and into
+      // the chat main box, so they can be snapped to any corner of the
+      // conversation area. The header stays as a spacer; the pills float
+      // above the content and can travel to the bottom without the header
+      // box clipping them.
+      if (chatMain) {
+        [chatTopLeftPill, activityToggle].forEach(function (pill) {
+          if (!pill || pill.parentElement === chatMain) return;
+          chatMain.appendChild(pill);
+          pill.classList.add('chat-corner-pill');
+        });
+        if (activityMenu && activityMenu.parentElement !== chatMain) {
+          chatMain.appendChild(activityMenu);
+        }
+        if (chatTopLeftPill) chatTopLeftPill.setAttribute('data-pill', 'left');
+        if (activityToggle) activityToggle.setAttribute('data-pill', 'activity');
+      }
+
+      // ---------- Movable header pills ----------
+      // Each pill can live in any of the four corners of the chat area. The
+      // order array only matters when both share a corner: the first one is
+      // the one nearest the corner. The choice is local to this browser.
+      var PILL_LAYOUT_KEY = 'initium-pill-layout';
+      var PILL_CORNERS = ['tl', 'tr', 'bl', 'br'];
+      var PILL_STACKS = ['rows', 'inline'];
+      var pillLayout = { left: 'tl', activity: 'tr', order: ['left', 'activity'], stack: 'rows' };
+      try {
+        var savedPillLayout = JSON.parse(localStorage.getItem(PILL_LAYOUT_KEY) || 'null');
+        if (savedPillLayout && PILL_CORNERS.indexOf(savedPillLayout.left) !== -1 &&
+            PILL_CORNERS.indexOf(savedPillLayout.activity) !== -1) {
+          pillLayout.left = savedPillLayout.left;
+          pillLayout.activity = savedPillLayout.activity;
+          if (Array.isArray(savedPillLayout.order) &&
+              savedPillLayout.order.indexOf('left') !== -1 &&
+              savedPillLayout.order.indexOf('activity') !== -1) {
+            pillLayout.order = savedPillLayout.order;
+          }
+          if (PILL_STACKS.indexOf(savedPillLayout.stack) !== -1) {
+            pillLayout.stack = savedPillLayout.stack;
+          }
+        }
+      } catch (error) {
+        // A malformed saved layout falls back to the defaults above.
+      }
+
+      // Hide an element with the hidden attribute. The loader is an SVG
+      // element, and an SVG element has no .hidden property - setting one
+      // on it would leave the icon on screen for good. The attribute is
+      // the only thing that hides it.
+      function setHidden(element, hidden) {
+        if (!element) return;
+        if (hidden) element.setAttribute('hidden', '');
+        else element.removeAttribute('hidden');
+      }
+
+      var opsTotals = {};         // conversationId -> operations run for it
+      var opsOrphanTotal = 0;     // operations run before the chat existed
+      var opsSaveTimers = {};     // conversationId -> pending save timer
+      var opsShownTotal = 0;      // the number the tally is showing
+      var opsCountTimer = null;   // the timer that steps that number up
+      // The operations running right now, in the order they started. They
+      // are what the pill counts and what its menu lists: each carries its
+      // own row, and a finished one drifts out rather than vanishing.
+      var opsActive = [];
+      var opsNextId = 1;          // ids handed to those operations
+      var opsMenuOpen = false;    // the floating menu is showing
+      var opsMenuPaint = '';      // the list shape the menu was last drawn with
+      // Completed work, newest first, kept per conversation. The activity
+      // panel shows this below the running tasks; it survives switching
+      // chats because the key is the conversation the work belonged to.
+      var opsHistory = {};
+      var opsHistoryLimit = 40;
+      var opsOrphanHistoryKey = '__orphan';
+      var OPS_HISTORY_KEY = 'initium-activity-history';
+      var opsHistorySaveTimer = null;
+      try {
+        var storedHistory = JSON.parse(localStorage.getItem(OPS_HISTORY_KEY) || 'null');
+        if (storedHistory && typeof storedHistory === 'object' && !Array.isArray(storedHistory)) {
+          Object.keys(storedHistory).forEach(function (key) {
+            if (Array.isArray(storedHistory[key])) opsHistory[key] = storedHistory[key].slice(0, opsHistoryLimit);
+          });
+        }
+      } catch (error) {
+        // A corrupt history is just dropped; the menu still works live.
+      }
+
+      // localStorage is only a cache of what the server already owns. Long
+      // model output is compacted here so a chatty account cannot exhaust the
+      // browser's storage and silently lose the timestamps as well.
+      function opsStorableDetails(value, depth) {
+        if (value == null) return value;
+        if (typeof value === 'string') {
+          return value.length > 600 ? value.slice(0, 600) + '…' : value;
+        }
+        if (typeof value !== 'object' || depth > 4) return value;
+        if (Array.isArray(value)) {
+          return value.slice(0, 12).map(function (item) { return opsStorableDetails(item, depth + 1); });
+        }
+        var result = {};
+        Object.keys(value).slice(0, 40).forEach(function (key) {
+          result[key] = opsStorableDetails(value[key], depth + 1);
+        });
+        return result;
+      }
+
+      function saveOpsHistory() {
+        if (opsHistorySaveTimer) clearTimeout(opsHistorySaveTimer);
+        opsHistorySaveTimer = setTimeout(function () {
+          opsHistorySaveTimer = null;
+          try {
+            var stored = {};
+            Object.keys(opsHistory).forEach(function (key) {
+              stored[key] = (opsHistory[key] || []).slice(0, opsHistoryLimit).map(function (entry) {
+                var copy = {};
+                Object.keys(entry).forEach(function (field) { copy[field] = entry[field]; });
+                copy.details = opsStorableDetails(entry.details, 0);
+                return copy;
+              });
+            });
+            localStorage.setItem(OPS_HISTORY_KEY, JSON.stringify(stored));
+          } catch (error) {
+            // Storage is best-effort.
+          }
+        }, 250);
+      }
+
+      // The names a menu row reads. One entry per kind of assistant work.
+      var opsLabels = {
+        answer: 'AI response',
+        suggestions: 'Follow-up suggestions',
+        highlight: 'Highlight pass',
+        title: 'Title generation',
+        retry: 'Retry',
+      };
+
+      function opsTotalFor(conversationId) {
+        if (conversationId) return opsTotals[conversationId] || 0;
+        return opsOrphanTotal;
+      }
+
+      // What the pill says. While work is running both states show side by
+      // side - the loader with the tasks it is churning through, and the
+      // check-check tally straight after it - and when the last task lands
+      // the loader and the label go, leaving the tally on its own:
+      //
+      //   working:  "[loader] 2 Tasks  [check-check] 4"
+      //   done:     "[check-check] 4"
+      //
+      // With no chat open there is nothing to count for at all, so the
+      // whole pill steps out of the way until a new chat has a first
+      // message to work on - and a pill with nothing to say is no menu
+      // trigger either, so it stops being one (see setOpsMenuOpen).
+      function paintOpsLabel() {
+        if (!activityToggle) return;
+        var busy = opsActive.length > 0;
+        var hasChat = Boolean(currentConversationId);
+        var total = busy ? opsShownTotal : opsTotalFor(currentConversationId);
+        var nothing = !busy && !hasChat;
+        setHidden(activityToggle, nothing);
+        if (nothing && opsMenuOpen) setOpsMenuOpen(false);
+        setHidden(activityLoader, !busy);
+        setHidden(activityLabel, !busy);
+        setHidden(activityDone, !hasChat);
+        activityLabel.textContent = busy
+          ? opsActive.length + ' Task' + (opsActive.length === 1 ? '' : 's')
+          : '';
+        if (activityCount) activityCount.textContent = String(total);
+        if (typeof layoutPills === 'function') layoutPills();
+      }
+
+      // The floating menu's rows. Drawn only when the list's shape changes
+      // - the tally can tick every 160ms, but the rows do not follow that;
+      // they follow operations starting and ending. A row that has finished
+      // keeps its place for a beat (is-ending fades it) before it is taken
+      // out for good, so the menu never stutters while one job hands over
+      // to the next.
+      function opsHistoryFor(conversationId) {
+        var key = conversationId || opsOrphanHistoryKey;
+        if (!opsHistory[key]) opsHistory[key] = [];
+        return opsHistory[key];
+      }
+
+      function opsFormatDuration(ms) {
+        var value = Math.max(0, Number(ms) || 0);
+        // Sub-second work is common for the enhancement passes; showing "0s"
+        // would hide the difference between a fast title and a slow one.
+        if (value < 1000) return Math.round(value) + 'ms';
+        var seconds = value / 1000;
+        if (seconds < 10) return (Math.round(seconds * 10) / 10) + 's';
+        var whole = Math.round(seconds);
+        if (whole < 60) return whole + 's';
+        var minutes = Math.floor(whole / 60);
+        return minutes + 'm ' + (whole % 60) + 's';
+      }
+
+      // Every activity row now carries a real timestamp. The server sends ISO
+      // strings; local fallback rows use millisecond numbers. Both go through
+      // the same parser so a clock in the popup matches the chat's own times.
+      function opsAsDate(value) {
+        if (value == null) return null;
+        if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+        if (typeof value === 'number') {
+          var fromNumber = new Date(value);
+          return isNaN(fromNumber.getTime()) ? null : fromNumber;
+        }
+        return parseServerDate(value);
+      }
+
+      function opsFormatClock(value) {
+        var date = opsAsDate(value);
+        if (!date) return '';
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      }
+
+      function opsFormatStamp(value) {
+        var date = opsAsDate(value);
+        if (!date) return '';
+        return date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' });
+      }
+
+      var ACTIVITY_STATUS_FALLBACK = {
+        success: 'Completed',
+        failed: 'Failed',
+        rejected: 'Rejected',
+        empty: 'No result',
+        retried: 'Retried',
+        requested: 'Retry requested',
+        skipped: 'Skipped',
+        question: 'Question',
+        running: 'Running',
+      };
+
+      function activityStatusLabel(status) {
+        var key = 'activity.status.' + (status || 'success');
+        var translated = translate(key);
+        return translated === key
+          ? (ACTIVITY_STATUS_FALLBACK[status] || ACTIVITY_STATUS_FALLBACK.success)
+          : translated;
+      }
+
+      function activityStatusIcon(status) {
+        if (status === 'failed' || status === 'rejected') {
+          return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+            ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M12 9v4"/><path d="M12 17h.01"/>' +
+            '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>';
+        }
+        if (status === 'empty' || status === 'skipped') {
+          return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+            ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>';
+        }
+        if (status === 'retried' || status === 'requested') {
+          return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+            ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+        }
+        return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+          ' stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>';
+      }
+
+      // Server rows and local fallbacks share one shape. A local row (the
+      // stream died before the server's record arrived) still has a status
+      // and timestamps, but its token fields stay null rather than pretending
+      // a zero.
+      function opsNormalizeActivity(record) {
+        if (!record || !record.kind) return null;
+        var startedAt = record.startedAt || record.started_at || null;
+        var finishedAt = record.finishedAt || record.finished_at || null;
+        var rawInput = record.inputTokens != null ? record.inputTokens : record.input_tokens;
+        var rawOutput = record.outputTokens != null ? record.outputTokens : record.output_tokens;
+        var durationMs = Number(record.durationMs != null ? record.durationMs : record.duration_ms);
+        if (!isFinite(durationMs)) {
+          var startDate = opsAsDate(startedAt);
+          var endDate = opsAsDate(finishedAt);
+          durationMs = startDate && endDate ? Math.max(0, endDate.getTime() - startDate.getTime()) : 0;
+        }
+        return {
+          id: String(record.id || ('activity-' + Date.now() + '-' + Math.random().toString(36).slice(2))),
+          conversationId: record.conversationId || record.conversation_id || null,
+          messageId: record.messageId || record.message_id || null,
+          kind: record.kind,
+          label: record.label || opsLabels[record.kind] || record.kind,
+          status: record.status || 'success',
+          inputTokens: rawInput == null || rawInput === '' ? null : Math.max(0, Number(rawInput) || 0),
+          outputTokens: rawOutput == null || rawOutput === '' ? null : Math.max(0, Number(rawOutput) || 0),
+          startedAt,
+          finishedAt,
+          durationMs: Math.max(0, durationMs),
+          details: record.details && typeof record.details === 'object' ? record.details : {},
+          source: record.source || null,
+        };
+      }
+
+      // Add or replace one decision in the chat's history. The server's id is
+      // the identity, so an op_done record and a later conversation reload
+      // update the same row instead of duplicating it.
+      function opsRecordActivity(record) {
+        var entry = opsNormalizeActivity(record);
+        if (!entry) return null;
+        entry.source = 'live';
+        var target = entry.conversationId || currentConversationId;
+        var history = opsHistoryFor(target);
+        var replaced = false;
+        for (var i = 0; i < history.length; i++) {
+          if (history[i].id === entry.id) {
+            history[i] = entry;
+            replaced = true;
+            break;
+          }
+        }
+        if (!replaced) history.unshift(entry);
+        if (history.length > opsHistoryLimit) history.length = opsHistoryLimit;
+        saveOpsHistory();
+        if (target === currentConversationId) paintOpsMenu();
+        return entry;
+      }
+
+      // A chat's stored activity arrives with its messages. The server list is
+      // authoritative, so it replaces whatever this browser had cached for
+      // that chat; records that arrived live after the cached conversation
+      // was fetched are merged back by id.
+      function opsSetActivity(conversationId, records) {
+        if (!conversationId || !Array.isArray(records)) return;
+        var normalized = records.map(opsNormalizeActivity).filter(Boolean);
+        normalized.forEach(function (entry) { entry.source = 'server'; });
+        var byId = {};
+        normalized.forEach(function (entry) { byId[entry.id] = true; });
+        var live = (opsHistory[conversationId] || []).filter(function (entry) {
+          return !byId[entry.id] && entry.source === 'live';
+        });
+        opsHistory[conversationId] = normalized.concat(live).slice(0, opsHistoryLimit);
+        saveOpsHistory();
+        opsMenuPaint = '';
+        paintOpsMenu();
+      }
+
+      function appendDetailField(label, value) {
+        if (!activityDetailBody) return;
+        var field = document.createElement('div');
+        field.className = 'activity-detail-field';
+        var name = document.createElement('span');
+        name.className = 'activity-detail-label';
+        name.textContent = label;
+        var text = document.createElement('span');
+        text.className = 'activity-detail-value';
+        text.textContent = value;
+        field.appendChild(name);
+        field.appendChild(text);
+        activityDetailBody.appendChild(field);
+      }
+
+      function appendDetailBlock(title, text, className) {
+        if (!activityDetailBody || text == null || text === '') return;
+        var section = document.createElement('section');
+        section.className = 'activity-detail-section';
+        if (title) {
+          var heading = document.createElement('p');
+          heading.className = 'activity-detail-section-title';
+          heading.textContent = title;
+          section.appendChild(heading);
+        }
+        var block = document.createElement('pre');
+        block.className = 'activity-detail-block' + (className ? ' ' + className : '');
+        block.textContent = String(text);
+        section.appendChild(block);
+        activityDetailBody.appendChild(section);
+      }
+
+      function appendDetailList(title, items, renderItem) {
+        if (!activityDetailBody || !items || !items.length) return;
+        var section = document.createElement('section');
+        section.className = 'activity-detail-section';
+        var heading = document.createElement('p');
+        heading.className = 'activity-detail-section-title';
+        heading.textContent = title;
+        section.appendChild(heading);
+        var list = document.createElement('ol');
+        list.className = 'activity-detail-list';
+        items.forEach(function (item, index) {
+          var li = document.createElement('li');
+          if (renderItem) renderItem(li, item, index);
+          else li.textContent = String(item);
+          list.appendChild(li);
+        });
+        section.appendChild(list);
+        activityDetailBody.appendChild(section);
+      }
+
+      function detailSourceText(source) {
+        if (!source || typeof source !== 'object') return '';
+        var parts = [];
+        if (source.user) parts.push('User: ' + source.user);
+        if (source.assistant) parts.push('Assistant: ' + source.assistant);
+        return parts.join('\n\n');
+      }
+
+      function appendDetailChecks(checks) {
+        if (!checks || typeof checks !== 'object') return;
+        if (typeof checks.sequenceMatch === 'number') {
+          appendDetailField(translate('activity.detail.sequence'), Math.round(checks.sequenceMatch * 1000) / 10 + '%');
+        }
+        if (typeof checks.lengthRatio === 'number') {
+          appendDetailField(translate('activity.detail.lengthRatio'), Math.round(checks.lengthRatio * 1000) / 1000 + '×');
+        }
+        if (typeof checks.markersAdded === 'boolean') {
+          appendDetailField(translate('activity.detail.markers'), checks.markersAdded ? translate('activity.value.yes') : translate('activity.value.no'));
+        }
+      }
+
+      function openActivityDetail(entry) {
+        if (!activityDetail || !activityDetailBody || !entry) return;
+        var record = opsNormalizeActivity(entry);
+        if (!record) return;
+        var details = record.details || {};
+        var status = record.status || 'success';
+        if (activityDetailKicker) activityDetailKicker.textContent = translate('activity.detail.kicker');
+        if (activityDetailTitle) activityDetailTitle.textContent = record.label || opsLabels[record.kind] || record.kind;
+        if (activityDetailStatus) {
+          activityDetailStatus.textContent = activityStatusLabel(status);
+          activityDetailStatus.setAttribute('data-status', status);
+        }
+        if (activityDetailStamp) {
+          activityDetailStamp.textContent = record.startedAt
+            ? translate('activity.detail.startedStamp', { time: opsFormatStamp(record.startedAt) })
+            : '';
+        }
+
+        activityDetailBody.textContent = '';
+        var grid = document.createElement('div');
+        grid.className = 'activity-detail-grid';
+        activityDetailBody.appendChild(grid);
+
+        function addGridField(label, value) {
+          if (value == null || value === '') return;
+          var field = document.createElement('div');
+          field.className = 'activity-detail-field';
+          var name = document.createElement('span');
+          name.className = 'activity-detail-label';
+          name.textContent = label;
+          var text = document.createElement('span');
+          text.className = 'activity-detail-value';
+          text.textContent = String(value);
+          field.appendChild(name);
+          field.appendChild(text);
+          grid.appendChild(field);
+        }
+
+        addGridField(translate('activity.detail.started'), record.startedAt ? opsFormatStamp(record.startedAt) : '—');
+        addGridField(translate('activity.detail.finished'), record.finishedAt ? opsFormatStamp(record.finishedAt) : (status === 'running' ? translate('activity.value.running') : '—'));
+        if (record.finishedAt || record.startedAt) {
+          addGridField(translate('activity.detail.duration'), opsFormatDuration(record.durationMs));
+        }
+        addGridField(translate('activity.detail.input'), record.inputTokens == null ? '—' : formatTokenCount(record.inputTokens));
+        addGridField(translate('activity.detail.output'), record.outputTokens == null ? '—' : formatTokenCount(record.outputTokens));
+        if (record.inputTokens != null || record.outputTokens != null) {
+          addGridField(translate('activity.detail.total'), formatTokenCount((record.inputTokens || 0) + (record.outputTokens || 0)));
+        }
+        if (details.retry && details.retry.requested) {
+          addGridField(translate('activity.detail.retry'), translate('activity.value.retried'));
+        }
+        if (details.statusCode) {
+          addGridField(translate('activity.detail.code'), details.statusCode);
+        }
+
+        if (details.error) {
+          appendDetailBlock(translate('activity.detail.error'), details.error, 'activity-detail-error');
+        }
+
+        if (record.kind === 'answer') {
+          if (details.question && details.questions && details.questions.length) {
+            appendDetailList(translate('activity.detail.questions'), details.questions, function (li, question) {
+              li.textContent = question && question.question ? question.question : String(question);
+            });
+          }
+          appendDetailBlock(translate('activity.detail.reply'), details.reply);
+          if (details.retry && details.retry.requested) {
+            appendDetailBlock(translate('activity.detail.retryOf'), details.retry.of || translate('activity.value.previousReply'));
+          }
+          if (details.context) {
+            var contextBits = [];
+            if (details.context.messages != null) contextBits.push(translate('activity.detail.messages', { n: details.context.messages }));
+            if (details.context.omitted != null) contextBits.push(translate('activity.detail.omitted', { n: details.context.omitted }));
+            if (details.context.maxTokens != null) contextBits.push(translate('activity.detail.budget', { n: details.context.maxTokens }));
+            appendDetailBlock(translate('activity.detail.context'), contextBits.join('\n'));
+          }
+          if (details.tools && details.tools.length) {
+            appendDetailList(translate('activity.detail.tools'), details.tools, function (li, tool) {
+              li.textContent = (tool.name || 'tool') +
+                (tool.durationMs != null ? ' · ' + opsFormatDuration(tool.durationMs) : '') +
+                (tool.result && tool.result.error ? ' · ' + tool.result.error : '');
+            });
+          }
+        } else if (record.kind === 'title') {
+          appendDetailBlock(translate('activity.detail.title'), details.title);
+          if (details.modelOutput && details.modelOutput !== details.title) {
+            appendDetailBlock(translate('activity.detail.modelOutput'), details.modelOutput);
+          }
+          appendDetailBlock(translate('activity.detail.source'), detailSourceText(details.source));
+        } else if (record.kind === 'highlight') {
+          appendDetailBlock(translate('activity.detail.highlighted'), details.selectedPassage || details.candidatePassage, 'activity-detail-passage');
+          if (details.reason) appendDetailBlock(translate('activity.detail.reason'), details.reason);
+          appendDetailBlock(translate('activity.detail.modelOutput'), details.output);
+          appendDetailChecks(details.checks);
+        } else if (record.kind === 'suggestions') {
+          if (details.suggestions && details.suggestions.length) {
+            appendDetailList(translate('activity.detail.suggestions'), details.suggestions);
+          } else if (status !== 'failed') {
+            appendDetailBlock(translate('activity.detail.suggestions'), translate('activity.value.none'));
+          }
+          if (details.discarded && details.discarded.length) {
+            appendDetailList(translate('activity.detail.discarded'), details.discarded, function (li, item) {
+              li.textContent = (item && item.text ? item.text : String(item)) +
+                (item && item.reason ? ' — ' + item.reason : '');
+            });
+          }
+          appendDetailBlock(translate('activity.detail.modelOutput'), details.rawOutput);
+        } else if (record.kind === 'retry') {
+          appendDetailBlock(translate('activity.detail.retriedMessage'), details.message);
+          appendDetailBlock(translate('activity.detail.retryOf'), details.retryOf || translate('activity.value.previousReply'));
+        }
+
+        if (details.source && record.kind !== 'title') {
+          appendDetailBlock(translate('activity.detail.source'), detailSourceText(details.source));
+        }
+
+        activityDetail.removeAttribute('hidden');
+        activityDetail.style.display = 'flex';
+        if (activityDetailClose) activityDetailClose.focus();
+      }
+
+      var lastActivityFocus = null;
+      function closeActivityDetail() {
+        if (!activityDetail || activityDetail.hasAttribute('hidden')) return;
+        activityDetail.setAttribute('hidden', '');
+        activityDetail.style.display = 'none';
+        if (lastActivityFocus && lastActivityFocus.isConnected) lastActivityFocus.focus();
+        lastActivityFocus = null;
+      }
+
+      if (activityDetailClose) {
+        activityDetailClose.addEventListener('click', closeActivityDetail);
+      }
+      if (activityDetail) {
+        activityDetail.addEventListener('click', function (event) {
+          if (event.target === activityDetail) closeActivityDetail();
+        });
+      }
+
+      // The floating menu: running tasks at the top, completed work below,
+      // newest first. The whole panel scrolls when a turn has run many jobs,
+      // so the active section never gets pushed off the top.
+      function paintOpsMenu() {
+        if (!activityActiveList && !activityHistoryList) return;
+        var history = opsHistoryFor(currentConversationId);
+        var signature = currentConversationId + '|' + opsActive.map(function (op) {
+          return op.id + (op.ended ? '!' : '') + ':' + op.startedAt + ':' + (op.activityId || '');
+        }).join('|') + '#' + history.slice(0, opsHistoryLimit).map(function (entry) {
+          return entry.id + ':' + entry.status + ':' + entry.startedAt + ':' + entry.finishedAt +
+            ':' + entry.inputTokens + ':' + entry.outputTokens;
+        }).join('|');
+        if (signature === opsMenuPaint) return;
+        opsMenuPaint = signature;
+
+        if (activityActiveList) {
+          activityActiveList.textContent = '';
+          opsActive.forEach(function (op) {
+            var row = document.createElement('div');
+            row.className = 'activity-item is-active' + (op.ended ? ' is-ending' : '');
+            row.setAttribute('data-status', 'running');
+            row.setAttribute('role', 'button');
+            row.setAttribute('tabindex', '0');
+            // Lucide's loader-circle, same spinner the pill itself carries.
+            row.innerHTML =
+              '<svg class="activity-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+              ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+              '<path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+            var name = document.createElement('span');
+            name.className = 'activity-name';
+            name.textContent = op.label;
+            var meta = document.createElement('span');
+            meta.className = 'activity-meta';
+            var time = document.createElement('span');
+            time.className = 'activity-time';
+            time.textContent = opsFormatClock(op.startedAt);
+            meta.appendChild(time);
+            row.appendChild(name);
+            row.appendChild(meta);
+            row.setAttribute('aria-label', op.label + ' · ' + activityStatusLabel('running'));
+            row.setAttribute('title', translate('activity.detail.open'));
+            row.addEventListener('click', function () {
+              lastActivityFocus = row;
+              openActivityDetail({
+                id: op.activityId || op.id,
+                kind: op.kind,
+                label: op.label,
+                status: 'running',
+                startedAt: new Date(op.startedAt).toISOString(),
+                finishedAt: null,
+                inputTokens: null,
+                outputTokens: null,
+                details: {},
+              });
+            });
+            row.addEventListener('keydown', function (event) {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              row.click();
+            });
+            activityActiveList.appendChild(row);
+          });
+        }
+        setHidden(activityEmpty, opsActive.length > 0);
+
+        if (activityHistoryList) {
+          activityHistoryList.textContent = '';
+          history.slice(0, opsHistoryLimit).forEach(function (entry) {
+            var row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'activity-item is-history';
+            row.setAttribute('data-status', entry.status || 'success');
+            row.innerHTML = activityStatusIcon(entry.status || 'success');
+            var name = document.createElement('span');
+            name.className = 'activity-name';
+            name.textContent = entry.label;
+            var meta = document.createElement('span');
+            meta.className = 'activity-meta';
+            var time = document.createElement('span');
+            time.className = 'activity-time';
+            time.textContent = opsFormatClock(entry.startedAt);
+            meta.appendChild(time);
+            var duration = document.createElement('span');
+            duration.className = 'activity-duration';
+            duration.textContent = opsFormatDuration(entry.durationMs);
+            meta.appendChild(duration);
+            row.appendChild(name);
+            row.appendChild(meta);
+            row.setAttribute('aria-label', entry.label + ' · ' + activityStatusLabel(entry.status || 'success') + ' · ' + opsFormatStamp(entry.startedAt));
+            row.setAttribute('title', translate('activity.detail.open'));
+            row.setAttribute('aria-haspopup', 'dialog');
+            row.addEventListener('click', function () {
+              lastActivityFocus = row;
+              openActivityDetail(entry);
+            });
+            activityHistoryList.appendChild(row);
+          });
+        }
+        setHidden(activityHistoryEmpty, history.length > 0);
+        if (opsMenuOpen) positionActivityMenu();
+      }
+
+      // The number is stepped up towards the real total instead of jumping
+      // to it, so a burst of operations - the answer, then the title, the
+      // highlight and the suggestions - is watched rather than blinked past.
+      function stopOpsCount() {
+        if (!opsCountTimer) return;
+        clearInterval(opsCountTimer);
+        opsCountTimer = null;
+      }
+
+      function tickOpsCount() {
+        if (opsCountTimer) return;
+        opsCountTimer = setInterval(function () {
+          var target = opsTotalFor(currentConversationId);
+          if (opsShownTotal >= target) {
+            stopOpsCount();
+            return;
+          }
+          opsShownTotal++;
+          paintOpsLabel();
+        }, 160);
+      }
+
+      function renderOpsState() {
+        if (!activityToggle) return;
+        var busy = opsActive.length > 0;
+        var target = opsTotalFor(currentConversationId);
+        if (!busy) {
+          stopOpsCount();
+          opsShownTotal = target;
+        } else if (opsShownTotal < target) {
+          // Something is running, so there is at least one operation to
+          // report - the tally never sits at zero while the loader spins.
+          if (opsShownTotal < 1) opsShownTotal = 1;
+          tickOpsCount();
+        } else if (opsShownTotal > target) {
+          // Another chat took over - the number follows it.
+          opsShownTotal = target;
+        }
+        paintOpsLabel();
+        paintOpsMenu();
+      }
+
+      // One operation ran. The total goes up right away (that is the "+1"
+      // the label counts). The chat it belongs to can be named, because an
+      // operation that was started for one chat still counts for that chat
+      // even if the user has moved on to another one since.
+      function opsCount(count, conversationId) {
+        var amount = Number(count) || 0;
+        if (amount <= 0) return 0;
+        var target = conversationId || currentConversationId;
+        if (target) {
+          opsTotals[target] = (opsTotals[target] || 0) + amount;
+        } else {
+          opsOrphanTotal += amount;
+        }
+        saveOpsState(target);
+        // Every new operation repaints the pill, so the tasks label and
+        // the tally step up as a burst of jobs lands - not all at once
+        // when the last of them finishes.
+        renderOpsState();
+        return amount;
+      }
+
+      // An operation announces itself: it lands in the pill's menu with its
+      // own row, and it is counted towards the chat it belongs to (which
+      // can be named from behind, because an operation that was started
+      // for one chat still counts for that chat even if the user has
+      // moved on to another one since). The id it returns is what closes
+      // it again.
+      function opsBegin(kind, conversationId, meta) {
+        meta = meta || {};
+        var startedAt = meta.startedAt ? Date.parse(meta.startedAt) : NaN;
+        var op = {
+          id: 'ops-' + (opsNextId++),
+          activityId: meta.activityId || null,
+          kind: kind,
+          label: opsLabels[kind] || kind,
+          startedAt: isNaN(startedAt) ? Date.now() : startedAt,
+          conversationId: conversationId || currentConversationId || null,
+        };
+        // The row joins the list before the count is bumped, so the
+        // repaint inside opsCount sees the work as running and lets the
+        // tally tick into place instead of snapping it while the pill
+        // still shows as idle.
+        opsActive.push(op);
+        opsCount(1, conversationId);
+        renderOpsState();
+        return op.id;
+      }
+
+      // One operation finished. Its row stays in the menu for a beat while
+      // it fades out, and the running count comes down only once it is
+      // really gone - a new job starting inside that beat therefore never
+      // dips the pill to zero in between. Calling it on an operation that
+      // is already gone changes nothing.
+      //
+      // The server's activity record is passed in whenever one exists. It is
+      // archived first, with its tokens, status and timestamps; only a stream
+      // that died without a record falls back to a minimal local row.
+      function opsEnd(id, record) {
+        for (var i = 0; i < opsActive.length; i++) {
+          if (opsActive[i].id !== id || opsActive[i].ended) continue;
+          var op = opsActive[i];
+          op.ended = true;
+          if (!op.historyRecorded) {
+            op.historyRecorded = true;
+            var savedRecord = record ? opsRecordActivity(record) : null;
+            var history = opsHistoryFor(op.conversationId || currentConversationId);
+            var recordId = savedRecord ? savedRecord.id : (op.activityId || op.id);
+            var alreadyRecorded = history.some(function (entry) { return entry.id === recordId; });
+            if (!alreadyRecorded) {
+              var finishedAt = new Date();
+              history.unshift({
+                id: recordId,
+                conversationId: op.conversationId || currentConversationId || null,
+                messageId: null,
+                kind: op.kind,
+                label: op.label,
+                status: 'success',
+                inputTokens: null,
+                outputTokens: null,
+                startedAt: new Date(op.startedAt || Date.now()).toISOString(),
+                finishedAt: finishedAt.toISOString(),
+                durationMs: Math.max(0, finishedAt.getTime() - (op.startedAt || finishedAt.getTime())),
+                details: {},
+                source: 'local',
+              });
+              if (history.length > opsHistoryLimit) history.length = opsHistoryLimit;
+              saveOpsHistory();
+            }
+            paintOpsMenu();
+          }
+          setTimeout(function (gone) {
+            var index = opsActive.indexOf(gone);
+            if (index >= 0) {
+              opsActive.splice(index, 1);
+              renderOpsState();
+            }
+          }, 300, op);
+          renderOpsState();
+          return;
+        }
+      }
+
+      // Done by kind of work, for streams that report each job ending.
+      function opsEndByKind(kind) {
+        for (var i = 0; i < opsActive.length; i++) {
+          if (opsActive[i].kind === kind && !opsActive[i].ended) {
+            opsEnd(opsActive[i].id);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      // Close a whole list of ids - a stream that died part-way must not
+      // leave its jobs spinning in the menu for ever.
+      function opsEndAll(ids) {
+        ids.forEach(function (id) { opsEnd(id); });
+      }
+
+      // The view changed under a running turn (another chat opened, a new
+      // one started): everything on the list is taken off at once and
+      // without the fade, because the work it stood for no longer belongs
+      // on this screen. The totals counted so far stay where they are.
+      function opsDropAll() {
+        if (!opsActive.length) {
+          // Even with no running jobs the pill has to learn that the chat
+          // went away (new chat / switched view), so repaint unconditionally.
+          renderOpsState();
+          return;
+        }
+        opsActive = [];
+        renderOpsState();
+      }
+
+      // A brand-new chat only gets its id once the server has answered, so
+      // the operations that ran before that moment are moved over to it.
+      function opsAdoptConversation(conversationId) {
+        if (!conversationId) return;
+        if (!opsTotals[conversationId]) opsTotals[conversationId] = 0;
+        var orphanHistory = opsHistory[opsOrphanHistoryKey] || [];
+        if (orphanHistory.length) {
+          opsHistory[conversationId] = (opsHistory[conversationId] || []).concat(orphanHistory);
+          if (opsHistory[conversationId].length > opsHistoryLimit) {
+            opsHistory[conversationId].length = opsHistoryLimit;
+          }
+          opsHistory[opsOrphanHistoryKey] = [];
+        }
+        if (!opsOrphanTotal) {
+          saveOpsHistory();
+          paintOpsMenu();
+          return;
+        }
+        opsTotals[conversationId] += opsOrphanTotal;
+        opsOrphanTotal = 0;
+        saveOpsHistory();
+        renderOpsState();
+        saveOpsState();
+      }
+
+      // The number that came back with the chat. The local count is never
+      // overwritten by a smaller one - the counter only ever goes up.
+      function opsSetTotal(conversationId, total) {
+        if (!conversationId) return;
+        var count = Number(total);
+        if (!isFinite(count) || count < 0) return;
+        opsTotals[conversationId] = Math.max(opsTotals[conversationId] || 0, Math.round(count));
+        renderOpsState();
+      }
+
+      // Store the count with the chat. Debounced, so a burst of operations
+      // costs one request, and one timer per chat, so switching chats never
+      // drops the number another chat was still saving.
+      function saveOpsState(conversationId) {
+        var target = conversationId || currentConversationId;
+        if (!target) return;
+        var total = opsTotals[target] || 0;
+        if (opsSaveTimers[target]) clearTimeout(opsSaveTimers[target]);
+        opsSaveTimers[target] = setTimeout(function () {
+          delete opsSaveTimers[target];
+          fetch('/api/chat/operations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ conversationId: target, operations: total }),
+          }).catch(function () {
+            // The count is a progress note, not something the chat depends
+            // on - a failed save is not worth interrupting the user for.
+          });
+        }, 250);
+      }
+
+      // The pill starts out with nothing to do.
+      renderOpsState();
+
+      // The menu itself: open and close. The pill carries aria-expanded
+      // with it, and the lit fill the other header triggers get while they
+      // hold an open panel comes along for free.
+      function setOpsMenuOpen(open) {
+        opsMenuOpen = open;
+        setHidden(activityMenu, !open);
+        if (activityToggle) {
+          activityToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        if (open) {
+          activityMenu.scrollTop = 0;
+          positionActivityMenu();
+        }
+      }
+
+      // Clicking the pill opens (or closes) the menu. Because the pill is
+      // what toggles, a click that lands on it is left alone by the
+      // outside-click check below: the first click opens, a second on the
+      // pill closes. Anything else clicked on the page closes it, and so
+      // does Escape.
+      if (activityToggle) {
+        activityToggle.addEventListener('click', function () {
+          setOpsMenuOpen(!opsMenuOpen);
+        });
+      }
+      document.addEventListener('click', function (event) {
+        if (!opsMenuOpen) return;
+        var insideMenu = activityMenu && activityMenu.contains(event.target);
+        var insidePill = activityToggle && activityToggle.contains(event.target);
+        if (!insideMenu && !insidePill) setOpsMenuOpen(false);
+      });
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && opsMenuOpen) setOpsMenuOpen(false);
+        if (event.key === 'Escape' && activityDetail && !activityDetail.hasAttribute('hidden')) closeActivityDetail();
+      });
+
+      // ---------- Corner-snapping pills ----------
+      function pillElement(name) {
+        return name === 'left' ? chatTopLeftPill : activityToggle;
+      }
+
+      function pillNameFor(element) {
+        return element === chatTopLeftPill ? 'left' : 'activity';
+      }
+
+      function desktopPillLayout() {
+        // Corner placement is a layout choice, not a pointer-capability
+        // choice. Some desktop webviews report a coarse/missing pointer, and
+        // the old check silently disabled dragging and forced top corners
+        // exactly there. Always allow it; touch drags are handled by the
+        // pointer events too (with touch-action: none on the pill).
+        return true;
+      }
+
+      function savePillLayout() {
+        try {
+          localStorage.setItem(PILL_LAYOUT_KEY, JSON.stringify(pillLayout));
+        } catch (error) {
+          // Storage is optional; the layout still works for this session.
+        }
+      }
+
+      // The slot each pill occupies, in chat-main coordinates. The two pills
+      // share a corner by stacking vertically: order[0] sits nearest the
+      // corner, order[1] just inside it. Bottom corners stack upward so the
+      // group grows away from the composer instead of into it.
+      function pillSlot(name) {
+        var pill = pillElement(name);
+        if (!pill || !chatMain) return null;
+        var width = pill.offsetWidth || 0;
+        var height = pill.offsetHeight || 0;
+        var corner = desktopPillLayout()
+          ? pillLayout[name]
+          : (name === 'left' ? 'tl' : 'tr');
+        var sameCorner = desktopPillLayout() && pillLayout.left === pillLayout.activity;
+        var index = sameCorner ? Math.max(0, pillLayout.order.indexOf(name)) : 0;
+        var stack = sameCorner ? pillLayout.stack : 'rows';
+        var gap = 8;
+        var sidePad = desktopPillLayout() ? 16 : 12;
+        var topPad = desktopPillLayout() ? 14 : 12;
+        var bottomPad = desktopPillLayout() ? 14 : 12;
+        var inlineOffset = 0;
+        if (stack === 'inline' && index > 0) {
+          pillLayout.order.slice(0, index).forEach(function (otherName) {
+            var other = pillElement(otherName);
+            inlineOffset += (other ? other.offsetWidth : 0) + gap;
+          });
+        }
+        var x;
+        if (corner.charAt(1) === 'l') {
+          x = sidePad + inlineOffset;
+        } else {
+          x = Math.max(sidePad, chatMain.clientWidth - width - sidePad - 2 - inlineOffset);
+        }
+        var y;
+        if (corner.charAt(0) === 't') {
+          y = topPad + (stack === 'rows' ? index * (height + gap) : 0);
+        } else {
+          y = chatMain.clientHeight - bottomPad - height - (stack === 'rows' ? index * (height + gap) : 0);
+        }
+        return { x: Math.max(8, x), y: Math.max(8, y), corner: corner };
+      }
+
+      // A pill in a bottom corner must not sit on top of the composer, so
+      // the chat column reserves a bottom band while one is down there.
+      // Two bottom pills stacked in rows reserve two rows; inline needs one.
+      function layoutPills() {
+        if (!chatMain) return;
+        // The bottom corners share the composer's band; they must not push
+        // the input bar upward. Clear any padding reserved by an older build.
+        if (chatMain.style.paddingBottom) chatMain.style.removeProperty('padding-bottom');
+        ['left', 'activity'].forEach(function (name) {
+          var pill = pillElement(name);
+          if (!pill) return;
+          var slot = pillSlot(name);
+          if (!slot) return;
+          pill.setAttribute('data-corner', slot.corner);
+          if (pill.classList.contains('is-pill-dragging') || pill.classList.contains('is-pill-snapping')) return;
+          pill.style.left = slot.x + 'px';
+          pill.style.top = slot.y + 'px';
+          pill.style.right = 'auto';
+          pill.style.bottom = 'auto';
+        });
+        positionActivityMenu();
+      }
+
+      // The activity menu belongs to the activity pill, so it follows it to
+      // whichever corner it was dropped in and flips above the pill when
+      // there is no room below.
+      function positionActivityMenu() {
+        if (!opsMenuOpen || !activityMenu || !activityToggle || !chatMain) return;
+        var mainRect = chatMain.getBoundingClientRect();
+        var pillRect = activityToggle.getBoundingClientRect();
+        activityMenu.style.maxHeight = Math.max(160, Math.min(440, chatMain.clientHeight - 24)) + 'px';
+        var menuWidth = activityMenu.offsetWidth || 240;
+        var menuHeight = activityMenu.offsetHeight || 0;
+        var left = pillRect.left - mainRect.left;
+        if (left + menuWidth > chatMain.clientWidth - 12) {
+          left = Math.max(12, chatMain.clientWidth - menuWidth - 12);
+        }
+        var top = pillRect.bottom - mainRect.top + 8;
+        if (top + menuHeight > chatMain.clientHeight - 12) {
+          top = Math.max(12, pillRect.top - mainRect.top - menuHeight - 8);
+        }
+        activityMenu.style.left = left + 'px';
+        activityMenu.style.top = top + 'px';
+        activityMenu.style.right = 'auto';
+      }
+
+      // A damped spring, so the snap overshoots a little and settles back
+      // instead of stopping dead. The transform is relative to the new slot;
+      // when it reaches zero the inline transform is removed.
+      function animatePillSnap(pill, fromX, fromY) {
+        var x = fromX;
+        var y = fromY;
+        var velocityX = 0;
+        var velocityY = 0;
+        pill.classList.add('is-pill-snapping');
+        function frame() {
+          velocityX = (velocityX - x * 0.18) * 0.8;
+          velocityY = (velocityY - y * 0.18) * 0.8;
+          x += velocityX;
+          y += velocityY;
+          var settled = Math.abs(x) < 0.35 && Math.abs(y) < 0.35 &&
+            Math.abs(velocityX) < 0.35 && Math.abs(velocityY) < 0.35;
+          if (settled) {
+            pill.style.transform = '';
+            pill.classList.remove('is-pill-snapping');
+            return;
+          }
+          pill.style.transform = 'translate3d(' + x + 'px, ' + y + 'px, 0) scale(1.015)';
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      }
+
+      var pillDrag = null;
+      var pillSuppressClickUntil = 0;
+
+      function endPillDrag(event) {
+        if (!pillDrag || (event && event.pointerId !== pillDrag.pointerId)) return;
+        var drag = pillDrag;
+        pillDrag = null;
+        drag.pill.classList.remove('is-pill-dragging');
+        if (drag.frame) {
+          cancelAnimationFrame(drag.frame);
+          drag.frame = null;
+        }
+        if (!drag.moved) {
+          drag.pill.style.transform = '';
+          return;
+        }
+        // Nearest corner by the centre the user actually let go at. The
+        // corner anchors use the same composer offset as pillSlot().
+        var mainRect = chatMain.getBoundingClientRect();
+        var rect = drag.pill.getBoundingClientRect();
+        // Use where the pointer was taking the pill (the damped target),
+        // not only where the spring happens to be on the release frame, so
+        // a quick flick still snaps to the corner the user aimed at.
+        var centerX = drag.startRect.left - mainRect.left + drag.startRect.width / 2 + drag.targetX;
+        var centerY = drag.startRect.top - mainRect.top + drag.startRect.height / 2 + drag.targetY;
+        var best = null;
+        PILL_CORNERS.forEach(function (corner) {
+          var probe = pillSlot(drag.name);
+          if (!probe) return;
+          var pillW = rect.width;
+          var pillH = rect.height;
+          var cornerX = corner.charAt(1) === 'l' ? 16 + pillW / 2 : chatMain.clientWidth - 18 - pillW / 2;
+          var bottomPad = 14;
+          var cornerY = corner.charAt(0) === 't' ? 14 + pillH / 2 : chatMain.clientHeight - bottomPad - pillH / 2;
+          var distance = Math.hypot(centerX - cornerX, centerY - cornerY);
+          if (!best || distance < best.distance) best = { corner: corner, distance: distance };
+        });
+        if (best) {
+          var otherName = drag.name === 'left' ? 'activity' : 'left';
+          var other = pillElement(otherName);
+          if (other && desktopPillLayout() && best.corner === pillLayout[otherName]) {
+            var otherRect = other.getBoundingClientRect();
+            var otherCenterX = otherRect.left + otherRect.width / 2 - mainRect.left;
+            var otherCenterY = otherRect.top + otherRect.height / 2 - mainRect.top;
+            var dx = centerX - otherCenterX;
+            var dy = centerY - otherCenterY;
+            // Inline is the easy/expected result when dropping one pill onto
+            // the other. Rows need a deliberate vertical drop above or below.
+            var useInline = Math.abs(dy) < 24 || Math.abs(dx) >= Math.abs(dy);
+            pillLayout.stack = useInline ? 'inline' : 'rows';
+            var closerToCorner;
+            if (useInline) {
+              closerToCorner = best.corner.charAt(1) === 'l' ? dx <= 0 : dx >= 0;
+            } else {
+              closerToCorner = best.corner.charAt(0) === 't' ? dy <= 0 : dy >= 0;
+            }
+            pillLayout.order = closerToCorner
+              ? [drag.name, otherName]
+              : [otherName, drag.name];
+          }
+          pillLayout[drag.name] = best.corner;
+        }
+        var oldLeft = drag.pill.offsetLeft;
+        var oldTop = drag.pill.offsetTop;
+        savePillLayout();
+        layoutPills();
+        var newLeft = drag.pill.offsetLeft;
+        var newTop = drag.pill.offsetTop;
+        animatePillSnap(drag.pill, drag.x + oldLeft - newLeft, drag.y + oldTop - newTop);
+        pillSuppressClickUntil = Date.now() + 350;
+      }
+
+      if (chatMain && chatTopLeftPill && activityToggle) {
+        [chatTopLeftPill, activityToggle].forEach(function (pill) {
+          pill.addEventListener('pointerdown', function (event) {
+            if (event.button !== 0 || !desktopPillLayout()) return;
+            if (chatMain.classList.contains('is-settings-open')) return;
+            // An overflowing title keeps its own horizontal gesture; the
+            // rest of the pill - including the sidebar button - is a drag
+            // handle. A click without movement still reaches the button,
+            // because the drag only suppresses the click after it moves.
+            if (event.target.closest('.chat-top-title.is-scrollable')) return;
+            if (pillDrag) return;
+            if (opsMenuOpen) setOpsMenuOpen(false);
+            pillDrag = {
+              pill: pill,
+              name: pillNameFor(pill),
+              pointerId: event.pointerId,
+              startX: event.clientX,
+              startY: event.clientY,
+              startRect: pill.getBoundingClientRect(),
+              x: 0,
+              y: 0,
+              targetX: 0,
+              targetY: 0,
+              moved: false,
+              frame: null,
+            };
+            pill.classList.add('is-pill-dragging');
+          });
+        });
+
+        document.addEventListener('pointermove', function (event) {
+          if (!pillDrag || event.pointerId !== pillDrag.pointerId) return;
+          var dx = event.clientX - pillDrag.startX;
+          var dy = event.clientY - pillDrag.startY;
+          if (!pillDrag.moved && Math.abs(dx) + Math.abs(dy) > 5) pillDrag.moved = true;
+          if (!pillDrag.moved) return;
+          // A touch of resistance: the pill trails the pointer slightly
+          // instead of being welded to it.
+          pillDrag.targetX = dx * 0.92;
+          pillDrag.targetY = dy * 0.92;
+          if (!pillDrag.frame) {
+            var tick = function () {
+              if (!pillDrag) return;
+              pillDrag.x += (pillDrag.targetX - pillDrag.x) * 0.38;
+              pillDrag.y += (pillDrag.targetY - pillDrag.y) * 0.38;
+              pillDrag.pill.style.transform = 'translate3d(' + pillDrag.x + 'px, ' +
+                pillDrag.y + 'px, 0) scale(1.022)';
+              pillDrag.frame = requestAnimationFrame(tick);
+            };
+            pillDrag.frame = requestAnimationFrame(tick);
+          }
+        });
+        document.addEventListener('pointerup', endPillDrag);
+        document.addEventListener('pointercancel', endPillDrag);
+        document.addEventListener('click', function (event) {
+          if (Date.now() >= pillSuppressClickUntil) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          pillSuppressClickUntil = 0;
+        }, true);
+        window.addEventListener('resize', layoutPills);
+        if (window.ResizeObserver) {
+          new ResizeObserver(layoutPills).observe(chatMain);
+          if (chatInputArea) new ResizeObserver(layoutPills).observe(chatInputArea);
+        }
+        layoutPills();
+      }
+
+      // sheet follows the touch the same way it does when it is dragged
+      // shut, so opening reads as a manipulation of the page instead of an
+      // animation that only runs after the gesture is over.
+      //
+      // The gesture is never armed from the top zone: that strip only holds
+      // the title, the mode pill and a few buttons, and a sideways swipe
+      // there means "show me the rest of this title" - the title scrolls
+      // horizontally on touch like it does on a trackpad. Arming the swipe
+      // would fire the drawer open on every one of those scrolls, and the
+      // far edge you would have to aim for to avoid it is not somewhere a
+      // thumb lands. Closing the drawer is not part of this detector: an
+      // open drawer covers the page and closes through its own
+      // follow-the-finger swipe below.
+      //
+      // A code block and a table are the same kind of exception: both
+      // scroll sideways when their content is wider than the bubble, and
+      // this detector is armed across the whole page, so a swipe inside
+      // one would drag the drawer out AND freeze the content (the drawer
+      // takes the gesture with preventDefault). Those containers keep the
+      // sideways swipe for themselves - see swipeScrollHost below.
+      var chatTopSwipeZone = document.querySelector('.chat-top');
+      var sidebarTouchStart = null;
+      var sidebarSwipe = null;
+      var sidebarSwipeMove = null;
+
+      // The scrollable box under a touch, when the touch landed on one: a
+      // code block or a table that scrolls sideways. Only a container that
+      // really scrolls is given the gesture - a code block in a bubble
+      // that does not scroll has nothing to offer it.
+      function swipeScrollHost(node) {
+        if (!node || !node.closest) return null;
+        var host = node.closest('.md-code-block, .md-table-wrap');
+        if (!host) return null;
+        var overflowX = window.getComputedStyle(host).overflowX;
+        if (overflowX !== 'auto' && overflowX !== 'scroll') return null;
+        return host;
+      }
+
+      // Whether the host wants this swipe. It does when its content can
+      // still move that way: swiping right walks the content back toward
+      // its start, swiping left takes it further on. A container already
+      // at the end of its travel - or at the start of a rightward swipe -
+      // has nothing to scroll, so the drawer may take the gesture after
+      // all and the swipe is not wasted.
+      function swipeScrollClaims(host, dx) {
+        if (!host) return false;
+        var room = host.scrollWidth - host.clientWidth;
+        if (room <= 1) return false;
+        if (dx > 0) return host.scrollLeft > 0;
+        return host.scrollLeft < room - 1;
+      }
+
+      function sidebarSwipeEnd() {
+        // The move listener goes with the gesture: it has to be able to
+        // cancel the page's scrolling, and a permanent non-passive listener
+        // would hold up every scroll on the page.
+        if (sidebarSwipeMove) {
+          document.removeEventListener('touchmove', sidebarSwipeMove);
+          sidebarSwipeMove = null;
+        }
+        sidebarTouchStart = null;
+        sidebarSwipe = null;
+      }
+
+      function sidebarSwipeMoveHandler(event) {
+        if (!sidebarTouchStart || !event.touches || !event.touches.length) return;
+        var touch = null;
+        for (var i = 0; i < event.touches.length; i++) {
+          if (event.touches[i].identifier === sidebarTouchStart.id) { touch = event.touches[i]; break; }
+        }
+        if (!touch) return;
+        var dx = touch.clientX - sidebarTouchStart.x;
+        var dy = touch.clientY - sidebarTouchStart.y;
+        if (!sidebarSwipe) {
+          // Lock the gesture on the first clear intent: sideways opens the
+          // drawer, vertical hands control back to the page's scrolling.
+          if (Math.abs(dx) < 10) return;
+          if (Math.abs(dy) > Math.abs(dx)) { sidebarSwipeEnd(); return; }
+          // A code block or a table that scrolls sideways keeps the
+          // horizontal gesture. The drawer never arms, so nothing is
+          // prevented and the browser scrolls the content instead.
+          if (swipeScrollClaims(sidebarTouchStart.host, dx)) { sidebarSwipeEnd(); return; }
+          sidebarSwipe = { width: sidebarDragWidth(), offset: 0, vx: null, lastX: touch.clientX, lastT: event.timeStamp };
+          sidebar.classList.add('is-dragging');
+          if (sidebarBackdrop) sidebarBackdrop.classList.add('is-dragging');
+        }
+        event.preventDefault();
+        var width = sidebarSwipe.width;
+        // The drawer rests one width to the left of the screen: the finger
+        // drags it in from there.
+        var offset = Math.max(-width, Math.min(0, -width + dx));
+        sidebarSwipe.offset = offset;
+        sidebar.style.transform = 'translateX(' + offset + 'px)';
+        if (sidebarBackdrop) sidebarBackdrop.style.opacity = String(Math.max(0, Math.min(1, 1 + offset / width)));
+        var step = (touch.clientX - sidebarSwipe.lastX) / Math.max(1, event.timeStamp - sidebarSwipe.lastT);
+        sidebarSwipe.vx = sidebarSwipe.vx === null ? step : 0.6 * step + 0.4 * sidebarSwipe.vx;
+        sidebarSwipe.lastX = touch.clientX;
+        sidebarSwipe.lastT = event.timeStamp;
+      }
+
+      document.addEventListener('touchstart', function (event) {
+        if (!event.touches || event.touches.length !== 1) return;
+        // Drop any earlier start so an ignored touch can never inherit one.
+        if (chatTopSwipeZone && chatTopSwipeZone.contains(event.target)) { sidebarSwipeEnd(); return; }
+        if (sidebar.classList.contains('is-open')) { sidebarSwipeEnd(); return; }
+        if (window.innerWidth > 860) { sidebarSwipeEnd(); return; }
+        var touch = event.touches[0];
+        // The scrollable box under the touch, if any: a code block or a
+        // table that scrolls sideways claims the horizontal gesture before
+        // the drawer can take it.
+        sidebarTouchStart = { id: touch.identifier, x: touch.clientX, y: touch.clientY, host: swipeScrollHost(event.target) };
+        sidebarSwipe = null;
+        sidebarSwipeMove = sidebarSwipeMoveHandler;
+        document.addEventListener('touchmove', sidebarSwipeMove, { passive: false });
+      }, { passive: true });
+
+      document.addEventListener('touchend', function () {
+        if (!sidebarTouchStart) return;
+        var swipe = sidebarSwipe;
+        sidebarSwipeEnd();
+        // A tap or a scroll, not a sideways swipe: nothing to open.
+        if (!swipe) return;
+        var width = swipe.width;
+        // The drawer opens when a third of it was travelled, or when the
+        // release carries enough rightward momentum to finish the job.
+        var opening = swipe.offset > -width / 3 || (swipe.vx !== null && swipe.vx > 0.45);
+        // The transitions come back before the drawer moves, so the release
+        // carries the sheet to its resting place.
+        sidebar.classList.remove('is-dragging');
+        if (sidebarBackdrop) {
+          sidebarBackdrop.classList.remove('is-dragging');
+          sidebarBackdrop.style.removeProperty('opacity');
+        }
+        if (opening) {
+          openMobileSidebar();
+        }
+        // Whether it opened or sprang back, the drawer leaves the inline
+        // offset behind: the class decides where it rests.
+        sidebar.style.removeProperty('transform');
+      });
+
+      document.addEventListener('touchcancel', function () {
+        if (!sidebarTouchStart) return;
+        var swipe = sidebarSwipe;
+        sidebarSwipeEnd();
+        if (!swipe) return;
+        // The gesture was taken away (a call, a system gesture): the drawer
+        // goes back where it came from.
+        sidebar.classList.remove('is-dragging');
+        if (sidebarBackdrop) {
+          sidebarBackdrop.classList.remove('is-dragging');
+          sidebarBackdrop.style.removeProperty('opacity');
+        }
+        sidebar.style.removeProperty('transform');
+      });
+
+      // Swipe right-to-left to close the drawer. The drawer follows the
+      // finger: sideways intent locks the gesture (vertical moves belong to
+      // the native scrolling of the history list), after which the drawer and
+      // the dimming backdrop track the touch one to one. On lift the drawer
+      // flies out - when a third of its width was travelled, or when the
+      // release carries enough leftward momentum from any distance - and
+      // otherwise snaps back open. Both endings animate from wherever the
+      // finger left the drawer, because the transitions suspended for the
+      // drag resume with the release.
+      var sidebarDragTouch = null;
+      var sidebarDrag = null;
+
+      function sidebarDragWidth() {
+        var rect = sidebar.getBoundingClientRect();
+        return rect.width || window.innerWidth;
+      }
+
+      sidebar.addEventListener('touchstart', function (event) {
+        if (!event.touches || event.touches.length !== 1) { sidebarDragTouch = null; return; }
+        if (window.innerWidth > 860 || !sidebar.classList.contains('is-open')) { sidebarDragTouch = null; return; }
+        var touch = event.touches[0];
+        sidebarDragTouch = { id: touch.identifier, x: touch.clientX, y: touch.clientY };
+        sidebarDrag = null;
+      }, { passive: true });
+
+      sidebar.addEventListener('touchmove', function (event) {
+        if (!sidebarDragTouch || !event.touches || !event.touches.length) return;
+        var touch = null;
+        for (var i = 0; i < event.touches.length; i++) {
+          if (event.touches[i].identifier === sidebarDragTouch.id) { touch = event.touches[i]; break; }
+        }
+        if (!touch) return;
+        var dx = touch.clientX - sidebarDragTouch.x;
+        var dy = touch.clientY - sidebarDragTouch.y;
+        if (!sidebarDrag) {
+          // Lock the gesture on the first clear intent: sideways closes the
+          // drawer, vertical hands control back to the history list.
+          if (Math.abs(dx) < 10) return;
+          if (Math.abs(dy) > Math.abs(dx)) { sidebarDragTouch = null; return; }
+          sidebarDrag = { vx: null, lastX: touch.clientX, lastT: event.timeStamp, offset: 0 };
+          sidebar.classList.add('is-dragging');
+          if (sidebarBackdrop) sidebarBackdrop.classList.add('is-dragging');
+        }
+        event.preventDefault();
+        var width = sidebarDragWidth();
+        var offset = Math.max(-width, Math.min(0, dx));
+        sidebarDrag.offset = offset;
+        sidebar.style.transform = 'translateX(' + offset + 'px)';
+        if (sidebarBackdrop) sidebarBackdrop.style.opacity = String(Math.max(0, Math.min(1, 1 + offset / width)));
+        var step = (touch.clientX - sidebarDrag.lastX) / Math.max(1, event.timeStamp - sidebarDrag.lastT);
+        sidebarDrag.vx = sidebarDrag.vx === null ? step : 0.6 * step + 0.4 * sidebarDrag.vx;
+        sidebarDrag.lastX = touch.clientX;
+        sidebarDrag.lastT = event.timeStamp;
+      });
+
+      function finishSidebarDrag(snapBack) {
+        if (!sidebarDrag) return;
+        var drag = sidebarDrag;
+        sidebarDrag = null;
+        sidebarDragTouch = null;
+        sidebar.classList.remove('is-dragging');
+        if (sidebarBackdrop) sidebarBackdrop.classList.remove('is-dragging');
+        var closing = !snapBack && (drag.offset <= -sidebarDragWidth() / 3 || (drag.vx !== null && drag.vx < -0.55));
+        if (closing) {
+          closeMobileSidebar();
+        } else {
+          // Snap back to the open position; clearing the inline offset lets
+          // the restored transition carry it there.
+          sidebar.style.removeProperty('transform');
+          if (sidebarBackdrop) sidebarBackdrop.style.removeProperty('opacity');
+        }
+      }
+
+      sidebar.addEventListener('touchend', function () {
+        finishSidebarDrag(false);
+      });
+      sidebar.addEventListener('touchcancel', function () {
+        finishSidebarDrag(true);
+      });
+
+      if (sidebarToggleMobile) {
+        document.addEventListener('keydown', function (event) {
+          if (event.key !== 'Escape' || window.innerWidth > 860 || !sidebar.classList.contains('is-open')) return;
+          closeMobileSidebar();
+        });
+      }
+
+      document.addEventListener('click', function (event) {
+        if (!sidebar.classList.contains('is-open')) return;
+        if (sidebar.contains(event.target) || (sidebarToggleMobile && sidebarToggleMobile.contains(event.target))) return;
+        // A layer above the drawer (the chat options popup, a dialog, the
+        // settings panel) owns the tap: the drawer must not react to it.
+        if (!isTopOverlayLayer('sidebar')) return;
+        closeMobileSidebar();
+      });
+
+      function setActiveHistoryItem(conversationId) {
+        historyList.querySelectorAll('.history-item').forEach(function (item) {
+          item.classList.toggle('is-active', item.getAttribute('data-id') === conversationId);
+        });
+      }
+
+      /* The chat options popup (Rename chat / Delete chat) is an overlay
+         layer too: it owns a history step, so the Android Back gesture
+         closes it instead of navigating the page away, and it sits on the
+         shield, so a tap around it never reaches the chat underneath. */
+      var openHistoryMenu = null;
+      var historyMenuLayer = {
+        id: 'history-menu',
+        z: 1100,
+        close: function () {
+          if (openHistoryMenu) {
+            openHistoryMenu.menu.classList.remove('is-open');
+            openHistoryMenu.toggle.setAttribute('aria-expanded', 'false');
+          }
+          openHistoryMenu = null;
+        }
+      };
+      function closeHistoryMenu() {
+        closeOverlayLayer('history-menu');
+      }
+      function placeHistoryMenu(menu, toggle) {
+        var rect = toggle.getBoundingClientRect();
+        var gutter = 12;
+        var gap = 6;
+        var height = menu.offsetHeight;
+        var roomBelow = window.innerHeight - rect.bottom - gutter;
+        var roomAbove = rect.top - gutter;
+        var openAbove = height > roomBelow && roomAbove > roomBelow;
+        menu.style.left = Math.max(gutter, Math.min(window.innerWidth - menu.offsetWidth - gutter, rect.right - menu.offsetWidth)) + 'px';
+        var top = openAbove ? rect.top - height - gap : rect.bottom + gap;
+        menu.style.top = Math.max(gutter, Math.min(window.innerHeight - height - gutter, top)) + 'px';
+      }
+      document.addEventListener('click', function (event) {
+        if (!openHistoryMenu) return;
+        if (openHistoryMenu.menu.contains(event.target) || openHistoryMenu.toggle.contains(event.target)) return;
+        // A layer above the popup owns the tap: the popup must not react to
+        // it (and it must not close the layer that is actually on top).
+        if (!isTopOverlayLayer('history-menu')) return;
+        closeHistoryMenu();
+      });
+      document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || !openHistoryMenu) return;
+        // A layer above the popup owns the Escape key.
+        if (!isTopOverlayLayer('history-menu')) return;
+        closeHistoryMenu();
+      });
+
+      window.addEventListener('resize', closeHistoryMenu);
+
+      /* Trash-can icon shared by the "Delete chat" buttons (sidebar popup,
+         confirm dialog and the Settings panel). */
+      var TRASH_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+
+      /* Pencil icon shared by the "Rename chat" buttons (sidebar popup and
+         the confirm dialog's Save button). */
+      var PENCIL_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg>';
+
+      function customPrompt(options) {
+        return new Promise(function (resolve) {
+          var overlay = document.getElementById('confirm-modal-overlay');
+          var titleEl = document.getElementById('confirm-modal-title');
+          var msgEl = document.getElementById('confirm-modal-message');
+          var okBtn = document.getElementById('confirm-modal-ok');
+          var cancelBtn = document.getElementById('confirm-modal-cancel');
+
+          titleEl.textContent = (options && options.title) || 'Rename';
+          msgEl.innerHTML = '';
+          if (options && options.message) {
+            var p = document.createElement('p');
+            p.textContent = options.message;
+            msgEl.appendChild(p);
+          }
+          var promptInput = document.createElement('input');
+          promptInput.type = 'text';
+          promptInput.className = 'confirm-input';
+          promptInput.style.width = '100%';
+          promptInput.style.marginTop = '10px';
+          promptInput.value = (options && options.defaultValue) || '';
+          // A password prompt (account deletion) has to mask what is typed
+          // and must not be offered back by the browser's autofill.
+          if (options && options.inputType === 'password') {
+            promptInput.type = 'password';
+            promptInput.autocomplete = 'current-password';
+          } else {
+            promptInput.autocomplete = 'off';
+          }
+          if (options && options.placeholder) promptInput.placeholder = options.placeholder;
+          msgEl.appendChild(promptInput);
+
+          var confirmLabel = (options && options.confirmText) || 'Save';
+          if (options && options.danger) {
+            okBtn.className = 'btn btn-outline account-row-danger';
+            okBtn.style.background = '';
+            okBtn.style.color = '';
+            okBtn.innerHTML = TRASH_ICON_SVG + '<span>' + confirmLabel + '</span>';
+          } else {
+            okBtn.className = 'btn btn-outline confirm-modal-ok';
+            okBtn.style.background = '';
+            okBtn.style.color = '';
+            okBtn.innerHTML = PENCIL_ICON_SVG + '<span>' + confirmLabel + '</span>';
+          }
+
+          overlay.hidden = false;
+          overlay.classList.add('is-visible');
+          setTimeout(function () { promptInput.focus(); promptInput.select(); }, 50);
+
+          var settled = false;
+          var result = null;
+          function cleanup(val) {
+            if (settled) return;
+            settled = true;
+            overlay.classList.remove('is-visible');
+            setTimeout(function () { overlay.hidden = true; msgEl.innerHTML = ''; }, 200);
+            okBtn.removeEventListener('click', onOk);
+            cancelBtn.removeEventListener('click', onCancel);
+            promptInput.removeEventListener('keydown', onKey);
+            document.removeEventListener('keydown', onEscape);
+            resolve(val);
+          }
+
+          function onOk() { result = promptInput.value.trim(); closeOverlayLayer('confirm'); }
+          function onCancel() { result = null; closeOverlayLayer('confirm'); }
+          function onKey(e) { if (e.key === 'Enter') onOk(); }
+          function onEscape(e) {
+            if (e.key !== 'Escape') return;
+            if (!isTopOverlayLayer('confirm')) return;
+            onCancel();
+          }
+
+          okBtn.addEventListener('click', onOk);
+          cancelBtn.addEventListener('click', onCancel);
+          promptInput.addEventListener('keydown', onKey);
+          document.addEventListener('keydown', onEscape);
+
+          // The dialog is an overlay layer: the Android Back gesture closes
+          // it (as a cancel) and a tap around it never reaches the chat.
+          openOverlayLayer({
+            id: 'confirm',
+            z: 700,
+            close: function () { cleanup(result); }
+          });
+        });
+      }
+
+      function customConfirm(options) {
+        return new Promise(function (resolve) {
+          var overlay = document.getElementById('confirm-modal-overlay');
+          var titleEl = document.getElementById('confirm-modal-title');
+          var msgEl = document.getElementById('confirm-modal-message');
+          var okBtn = document.getElementById('confirm-modal-ok');
+          var cancelBtn = document.getElementById('confirm-modal-cancel');
+
+          titleEl.textContent = (options && options.title) || 'Confirm';
+          msgEl.textContent = (options && options.message) || '';
+          var confirmLabel = (options && options.confirmText) || 'Confirm';
+          okBtn.className = (options && options.danger) ? 'btn btn-outline account-row-danger' : 'btn btn-outline confirm-modal-ok';
+          if (options && options.danger) {
+            okBtn.innerHTML = TRASH_ICON_SVG + '<span>' + confirmLabel + '</span>';
+          } else {
+            okBtn.textContent = confirmLabel;
+          }
+          overlay.hidden = false;
+          overlay.classList.add('is-visible');
+
+          var settled = false;
+          var result = false;
+          var waitTimer = null;
+          var waitRemaining = Math.max(0, Math.round(Number(options && options.waitSeconds) || 0));
+          var originalMessage = (options && options.message) || '';
+          var originalConfirmLabel = confirmLabel;
+          function setConfirmLabel(label) {
+            var labelNode = okBtn.querySelector('span');
+            if (labelNode) labelNode.textContent = label;
+            else okBtn.textContent = label;
+          }
+          function cleanup(value) {
+            if (settled) return;
+            settled = true;
+            if (waitTimer) clearInterval(waitTimer);
+            okBtn.disabled = false;
+            overlay.classList.remove('is-visible');
+            setTimeout(function () { overlay.hidden = true; }, 200);
+            okBtn.removeEventListener('click', onOk);
+            cancelBtn.removeEventListener('click', onCancel);
+            document.removeEventListener('keydown', onEscape);
+            resolve(value);
+          }
+
+          function onOk() { result = true; closeOverlayLayer('confirm'); }
+          function onCancel() { result = false; closeOverlayLayer('confirm'); }
+          function onEscape(e) {
+            if (e.key !== 'Escape') return;
+            if (!isTopOverlayLayer('confirm')) return;
+            onCancel();
+          }
+
+          okBtn.addEventListener('click', onOk);
+          cancelBtn.addEventListener('click', onCancel);
+          document.addEventListener('keydown', onEscape);
+          okBtn.focus();
+
+          if (waitRemaining > 0) {
+            okBtn.disabled = true;
+            msgEl.textContent = originalMessage + ' You can confirm in ' + waitRemaining + ' seconds.';
+            setConfirmLabel(originalConfirmLabel + ' (' + waitRemaining + ')');
+            waitTimer = setInterval(function () {
+              waitRemaining -= 1;
+              if (waitRemaining <= 0) {
+                clearInterval(waitTimer);
+                waitTimer = null;
+                okBtn.disabled = false;
+                msgEl.textContent = originalMessage;
+                setConfirmLabel(originalConfirmLabel);
+                return;
+              }
+              msgEl.textContent = originalMessage + ' You can confirm in ' + waitRemaining + ' seconds.';
+              setConfirmLabel(originalConfirmLabel + ' (' + waitRemaining + ')');
+            }, 1000);
+          }
+
+          // The dialog is an overlay layer: the Android Back gesture closes
+          // it (as a cancel) and a tap around it never reaches the chat.
+          openOverlayLayer({
+            id: 'confirm',
+            z: 700,
+            close: function () { cleanup(result); }
+          });
+        });
+      }
+
+      /* One place owns the chat title. The title is shown in several zones
+         at once — the sidebar history row, the chat-top pill and the row's
+         options popup — and every path that can change it (a manual rename,
+         a Cloud-mode generated title, a Local-mode generated title) used to
+         poke a different subset of those zones by hand. Any zone a path
+         forgot kept showing the old title: in Local mode the sidebar kept
+         the raw first message forever, and the options popup kept a stale
+         title after a generated rename because the popup lives on
+         document.body, outside the history list. applyConversationTitle()
+         is now the single writer, so every zone moves together. */
+      var conversationTitles = {};
+
+      function currentTitleFor(conversationId) {
+        if (conversationTitles[conversationId]) return conversationTitles[conversationId];
+        var cached = conversationCache && conversationCache[conversationId];
+        return (cached && cached.title) || '';
+      }
+
+      // Mirrors deriveTitle() in server/services/conversationService.js, so
+      // the placeholder a brand-new chat shows matches the title the server
+      // stored (and the sidebar shows) until a real title replaces it.
+      function deriveTitle(text) {
+        var cleaned = String(text || '')
+          .trim()
+          .replace(/\s+/g, ' ')
+          .replace(/^["'“”]+|["'“”]+$/g, '')
+          .trim();
+        return cleaned || 'New chat';
+      }
+
+      function applyConversationTitle(conversationId, title) {
+        if (!conversationId || typeof title !== 'string' || !title) return;
+        conversationTitles[conversationId] = title;
+
+        // Sidebar rows: the visible title and the toggle's accessible name.
+        historyList.querySelectorAll('.history-item').forEach(function (item) {
+          if (item.getAttribute('data-id') !== conversationId) return;
+          var titleEl = item.querySelector('.history-item-title');
+          if (titleEl) titleEl.textContent = title;
+          var toggle = item.querySelector('.history-item-menu-toggle');
+          if (toggle) toggle.setAttribute('aria-label', 'Chat options for ' + title);
+        });
+
+        // The row's options popup is appended to document.body, so it is not
+        // reachable from the history list and needs its own lookup.
+        document.querySelectorAll('.history-item-menu[data-conversation-id]').forEach(function (menu) {
+          if (menu.getAttribute('data-conversation-id') !== conversationId) return;
+          var menuTitle = menu.querySelector('.history-item-menu-title');
+          if (menuTitle) menuTitle.textContent = title;
+        });
+
+        // The chat-top pill only shows the open conversation's title.
+        if (conversationId === currentConversationId && chatTopTitle) {
+          chatTopTitle.textContent = title;
+        }
+
+        // The cached record is re-rendered when the chat is reopened.
+        if (conversationCache && conversationCache[conversationId]) {
+          conversationCache[conversationId].title = title;
+        }
+      }
+
+      function renameConversation(conversationId) {
+        if (!conversationId) return;
+        customPrompt({
+          title: 'Rename Chat',
+          message: 'Enter a new title for this conversation:',
+          defaultValue: currentTitleFor(conversationId)
+        }).then(function (newTitle) {
+          if (!newTitle) return;
+          return fetch('/api/chat/conversations/' + conversationId + '/title', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: newTitle }),
+          }).then(function (response) {
+            return response.json().then(function (data) {
+              if (!response.ok) {
+                throw new Error(data.error || 'Could not rename chat. Please try again.');
+              }
+              applyConversationTitle(conversationId, data.title);
+            });
+          });
+        }).catch(function (error) {
+          console.error(error);
+          showNotice('Could not rename chat', error.message || 'Please try again.');
+        });
+      }
+
+      function buildHistoryItem(conversation) {
+        var item = document.createElement('div');
+        item.className = 'history-item';
+        item.setAttribute('data-id', conversation.id);
+        item.setAttribute('role', 'button');
+        item.setAttribute('tabindex', '0');
+
+        var displayTitle = currentTitleFor(conversation.id);
+        var title = document.createElement('span');
+        title.className = 'history-item-title';
+        title.textContent = displayTitle;
+        item.appendChild(title);
+
+        var menuToggle = document.createElement('button');
+        menuToggle.type = 'button';
+        menuToggle.className = 'history-item-menu-toggle';
+        menuToggle.setAttribute('aria-label', 'Chat options for ' + displayTitle);
+        menuToggle.setAttribute('aria-haspopup', 'menu');
+        menuToggle.setAttribute('aria-expanded', 'false');
+        menuToggle.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="8" cy="13" r="1.2"/></svg>';
+        var actionMenu = document.createElement('div');
+        actionMenu.className = 'history-item-menu';
+        actionMenu.setAttribute('data-conversation-id', conversation.id);
+        actionMenu.setAttribute('role', 'menu');
+        var menuTitle = document.createElement('span');
+        menuTitle.className = 'history-item-menu-title';
+        menuTitle.textContent = displayTitle;
+        var menuDate = document.createElement('span');
+        menuDate.className = 'history-item-menu-date';
+        var createdAt = conversation.createdAt || conversation.updatedAt;
+        menuDate.textContent = createdAt ? 'Created ' + formatServerTime(createdAt) : 'Creation time unavailable';
+        // The second timestamp: when the chat was last used. The list is
+        // ordered by it, so it is the one that says how recent a chat is.
+        var menuLastActive = document.createElement('span');
+        menuLastActive.className = 'history-item-menu-date is-last';
+        var updatedAt = conversation.updatedAt;
+        menuLastActive.textContent = updatedAt ? 'Last active ' + formatServerTime(updatedAt) : 'Last active unavailable';
+        actionMenu.appendChild(menuTitle);
+        actionMenu.appendChild(menuDate);
+        actionMenu.appendChild(menuLastActive);
+        var renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.setAttribute('role', 'menuitem');
+        renameBtn.innerHTML = PENCIL_ICON_SVG + '<span>Rename chat</span>';
+        renameBtn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          closeHistoryMenu();
+          renameConversation(conversation.id);
+        });
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'history-item-delete';
+        del.setAttribute('aria-label', 'Delete conversation');
+        del.title = 'Delete chat';
+        del.setAttribute('role', 'menuitem');
+        del.classList.add('is-danger');
+        del.innerHTML = TRASH_ICON_SVG + '<span>Delete chat</span>';
+        del.addEventListener('click', function (event) {
+          event.stopPropagation();
+          closeHistoryMenu();
+          deleteConversation(conversation.id);
+        });
+        actionMenu.appendChild(renameBtn);
+        actionMenu.appendChild(del);
+        document.body.appendChild(actionMenu);
+        item.appendChild(menuToggle);
+        menuToggle.addEventListener('click', function (event) {
+          event.stopPropagation();
+          var shouldOpen = !actionMenu.classList.contains('is-open');
+          closeHistoryMenu();
+          if (!shouldOpen) return;
+          actionMenu.classList.add('is-open');
+          menuToggle.setAttribute('aria-expanded', 'true');
+          openHistoryMenu = { menu: actionMenu, toggle: menuToggle };
+          placeHistoryMenu(actionMenu, menuToggle);
+          openOverlayLayer(historyMenuLayer);
+        });
+        item.addEventListener('click', function (event) {
+          if (event.target.closest('button')) return;
+          closeHistoryMenu();
+          openConversation(conversation.id, { title: currentTitleFor(conversation.id) });
+        });
+        item.addEventListener('keydown', function (event) {
+          if (event.target !== item) return;
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openConversation(conversation.id, { title: currentTitleFor(conversation.id) });
+          }
+        });
+
+        return item;
+      }
+
+      /* The chat you just sent a message in floats to the top of the
+         history list. This is a DOM reorder rather than a re-read: the
+         server has not stamped the conversation yet at this point, so a
+         re-read would still hand back the old order. The list is re-read
+         from the server when the turn ends, which is where the confirmed
+         order comes from. */
+      function promoteHistoryItem(conversationId) {
+        if (!conversationId) return;
+        var item = historyList.querySelector('.history-item[data-id="' + conversationId + '"]');
+        if (!item) return;
+        var label = historyList.querySelector('.history-section-label');
+        // The rows live under the "Chats" heading, so the top of the rows
+        // is the heading's next sibling.
+        if (label) {
+          if (label.nextSibling === item) return;
+          historyList.insertBefore(item, label.nextSibling);
+          return;
+        }
+        historyList.insertBefore(item, historyList.firstChild);
+      }
+
+      var HISTORY_PAGE_SIZE = 30;
+
+      function loadHistoryList(activeId) {
+        closeHistoryMenu();
+        document.querySelectorAll('.history-item-menu[data-conversation-id]').forEach(function (menu) { menu.remove(); });
+
+        function appendItems(list) {
+          list.forEach(function (conversation) {
+            // Seed the title store from the server, but never overwrite a
+            // title this session already set: a rename that landed after
+            // this request went out is newer than what the list returns.
+            if (!conversationTitles[conversation.id]) conversationTitles[conversation.id] = conversation.title;
+            historyList.appendChild(buildHistoryItem(conversation));
+          });
+        }
+
+        function addLoadMore(hasMore) {
+          var old = historyList.querySelector('.history-load-more');
+          if (old) old.remove();
+          if (!hasMore) return;
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'history-load-more';
+          button.textContent = translate ? translate('sidebar.loadOlder') : 'Load older chats';
+          button.addEventListener('click', function () {
+            button.disabled = true;
+            var offset = historyList.querySelectorAll('.history-item').length;
+            fetch('/api/chat/conversations?limit=' + HISTORY_PAGE_SIZE + '&offset=' + offset)
+              .then(function (response) { return response.ok ? response.json() : { conversations: [], hasMore: false }; })
+              .then(function (data) {
+                appendItems(data.conversations || []);
+                addLoadMore(Boolean(data.hasMore));
+              })
+              .catch(function (error) {
+                button.disabled = false;
+                console.error(error);
+              });
+          });
+          historyList.appendChild(button);
+        }
+
+        fetch('/api/chat/conversations?limit=' + HISTORY_PAGE_SIZE + '&offset=0')
+          .then(function (response) { return response.ok ? response.json() : { conversations: [] }; })
+          .then(function (data) {
+            var list = data.conversations || [];
+            historyList.innerHTML = '';
+            if (!list.length) {
+              historyList.appendChild(historyEmpty);
+              if (!activeId) setChatLoading(false);
+              return;
+            }
+            var label = document.createElement('p');
+            label.className = 'history-section-label';
+            label.textContent = translate ? translate('sidebar.chats') : 'Chats';
+            historyList.appendChild(label);
+            appendItems(list);
+            addLoadMore(Boolean(data.hasMore));
+            if (activeId) setActiveHistoryItem(activeId);
+            if (!activeId) setChatLoading(false);
+          })
+          .catch(function (error) {
+            if (!activeId) setChatLoading(false);
+            console.error(error);
+          });
+      }
+
+      function toolLabel(call) {
+        var label = TOOL_LABELS[call.name] || call.name;
+        if (call.name === 'get_time' && call.result && call.result.time) {
+          label += ' → ' + call.result.time;
+        }
+        return label;
+      }
+
+      function humanizeKey(key) {
+        return key
+          .replace(/_/g, ' ')
+          .replace(/([a-z])([A-Z])/g, '$1 $2')
+          .replace(/^./, function (c) { return c.toUpperCase(); });
+      }
+
+      // Plain-language fallback for any tool result: one "Key: value" line
+      // per field instead of a raw JSON dump. Nested objects/arrays get
+      // JSON-stringified inline only as a last resort (kept short), since
+      // there's no generic way to prose-ify arbitrary nested data.
+      function humanizeValue(value) {
+        if (value === null || value === undefined) return '—';
+        if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+        if (Array.isArray(value)) {
+          if (!value.length) return 'None';
+          if (value.every(function (v) { return typeof v === 'string' || typeof v === 'number'; })) return value.join(', ');
+          return value.map(function (v) { return typeof v === 'object' ? JSON.stringify(v) : v; }).join('; ');
+        }
+        return JSON.stringify(value);
+      }
+
+      function renderFieldList(container, obj) {
+        var keys = Object.keys(obj);
+        if (!keys.length) {
+          var empty = document.createElement('p');
+          empty.className = 'tool-details-meta';
+          empty.textContent = 'No fields to show.';
+          container.appendChild(empty);
+          return;
+        }
+        var table = document.createElement('table');
+        table.className = 'tool-details-table';
+        var tbody = document.createElement('tbody');
+        keys.forEach(function (key) {
+          var row = document.createElement('tr');
+          var k = document.createElement('th');
+          k.scope = 'row';
+          k.textContent = humanizeKey(key);
+          var v = document.createElement('td');
+          v.textContent = humanizeValue(obj[key]);
+          row.appendChild(k);
+          row.appendChild(v);
+          tbody.appendChild(row);
+        });
+        table.appendChild(tbody);
+        container.appendChild(table);
+      }
+
+      // Per-tool renderers for a fully natural-language summary, checked
+      // before falling back to the generic field-list above.
+      var TOOL_RESULT_RENDERERS = {
+        get_time: function (container, call) {
+          var p = document.createElement('p');
+          p.className = 'tool-details-prose';
+          p.textContent = 'The current time is ' + (call.result && call.result.time || 'unknown') + '.';
+          container.appendChild(p);
+        },
+        ask_question: function (container, call) {
+          var questions = (call.result && call.result.questions) || [];
+          questions.forEach(function (q) {
+            var p = document.createElement('p');
+            p.className = 'tool-details-prose';
+            p.textContent = q.question + (q.options && q.options.length ? ' (options: ' + q.options.join(', ') + ')' : '');
+            container.appendChild(p);
+          });
+        },
+      };
+
+      function buildToolDetails(container, call) {
+        container.innerHTML = '';
+        var args = call.args || {};
+        var renderer = TOOL_RESULT_RENDERERS[call.name];
+
+        if (!renderer && Object.keys(args).length > 0) {
+          var argsLabel = document.createElement('div');
+          argsLabel.className = 'tool-details-section-label';
+          argsLabel.textContent = 'Arguments';
+          container.appendChild(argsLabel);
+          var argsBox = document.createElement('div');
+          argsBox.className = 'tool-details-fields';
+          renderFieldList(argsBox, args);
+          container.appendChild(argsBox);
+        }
+
+        var resultLabel = document.createElement('div');
+        resultLabel.className = 'tool-details-section-label';
+        resultLabel.textContent = 'Result';
+        container.appendChild(resultLabel);
+
+        if (renderer) {
+          renderer(container, call);
+        } else {
+          var resultBox = document.createElement('div');
+          resultBox.className = 'tool-details-fields';
+          renderFieldList(resultBox, call.result || {});
+          container.appendChild(resultBox);
+        }
+
+        var duration = typeof call.durationMs === 'number' ? (call.durationMs / 1000).toFixed(2) + ' sec' : null;
+        if (duration) {
+          var meta = document.createElement('div');
+          meta.className = 'tool-details-meta';
+          meta.textContent = 'Took ' + duration;
+          container.appendChild(meta);
+        }
+      }
+
+      function createToolStep(call, isActive) {
+        var step = document.createElement('details');
+        step.className = 'tool-step' + (isActive ? ' is-active' : ' is-done');
+        step.open = Boolean(isActive);
+
+        var summary = document.createElement('summary');
+        summary.className = 'tool-summary';
+        var dot = document.createElement('span');
+        dot.className = 'tool-dot';
+        var label = document.createElement('span');
+        label.className = 'tool-label';
+        label.textContent = isActive ? (TOOL_LABELS[call.name] || call.name) + '...' : toolLabel(call);
+        var chevron = document.createElement('span');
+        chevron.className = 'tool-summary-chevron';
+        chevron.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        summary.appendChild(dot);
+        summary.appendChild(label);
+        summary.appendChild(chevron);
+        step.appendChild(summary);
+
+        var detail = document.createElement('div');
+        detail.className = 'tool-details';
+        if (isActive) {
+          var waiting = document.createElement('div');
+          waiting.className = 'tool-details-meta';
+          waiting.textContent = 'Waiting for result…';
+          detail.appendChild(waiting);
+        } else {
+          buildToolDetails(detail, call);
+        }
+        step.appendChild(detail);
+        return step;
+      }
+
+      function finishToolStep(step, call) {
+        step.classList.remove('is-active');
+        step.classList.add('is-done');
+        step.open = false;
+        step.querySelector('.tool-label').textContent = toolLabel(call);
+        buildToolDetails(step.querySelector('.tool-details'), call);
+      }
+
+      function deleteConversation(conversationId) {
+        customConfirm({
+          title: 'Delete chat',
+          message: 'Are you sure you want to delete this chat?',
+          confirmText: 'Delete',
+          danger: true
+        }).then(function (confirmed) {
+          if (!confirmed) return;
+          delete conversationCache[conversationId];
+          delete conversationTitles[conversationId];
+          fetch('/api/chat/conversations/' + conversationId, { method: 'DELETE' })
+            .then(function () {
+              if (conversationId === currentConversationId) startNewChat();
+              loadHistoryList(currentConversationId);
+            })
+            .catch(function (error) { console.error(error); });
+        });
+      }
+
+      function deleteAllConversations() {
+        customConfirm({
+          title: 'Delete all chats',
+          message: 'Are you sure you want to delete ALL chats? This action cannot be undone.',
+          confirmText: 'Delete all',
+          danger: true
+        }).then(function (confirmed) {
+          if (!confirmed) return;
+          conversationCache = {};
+          conversationTitles = {};
+          fetch('/api/chat/conversations', { method: 'DELETE' })
+            .then(function () {
+              startNewChat();
+              loadHistoryList(null);
+              closeSettings();
+            })
+            .catch(function (error) { console.error(error); });
+        });
+      }
+
+      /* Deleting the account is permanent and takes the chats with it, so
+         the user confirms, waits through a cooling-off period, confirms once
+         more, and then enters their password before the request goes out. */
+      function deleteAccount() {
+        customConfirm({
+          title: 'Delete account',
+          message: 'This permanently removes your account, every saved chat and your profile. You will need to confirm again after a 30-second wait.',
+          confirmText: 'Continue',
+          danger: true
+        }).then(function (confirmed) {
+          if (!confirmed) return null;
+          return customConfirm({
+            title: 'Confirm account deletion',
+            message: 'This cannot be undone. You can cancel while the 30-second wait runs; then confirm again to continue.',
+            confirmText: 'Delete account',
+            waitSeconds: 30,
+            danger: true
+          });
+        }).then(function (confirmedAgain) {
+          if (!confirmedAgain) return null;
+          return customPrompt({
+            title: 'Enter your password',
+            message: 'One last step: enter your password to permanently delete this account.',
+            placeholder: 'Your password',
+            confirmText: 'Delete account',
+            inputType: 'password',
+            danger: true
+          });
+        }).then(function (password) {
+          if (!password) return;
+          fetch('/api/auth/account', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: password })
+          }).then(function (response) {
+            if (response.status === 204) {
+              // The account and every chat attached to it are gone, so the
+              // local copies go with them rather than being left behind
+              // for the next person to sign in on this browser.
+              conversationCache = {};
+              conversationTitles = {};
+              try {
+                localStorage.removeItem('initium-last-conversation');
+              } catch (error) { /* storage disabled - nothing to clear */ }
+              window.location.href = '/';
+              return;
+            }
+            return response.json().catch(function () { return {}; }).then(function (body) {
+              showNotice('Could not delete account', body.error || 'Please try again.');
+            });
+          }).catch(function (error) {
+            console.error(error);
+            showNotice('Could not delete account', 'We could not reach the server. Please try again.');
+          });
+        });
+      }
+
+      function renderStoredMessage(msg, sourceMessage) {
+        if (msg.role === 'user') {
+          addBubble(msg.content, 'user', formatTime(parseServerDate(msg.createdAt)));
+          return;
+        }
+        if (msg.role !== 'assistant') return;
+
+        enteractivity();
+        var row = document.createElement('div');
+        row.className = 'bot-row';
+        if (sourceMessage) row.setAttribute('data-source', sourceMessage);
+        row.setAttribute('data-assistant-message-id', msg.id);
+        var logo = document.createElement('span');
+        logo.className = 'bot-logo';
+        logo.setAttribute('aria-hidden', 'true');
+        logo.innerHTML = BOT_LOGO_SVG;
+        var content = document.createElement('div');
+        content.className = 'bot-content';
+
+        if ((msg.toolCalls && msg.toolCalls.length) || (msg.generationTimes && msg.generationTimes.length)) {
+          var trace = document.createElement('div');
+          trace.className = 'tool-trace';
+          function appendGenerationTime(seconds, actions) {
+            var label = document.createElement('div');
+            label.className = 'thinking-indicator generation-time-label';
+            actions = Number(actions) || 0;
+            label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' + actions + ' ' + translate(actions === 1 ? 'chat.action' : 'chat.actions');
+            trace.appendChild(label);
+          }
+          if (msg.trace && msg.trace.length) {
+            var actionsSinceSimplification = 0;
+            msg.trace.forEach(function (entry) {
+              if (entry.type === 'tool' && entry.call) {
+                trace.appendChild(createToolStep(entry.call, false));
+                actionsSinceSimplification++;
+              }
+              if (entry.type === 'simplified') {
+                appendGenerationTime(entry.seconds, entry.actions === undefined ? actionsSinceSimplification : entry.actions);
+                actionsSinceSimplification = 0;
+              }
+            });
+          } else {
+            (msg.toolCalls || []).forEach(function (call) {
+              trace.appendChild(createToolStep(call, false));
+            });
+            (msg.generationTimes || []).forEach(function (seconds, index) {
+              appendGenerationTime(seconds, index === 1 ? (msg.toolCalls || []).length : 0);
+            });
+          }
+          content.appendChild(trace);
+        }
+
+        var div = document.createElement('div');
+        div.className = 'chat-bubble bot';
+        div.innerHTML = renderMarkdown(msg.content);
+        content.appendChild(div);
+        content.appendChild(makeMeta(msg.content, formatTime(parseServerDate(msg.createdAt)), false, null, true));
+        row.appendChild(logo);
+        row.appendChild(content);
+        messages.appendChild(row);
+      }
+
+      var conversationCache = {};
+
+      var MESSAGE_PAGE_SIZE = 40;
+
+      function loadEarlierMessages(conversationId, before, button) {
+        button.disabled = true;
+        button.textContent = translate('chat.loadingEarlier');
+        fetch('/api/chat/conversations/' + conversationId + '?limit=' + MESSAGE_PAGE_SIZE + '&before=' + encodeURIComponent(before))
+          .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('not_found')); })
+          .then(function (older) {
+            var cached = conversationCache[conversationId];
+            if (!cached) return;
+            var previousHeight = messages.scrollHeight;
+            var previousTop = chatWrap.scrollTop;
+            cached.messages = (older.messages || []).concat(cached.messages || []);
+            cached.hasMore = Boolean(older.hasMore);
+            cached.nextBefore = older.nextBefore || null;
+            renderConversation(cached, conversationId, false);
+            chatWrap.scrollTop = previousTop + (messages.scrollHeight - previousHeight);
+          })
+          .catch(function (error) {
+            console.error(error);
+            button.disabled = false;
+            button.textContent = translate('chat.loadEarlier');
+          });
+      }
+
+      function renderConversation(data, conversationId, pushState) {
+        currentConversationId = data.id;
+        refreshChatActionAvailability();
+        if (chatTopTitle) chatTopTitle.textContent = data.title;
+        // The chat comes with the number of operations that were run for
+        // it, and whatever was running for the previous chat is dropped.
+        opsDropAll();
+        opsSetTotal(data.id, data.operations);
+        // The stored decisions (tokens, title, highlight, suggestions,
+        // failures and retries) come back with the conversation.
+        opsSetActivity(data.id, data.activity);
+        resetChatView();
+        var lastUserMessage = '';
+        data.messages.forEach(function (msg) {
+          if (msg.role === 'user') lastUserMessage = msg.content;
+          renderStoredMessage(msg, msg.role === 'assistant' ? lastUserMessage : '');
+        });
+        if (data.hasMore && data.nextBefore) {
+          var loadEarlier = document.createElement('button');
+          loadEarlier.type = 'button';
+          loadEarlier.className = 'load-earlier-messages';
+          loadEarlier.textContent = translate('chat.loadEarlier');
+          loadEarlier.addEventListener('click', function () {
+            loadEarlierMessages(conversationId, data.nextBefore, loadEarlier);
+          });
+          messages.insertBefore(loadEarlier, messages.firstChild);
+        }
+        // A question turn that is still the last message is interactive
+        // again after a reload: the payload is stored with the message, so
+        // the card is rebuilt instead of degrading to its plain-text summary.
+        var lastMessage = data.messages[data.messages.length - 1];
+        if (lastMessage && lastMessage.role === 'assistant' && lastMessage.question && lastMessage.question.length) {
+          renderQuestionCard(questionDock, lastMessage.question, function (answerText) {
+            handleUserMessage(answerText);
+          });
+        }
+        if (data.messages.length) {
+          chatWrap.classList.add('has-messages');
+          hasEnteredactivity = true;
+          refreshRetry();
+        }
+        setActiveHistoryItem(conversationId);
+        closeMobileSidebar();
+        chatWrap.scrollTop = chatWrap.scrollHeight;
+        // A short conversation never scrolls, so the jump to the bottom fires
+        // no scroll event and the caption would never learn that a chat is
+        // loaded. Re-evaluate it here instead.
+        updateScrollBtn();
+        setLastConversationCookie(conversationId);
+        updateUrlForConversation(conversationId, pushState);
+      }
+
+      function openConversation(conversationId, options) {
+        if (settingsOpen) closeSettings();
+        var pushState = !options || options.pushState !== false;
+        var knownTitle = options && options.title;
+        viewGeneration++;
+        currentConversationId = conversationId;
+        refreshChatActionAvailability();
+        var requestGeneration = viewGeneration;
+        isResponding = false;
+        followOutput = false;
+        // Whatever was running belongs to the chat that is being left.
+        opsDropAll();
+        if (followTimer) {
+          clearInterval(followTimer);
+          followTimer = null;
+        }
+
+        // Optimistic frontend response: update the chrome instantly so the
+        // user gets immediate feedback without waiting for the network.
+        if (knownTitle && chatTopTitle) chatTopTitle.textContent = knownTitle;
+        setActiveHistoryItem(conversationId);
+        closeMobileSidebar();
+        updateUrlForConversation(conversationId, pushState);
+        setLastConversationCookie(conversationId);
+
+        // Instant switch for already-visited conversations — no loader at all.
+        var cached = conversationCache[conversationId];
+        if (cached) {
+          setChatLoading(false);
+          renderConversation(cached, conversationId, false);
+          return;
+        }
+
+        setChatLoading(true);
+
+        fetch('/api/chat/conversations/' + conversationId + '?limit=' + MESSAGE_PAGE_SIZE)
+          .then(function (response) {
+            if (!response.ok) throw new Error('not_found');
+            return response.json();
+          })
+          .then(function (data) {
+            if (requestGeneration !== viewGeneration) return;
+            setChatLoading(false);
+            conversationCache[data.id] = data;
+            renderConversation(data, conversationId, false);
+          })
+          .catch(function (error) {
+            if (requestGeneration !== viewGeneration) return;
+            setChatLoading(false);
+            if (error && error.message === 'not_found') clearLastConversationCookie();
+            console.error(error);
+          });
+      }
+
+      var hasEnteredactivity = false;
+
+      /* The composer is centred in the empty state and pinned to the floor once
+         there are messages, so it has to travel between the two. settleForm()
+         is handed that distance; it just has to apply it, so the form walks
+         the path the eye expects instead of teleporting. Pure transform, so
+         nothing reflows and no scrollbar flickers mid-flight. */
+      function settleForm(shift) {
+        if (!form || !(shift > 0)) return;
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+        var timer = null;
+        function stop() {
+          form.classList.remove('is-settling');
+          form.style.removeProperty('--settle-shift');
+          form.removeEventListener('animationend', onEnd);
+          if (timer) clearTimeout(timer);
+        }
+        function onEnd(event) {
+          // animationend bubbles, and the toolbar/model picker animate too.
+          if (event.target !== form || event.animationName !== 'chat-form-settle') return;
+          stop();
+        }
+
+        form.style.setProperty('--settle-shift', shift + 'px');
+        form.classList.add('is-settling');
+        form.addEventListener('animationend', onEnd);
+        // Belt and braces: never strand the class (tab hidden mid-flight,
+        // compositor dropped the animation) or the composer mid-air.
+        timer = setTimeout(stop, 700);
+      }
+
+      function enteractivity() {
+        if (empty && !empty.classList.contains('is-leaving')) {
+          empty.classList.add('is-leaving');
+          setTimeout(function () {
+            if (empty && empty.parentNode) empty.remove();
+          }, 280);
+        }
+        if (!hasEnteredactivity) {
+          hasEnteredactivity = true;
+          // FLIP: read the composer either side of the toggle. Both reads
+          // force layout, so the difference IS the distance to travel.
+          var centredTop = form.getBoundingClientRect().top;
+          chatWrap.classList.add('has-messages');
+          settleForm(centredTop - form.getBoundingClientRect().top);
+          // The pane just left the empty state, so the caption has to be
+          // re-evaluated: the class flip on its own fires no scroll event.
+          updateScrollBtn();
+        }
+      }
+
+      var isResponding = false;
+      var queue = [];
+
+      function setComposerToolLock(locked) {
+        if (!form) return;
+        form.classList.toggle('is-tool-running', locked);
+        if (!locked && chatInputArea) chatInputArea.classList.remove('is-asking');
+        input.disabled = locked;
+        form.querySelectorAll('button').forEach(function (button) {
+          button.disabled = locked;
+        });
+      }
+
+      function renderQueue() {
+        queueCount.textContent = String(queue.length);
+        queueBar.hidden = queue.length === 0;
+        while (queueList.firstChild) queueList.removeChild(queueList.firstChild);
+        queue.forEach(function (text) {
+          var item = document.createElement('div');
+          item.className = 'queue-item';
+          item.textContent = text;
+          queueList.appendChild(item);
+        });
+        positionScrollBtn();
+      }
+
+      function enqueueMessage(text) {
+        queue.push(text);
+        renderQueue();
+      }
+
+      function onBotDone() {
+        isResponding = false;
+        setComposerToolLock(false);
+        // The server stamps the conversation while the turn runs, so the
+        // history is re-read here: the chat that was just used is now the
+        // most recently used one and belongs on top of the list.
+        if (currentConversationId) loadHistoryList(currentConversationId);
+        if (queue.length) {
+          var next = queue.shift();
+          renderQueue();
+          handleUserMessage(next);
+        } else {
+          if (followOutput) scrollPageBottom(false);
+          updateScrollBtn();
+        }
+      }
+
+      queueToggle.addEventListener('click', function () {
+        var collapsed = queueBar.classList.toggle('is-collapsed');
+        queueToggle.setAttribute('aria-expanded', String(!collapsed));
+        positionScrollBtn();
+      });
+
+      queueEdit.addEventListener('click', function () {
+        if (!queue.length) return;
+        input.value = queue.join('\n');
+        queue = [];
+        renderQueue();
+        autosizeInput();
+        input.focus();
+      });
+
+      queueForget.addEventListener('click', function () {
+        queue = [];
+        renderQueue();
+      });
+
+      function autosizeInput() {
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+        form.classList.toggle('has-draft', Boolean(input.value.trim()));
+      }
+
+      input.addEventListener('input', autosizeInput);
+
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          form.requestSubmit();
+        }
+      });
+
+      var emptyInner = empty ? empty.innerHTML : '';
+
+      function setChatLoading(isLoading) {
+        if (chatLoading) chatLoading.hidden = !isLoading;
+        if (chatWrap) chatWrap.classList.toggle('is-loading', isLoading);
+      }
+
+      /* The new-chat control: the Utilities row at the top of the column. */
+      var newChatBtn = document.getElementById('new-chat-btn-util');
+      var chatTopTitle = document.getElementById('chat-top-title');
+      var currentConversationId = null;
+      var viewGeneration = 0;
+
+      function resetChatView() {
+        messages.innerHTML = '';
+        var d = document.createElement('div');
+        d.className = 'chat-empty';
+        d.id = 'chat-empty';
+        d.innerHTML = emptyInner;
+        messages.appendChild(d);
+        if (typeof translateElement === 'function') translateElement(d);
+        empty = d;
+        chatWrap.classList.remove('has-messages');
+        hasEnteredactivity = false;
+        hideFollowup();
+        if (typeof questionDock !== 'undefined' && questionDock) {
+          questionDock.classList.remove('is-active');
+          questionDock.innerHTML = '';
+        }
+        queue = [];
+        renderQueue();
+        input.value = '';
+        autosizeInput();
+        input.focus();
+        followOutput = false;
+        if (followTimer) {
+          clearInterval(followTimer);
+          followTimer = null;
+        }
+        chatWrap.scrollTop = 0;
+        updateScrollBtn();
+      }
+
+      function startNewChat(options) {
+        if (settingsOpen) closeSettings();
+        var pushState = !options || options.pushState !== false;
+        viewGeneration++;
+        // New chat is purely local — never show the loader here, and clear
+        // any loader left behind by an in-flight conversation fetch.
+        isResponding = false;
+        setComposerToolLock(false);
+        setChatLoading(false);
+        currentConversationId = null;
+        refreshChatActionAvailability();
+        // No chat is loaded, so there is nothing to count: the pill goes
+        // empty - it only shows itself once a chat exists - and any
+        // operation that was still running for the previous chat is
+        // dropped.
+        opsDropAll();
+        // No chat is loaded, so there is no title to show: the pill keeps
+        // only the sidebar toggle until a conversation is opened.
+        if (chatTopTitle) chatTopTitle.textContent = '';
+        resetChatView();
+        setActiveHistoryItem(null);
+        closeMobileSidebar();
+        clearLastConversationCookie();
+        updateUrlForNewChat(pushState);
+      }
+
+      if (newChatBtn) newChatBtn.addEventListener('click', startNewChat);
+
+      autosizeInput();
+
+      var micBtn = document.getElementById('chat-mic');
+      var SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (micBtn && SpeechRecognitionCtor) {
+        micBtn.hidden = false;
+        var recognition = new SpeechRecognitionCtor();
+        recognition.lang = navigator.language || navigator.userLanguage || 'en-US';
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+        var isRecording = false;
+        var voiceDraft = '';
+        var voiceFinal = '';
+
+        recognition.addEventListener('result', function (event) {
+          var interim = '';
+          for (var i = event.resultIndex; i < event.results.length; i++) {
+            var transcript = event.results[i][0].transcript;
+            if (event.results[i].isFinal) voiceFinal += transcript;
+            else interim += transcript;
+          }
+          input.value = voiceDraft + voiceFinal + interim;
+          autosizeInput();
+          input.focus();
+        });
+
+        recognition.addEventListener('end', function () {
+          isRecording = false;
+          micBtn.classList.remove('is-recording');
+          if (voiceFinal) {
+            input.value = voiceDraft + voiceFinal;
+            autosizeInput();
+          }
+          voiceDraft = '';
+          voiceFinal = '';
+        });
+
+        recognition.addEventListener('error', function () {
+          isRecording = false;
+          micBtn.classList.remove('is-recording');
+        });
+
+        micBtn.addEventListener('click', function () {
+          if (isRecording) {
+            recognition.stop();
+            return;
+          }
+          voiceDraft = input.value ? input.value + ' ' : '';
+          voiceFinal = '';
+          isRecording = true;
+          micBtn.classList.add('is-recording');
+          recognition.start();
+        });
+      }
+
+      // ---------- Composer expand / collapse (ChatGPT-style) ----------
+      // One toggle button, two states: the pill stays clean while it is an
+      // empty row (the button only fades in once there is a draft or the
+      // composer is expanded), then the arrows-out icon grows the composer
+      // into a tall rounded rectangle and the arrows-in icon shrinks it back.
+      var chatExpand = document.getElementById('chat-expand');
+      function setChatExpanded(open) {
+        if (!form || !chatExpand) return;
+        form.classList.toggle('is-expanded', open);
+        chatExpand.setAttribute('aria-expanded', String(open));
+        var label = open ? 'Collapse composer' : 'Expand composer';
+        chatExpand.setAttribute('aria-label', label);
+        chatExpand.setAttribute('data-tooltip', label);
+        // The tooltip may already be pinned to this button; re-read its label
+        // so a hover that survives the click shows the next action, and the
+        // anchor point follows whatever moved.
+        if (tooltipTarget === chatExpand) showChatTooltip(chatExpand);
+      }
+      if (chatExpand) {
+        chatExpand.addEventListener('click', function (event) {
+          event.stopPropagation();
+          setChatExpanded(!form.classList.contains('is-expanded'));
+          autosizeInput();
+          input.focus();
+        });
+        // Escape backs out of the expanded composer just like it dismisses
+        // the pickers.
+        form.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && form.classList.contains('is-expanded')) {
+            setChatExpanded(false);
+            autosizeInput();
+          }
+        });
+      }
+
+      // ---------- Chat actions / model picker ----------
+      var modelPicker = document.getElementById('model-picker');
+      var modelPickerTrigger = document.getElementById('model-picker-trigger');
+      var chatActionsPanel = document.getElementById('chat-actions-panel');
+      var chatActionNew = document.getElementById('chat-action-new');
+      var chatActionModel = document.getElementById('chat-action-model');
+      var chatActionModelLabel = document.getElementById('chat-action-model-label');
+      var chatActionRename = document.getElementById('chat-action-rename');
+      var chatActionRenameDetail = document.getElementById('chat-action-rename-detail');
+      var chatActionDelete = document.getElementById('chat-action-delete');
+      var chatActionDeleteDetail = document.getElementById('chat-action-delete-detail');
+      var chatActionSettings = document.getElementById('chat-action-settings');
+      var chatActionsTrack = document.getElementById('chat-actions-track');
+      var modelPickerPanel = document.getElementById('model-picker-panel');
+
+      var chatActionCards = Array.prototype.slice.call(
+        chatActionsTrack.querySelectorAll('.chat-action-card'));
+      var actionProgress = 0;
+      var actionIndex = 0;
+      var actionAnimating = false;
+      var actionDrag = null;
+      var actionWheelAccum = 0;
+      var actionSuppressClickUntil = 0;
+
+      function actionViewport() {
+        return chatActionsTrack.parentElement;
+      }
+
+      function actionStep() {
+        var viewport = actionViewport();
+        var width = viewport ? viewport.clientWidth : 560;
+        return Math.min(126, Math.max(92, width * 0.22));
+      }
+
+      function wrapActionProgress(value) {
+        var count = chatActionCards.length;
+        if (!count) return 0;
+        return ((value % count) + count) % count;
+      }
+
+      // Coverflow, but restrained: a few degrees of rotation, a small drop
+      // in scale, and transparency for the cards behind. The index is
+      // circular, so wheel/drag never hit an edge - the strip loops.
+      function renderChatActionCarousel(animate) {
+        if (!chatActionCards.length) return;
+        var count = chatActionCards.length;
+        var step = actionStep();
+        chatActionCards.forEach(function (card, index) {
+          var difference = ((index - actionProgress + count / 2) % count + count) % count - count / 2;
+          var distance = Math.abs(difference);
+          var x = difference * step;
+          var y = distance * 6;
+          var rotation = difference * 4.2;
+          var scale = 1 - Math.min(0.2, distance * 0.07);
+          var opacity = Math.max(0.38, 1 - distance * 0.28);
+          card.style.transition = animate ? '' : 'none';
+          card.style.zIndex = String(100 - Math.round(distance * 10));
+          card.style.opacity = String(opacity);
+          card.style.pointerEvents = distance > 2.35 ? 'none' : '';
+          card.style.transform = 'translate3d(calc(-50% + ' + x + 'px), ' + y +
+            'px, 0) rotate(' + rotation + 'deg) scale(' + scale + ')';
+          card.classList.toggle('is-current', distance < 0.5);
+        });
+      }
+
+      function settleActionCarousel(target) {
+        actionAnimating = true;
+        actionProgress = target;
+        renderChatActionCarousel(true);
+        window.setTimeout(function () {
+          actionProgress = Math.round(wrapActionProgress(actionProgress));
+          actionIndex = actionProgress;
+          renderChatActionCarousel(false);
+          actionAnimating = false;
+        }, 480);
+      }
+
+      function moveChatActionCarousel(direction) {
+        if (actionAnimating) return;
+        var base = Math.round(actionProgress);
+        settleActionCarousel(base + direction);
+      }
+
+      renderChatActionCarousel(false);
+      window.addEventListener('resize', function () {
+        if (!chatActionsPanel.hidden) renderChatActionCarousel(false);
+      });
+
+      function setActionPanelOpen(isOpen) {
+        if (!modelPicker || !chatActionsPanel) return;
+        if (isOpen) setModelPickerOpen(false);
+        chatActionsPanel.hidden = !isOpen;
+        modelPicker.classList.toggle('is-open', isOpen);
+        modelPickerTrigger.setAttribute('aria-expanded', String(isOpen));
+        if (isOpen) {
+          requestAnimationFrame(function () {
+            actionProgress = wrapActionProgress(actionProgress);
+            renderChatActionCarousel(false);
+          });
+        }
+      }
+
+      function setModelPickerOpen(isOpen) {
+        if (!modelPicker) return;
+        if (isOpen) {
+          setActionPanelOpen(false);
+          setComputerPickerOpen(false);
+        }
+        modelPicker.classList.toggle('is-open', isOpen);
+        modelPickerPanel.hidden = !isOpen;
+        if (chatActionModel) chatActionModel.setAttribute('aria-expanded', String(isOpen));
+      }
+
+      function refreshChatActionAvailability() {
+        var hasConversation = Boolean(currentConversationId);
+        if (chatActionRename) {
+          chatActionRename.disabled = !hasConversation;
+          chatActionRename.title = hasConversation ? 'Rename current chat' : 'Open a chat to rename it';
+        }
+        if (chatActionRenameDetail) {
+          chatActionRenameDetail.textContent = hasConversation
+            ? "Change this chat's title"
+            : 'Open a chat to rename';
+        }
+        if (chatActionDelete) {
+          chatActionDelete.disabled = !hasConversation;
+          chatActionDelete.title = hasConversation ? 'Delete current chat' : 'Open a chat to delete it';
+        }
+        if (chatActionDeleteDetail) {
+          chatActionDeleteDetail.textContent = hasConversation
+            ? 'Permanently remove this chat'
+            : 'Open a chat to delete';
+        }
+      }
+
+      function refreshModelPickerLabel() {
+        if (!modelPickerTrigger) return;
+        modelPickerTrigger.title = 'Chat actions';
+        modelPickerTrigger.setAttribute('aria-label', 'Open chat actions');
+        if (chatActionModelLabel) chatActionModelLabel.textContent = 'Initium Cloud';
+      }
+
+      if (modelPickerTrigger && modelPicker) {
+        modelPickerTrigger.addEventListener('click', function (event) {
+          event.stopPropagation();
+          setActionPanelOpen(chatActionsPanel.hidden);
+          if (!chatActionsPanel.hidden) renderChatActionCarousel();
+        });
+        var actionViewportEl = chatActionsTrack.parentElement;
+
+        // The cards are positioned by renderChatActionCarousel(), so a drag
+        // changes the float index rather than scrollLeft. No pointer capture:
+        // capturing on the viewport swallows the card's click event, which is
+        // why the actions stopped responding.
+        actionViewportEl.addEventListener('pointerdown', function (event) {
+          if (event.button !== 0) return;
+          actionDrag = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startProgress: actionProgress,
+            lastX: event.clientX,
+            lastTime: performance.now(),
+            velocity: 0,
+            moved: false,
+          };
+          actionViewportEl.classList.add('is-dragging');
+        });
+
+        document.addEventListener('pointermove', function (event) {
+          if (!actionDrag || event.pointerId !== actionDrag.pointerId) return;
+          var dx = event.clientX - actionDrag.startX;
+          if (!actionDrag.moved && Math.abs(dx) > 6) actionDrag.moved = true;
+          if (!actionDrag.moved) return;
+          var now = performance.now();
+          var elapsed = Math.max(1, now - actionDrag.lastTime);
+          actionDrag.velocity = (event.clientX - actionDrag.lastX) / elapsed * 1000;
+          actionDrag.lastX = event.clientX;
+          actionDrag.lastTime = now;
+          actionProgress = actionDrag.startProgress - dx / actionStep();
+          renderChatActionCarousel(false);
+        });
+
+        function endActionDrag(event) {
+          if (!actionDrag || (event && event.pointerId !== actionDrag.pointerId)) return;
+          var drag = actionDrag;
+          actionDrag = null;
+          actionViewportEl.classList.remove('is-dragging');
+          if (!drag.moved) {
+            renderChatActionCarousel(true);
+            return;
+          }
+          actionSuppressClickUntil = Date.now() + 320;
+          var endX = event && typeof event.clientX === 'number' ? event.clientX : drag.lastX;
+          var shift = Math.max(-3, Math.min(3,
+            Math.round(-(endX - drag.startX) / actionStep() - drag.velocity / 900)));
+          settleActionCarousel(Math.round(drag.startProgress) + shift);
+        }
+
+        document.addEventListener('pointerup', endActionDrag);
+        document.addEventListener('pointercancel', endActionDrag);
+
+        // The wheel loops through the cards. Both axes count, so a plain
+        // mouse wheel and a trackpad both work.
+        actionViewportEl.addEventListener('wheel', function (event) {
+          var delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+          if (!delta) return;
+          event.preventDefault();
+          actionWheelAccum += delta;
+          if (Math.abs(actionWheelAccum) < 38) return;
+          var direction = actionWheelAccum > 0 ? 1 : -1;
+          actionWheelAccum = 0;
+          moveChatActionCarousel(direction);
+        }, { passive: false });
+
+        document.addEventListener('click', function (event) {
+          if (Date.now() >= actionSuppressClickUntil) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          actionSuppressClickUntil = 0;
+        }, true);
+        if (chatActionNew) {
+          chatActionNew.addEventListener('click', function () {
+            setActionPanelOpen(false);
+            startNewChat();
+          });
+        }
+        if (chatActionModel) {
+          chatActionModel.addEventListener('click', function () {
+            setModelPickerOpen(true);
+          });
+        }
+        if (chatActionRename) {
+          chatActionRename.addEventListener('click', function () {
+            if (!currentConversationId) return;
+            setActionPanelOpen(false);
+            renameConversation(currentConversationId);
+          });
+        }
+        if (chatActionDelete) {
+          chatActionDelete.addEventListener('click', function () {
+            if (!currentConversationId) return;
+            setActionPanelOpen(false);
+            deleteConversation(currentConversationId);
+          });
+        }
+        if (chatActionSettings) {
+          chatActionSettings.addEventListener('click', function () {
+            setActionPanelOpen(false);
+            openSettings();
+          });
+        }
+        document.addEventListener('click', function (event) {
+          if (!modelPicker.contains(event.target) && !chatActionsPanel.contains(event.target)) {
+            setModelPickerOpen(false);
+            setActionPanelOpen(false);
+          }
+        });
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') {
+            setModelPickerOpen(false);
+            setActionPanelOpen(false);
+          }
+        });
+        var cloudOptionBtn = modelPicker.querySelector('.model-picker-option[data-mode="cloud"]');
+        if (cloudOptionBtn) {
+          cloudOptionBtn.addEventListener('click', function () {
+            setModelPickerOpen(false);
+          });
+        }
+      }
+
+      refreshModelPickerLabel();
+      refreshChatActionAvailability();
+
+      var computerPicker = document.getElementById('computer-picker');
+      var computerPickerTrigger = document.getElementById('computer-picker-trigger');
+      var computerPickerPanel = document.getElementById('computer-picker-panel');
+      var computerPickerLabel = document.getElementById('computer-picker-label');
+      var accountNoticeOverlay = document.getElementById('account-notice-overlay');
+      var accountNoticeOkay = document.getElementById('account-notice-ok');
+      var accountType = 'Standard basic';
+      var computerMode = localStorage.getItem('initium-computer-mode') === 'cloud' ? 'cloud' : 'none';
+      function closeAccountNotice() {
+        if (!accountNoticeOverlay || accountNoticeOverlay.hidden) return;
+        closeOverlayLayer('account-notice');
+      }
+      function showAccountNotice() {
+        if (!accountNoticeOverlay) return;
+        accountNoticeOverlay.hidden = false;
+        accountNoticeOverlay.classList.add('is-visible');
+        setTimeout(function () { accountNoticeOkay.focus(); }, 20);
+        openOverlayLayer({
+          id: 'account-notice',
+          z: 750,
+          close: function () {
+            accountNoticeOverlay.classList.remove('is-visible');
+            setTimeout(function () { accountNoticeOverlay.hidden = true; }, 200);
+          }
+        });
+      }
+      /* The account notice is also the app's general "that didn't work"
+         message, so its title and body are set before it opens. */
+      function showNotice(title, message) {
+        if (!accountNoticeOverlay) return;
+        var noticeTitle = document.getElementById('account-notice-title');
+        var noticeMessage = document.getElementById('account-notice-message');
+        if (noticeTitle) noticeTitle.textContent = title;
+        if (noticeMessage) noticeMessage.textContent = message;
+        showAccountNotice();
+      }
+      if (accountNoticeOkay) accountNoticeOkay.addEventListener('click', closeAccountNotice);
+      if (accountNoticeOverlay) {
+        accountNoticeOverlay.addEventListener('click', function (event) {
+          if (event.target === accountNoticeOverlay) closeAccountNotice();
+        });
+      }
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && accountNoticeOverlay && !accountNoticeOverlay.hidden) closeAccountNotice();
+      });
+      function setComputerPickerOpen(isOpen) {
+        if (!computerPicker || !computerPickerPanel || !computerPickerTrigger) return;
+        if (isOpen && typeof setModelPickerOpen === 'function') setModelPickerOpen(false);
+        computerPicker.classList.toggle('is-open', isOpen);
+        computerPickerPanel.hidden = !isOpen;
+        computerPickerTrigger.setAttribute('aria-expanded', String(isOpen));
+      }
+      function refreshComputerPicker() {
+        if (computerPickerLabel) computerPickerLabel.textContent = computerMode === 'cloud' ? 'Cloud computer' : 'No computer';
+        if (computerPicker) computerPicker.querySelectorAll('[data-computer-mode]').forEach(function (option) {
+          var selected = option.getAttribute('data-computer-mode') === computerMode;
+          option.classList.toggle('is-selected', selected);
+          option.setAttribute('aria-selected', String(selected));
+        });
+      }
+      if (computerPickerTrigger) {
+        computerPickerTrigger.addEventListener('click', function (event) {
+          event.stopPropagation();
+          setComputerPickerOpen(!computerPicker.classList.contains('is-open'));
+        });
+      }
+      if (computerPicker) {
+        computerPicker.querySelectorAll('[data-computer-mode]').forEach(function (option) {
+          option.addEventListener('click', function () {
+            var requestedMode = option.getAttribute('data-computer-mode');
+            if (requestedMode === 'cloud' && accountType !== 'Premium ultra') {
+              setComputerPickerOpen(false);
+              showAccountNotice();
+              return;
+            }
+            computerMode = requestedMode;
+            localStorage.setItem('initium-computer-mode', computerMode);
+            refreshComputerPicker();
+            setComputerPickerOpen(false);
+          });
+        });
+        document.addEventListener('click', function (event) {
+          if (!computerPicker.contains(event.target)) setComputerPickerOpen(false);
+        });
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') setComputerPickerOpen(false);
+        });
+      }
+      refreshComputerPicker();
+
+      var scrollBtn = document.getElementById('scroll-bottom');
+      var disclaimer = document.querySelector('.chat-disclaimer');
+      var pullNewChat = document.getElementById('pull-new-chat');
+      var pullGesture = null;
+      var pullRing = pullNewChat && pullNewChat.querySelector('.pull-ring-progress');
+      function updatePullGesture(rawDistance) {
+        if (!pullNewChat) return 0;
+        var distance = Math.max(0, Math.min(190, rawDistance));
+        var linear = Math.min(1, distance / 155);
+        var progress = Math.pow(linear, 1.65);
+        var scale = 0.55 + progress * 0.65;
+        var opacity = 0.06 + progress * 0.94;
+        pullNewChat.style.opacity = String(opacity);
+        pullNewChat.style.transform = 'translateX(-50%) scale(' + scale + ')';
+        pullNewChat.classList.toggle('is-armed', progress >= 1);
+        if (pullRing) pullRing.style.strokeDashoffset = String(132 * (1 - progress));
+        return progress;
+      }
+      function finishPullGesture(event) {
+        if (!pullGesture) return;
+        var shouldTrigger = (!event || event.type !== 'touchcancel') && pullGesture.progress >= 1 && pullGesture.distance >= 145;
+        pullGesture = null;
+        if (shouldTrigger) startNewChat();
+        if (pullNewChat) {
+          pullNewChat.style.opacity = '0';
+          pullNewChat.style.transform = 'translateX(-50%) scale(.55)';
+          pullNewChat.classList.remove('is-armed');
+        }
+        if (pullRing) pullRing.style.strokeDashoffset = '132';
+      }
+      chatWrap.addEventListener('touchstart', function (event) {
+        if (!event.touches || event.touches.length !== 1 || event.touches[0].clientY > 90 || chatWrap.scrollTop > 1 || event.target.closest('button, textarea, input, .chat-top-actions')) return;
+        pullGesture = { identifier: event.touches[0].identifier, startY: event.touches[0].clientY, distance: 0, progress: 0 };
+      }, { passive: true });
+      chatWrap.addEventListener('touchmove', function (event) {
+        if (!pullGesture || !event.touches || event.touches.length !== 1 || event.touches[0].identifier !== pullGesture.identifier) return;
+        var raw = event.touches[0].clientY - pullGesture.startY;
+        if (raw <= 0) return;
+        if (raw > 5) event.preventDefault();
+        pullGesture.distance = raw;
+        pullGesture.progress = updatePullGesture(raw);
+      }, { passive: false });
+      ['touchend', 'touchcancel'].forEach(function (name) { chatWrap.addEventListener(name, finishPullGesture, { passive: true }); });
+      var followOutput = false;
+      var followTimer = null;
+      var lastY = chatWrap.scrollTop;
+      var lastMove = Date.now();
+
+      function distFromBottom() {
+        return chatWrap.scrollHeight - (chatWrap.scrollTop + chatWrap.clientHeight);
+      }
+
+      function isAtBottom() {
+        return distFromBottom() < 120;
+      }
+
+      function scrollPageBottom(smooth) {
+        chatWrap.scrollTo({ top: chatWrap.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+      }
+
+      function updateScrollBtn() {
+        scrollBtn.hidden = isAtBottom();
+        // The caption piggybacks here on purpose: every scroll-affecting
+        // moment (openConversation's jump to bottom, resetChatView's jump to
+        // top, onBotDone, sending a message) already ends with an
+        // updateScrollBtn() call, so the class stays in sync even on
+        // scrollTop assignments that fire no scroll event (already there ->
+        // no event -> no listener callback).
+        updateDisclaimer();
+      }
+
+      /* The pill's own tolerance is a loose 120px (isAtBottom) so it sticks
+         around a little early; the caption wants the EXACT floor instead, so
+         it only shows once the pane has come fully to rest at the bottom.
+         2px absorbs subpixel rounding left over by fractional-height rows. */
+      function isFullyAtBottom() {
+        return distFromBottom() <= 2;
+      }
+
+      function updateDisclaimer() {
+        if (!disclaimer) return;
+        // Only a loaded conversation gets the caption. With no messages the
+        // pane shows the empty state, and an "AI can make mistakes" line over
+        // an empty screen is noise. .has-messages is the same signal the
+        // layout uses, so the caption and the layout agree on what counts
+        // as a loaded chat.
+        var visible = chatWrap.classList.contains('has-messages') && isFullyAtBottom();
+        if (visible === disclaimer.classList.contains('is-visible')) return;
+        disclaimer.classList.toggle('is-visible', visible);
+        // The pill's anchor changes the moment the caption does: while the
+        // caption is up it is the topmost band, and once it fades the next
+        // band becomes the anchor so the pill drops into the caption's slot.
+        positionScrollBtn();
+      }
+
+      function positionScrollBtn() {
+        var area = scrollBtn.parentNode;
+        if (!area) return;
+        // Measured with offset geometry (offsetTop / offsetHeight), not
+        // getBoundingClientRect(): rects track CSS transforms, so while the
+        // composer was mid-flight in its settle animation the anchor read was
+        // a position the pill could never sit at, and nothing re-measured
+        // once the transform ended - the pill stayed stranded too high until
+        // some unrelated layout change re-triggered a measurement. Offset
+        // values ignore transforms and always report the real flow position
+        // of the topmost band.
+        var anchorTop = 0;
+        // The .chat-disclaimer caption only wins the anchor scan while it is
+        // actually up; a faded caption is skipped so the pill drops onto the
+        // next band (question dock / queue bar / composer) and takes the
+        // slot the caption vacated. The pill is only ever visible once you
+        // have scrolled away from the floor, and that is exactly when the
+        // caption is hidden, so the pill never floats over reserved space.
+        for (var i = 0; i < area.children.length; i++) {
+          var child = area.children[i];
+          if (child === scrollBtn || child.hidden || child.offsetParent === null) continue;
+          if (!child.offsetHeight) continue;
+          if (child === disclaimer && !child.classList.contains('is-visible')) continue;
+          anchorTop = child.offsetTop;
+          break;
+        }
+        var offset = Math.max(0, area.offsetHeight - anchorTop);
+        scrollBtn.style.setProperty('--scroll-bottom-offset', Math.round(offset) + 'px');
+      }
+
+      if (typeof ResizeObserver === 'function' && scrollBtn.parentNode) {
+        new ResizeObserver(positionScrollBtn).observe(scrollBtn.parentNode);
+      }
+
+      function ensureFollowLoop() {
+        if (followTimer) return;
+        lastY = chatWrap.scrollTop;
+        lastMove = Date.now();
+        followTimer = setInterval(function () {
+          if (!isResponding || !followOutput) {
+            clearInterval(followTimer);
+            followTimer = null;
+            return;
+          }
+          var y = chatWrap.scrollTop;
+          if (y !== lastY) {
+            lastY = y;
+            lastMove = Date.now();
+          }
+          if (Date.now() - lastMove > 1000) {
+            clearInterval(followTimer);
+            followTimer = null;
+            return;
+          }
+          scrollPageBottom(false);
+        }, 100);
+      }
+
+      function noteUserScroll(event) {
+        if (event && event.type === 'wheel' && event.deltaY > 0 && isAtBottom()) {
+          updateScrollBtn();
+          return;
+        }
+        followOutput = false;
+        if (followTimer) {
+          clearInterval(followTimer);
+          followTimer = null;
+        }
+        updateScrollBtn();
+      }
+
+      chatWrap.addEventListener('scroll', function () {
+        // NOTE: this deliberately does NOT arm followOutput. Landing on the
+        // floor is not a request to be dragged down by the rest of the
+        // reply - the only way the stream is followed is the pill below.
+        updateScrollBtn();
+        // Scroll events the pill call sites never see: the follow loop's
+        // quiet scrollTo ticks while the bot streams, plus smooth
+        // scroll-behavior frames mid-flight. Recompute the caption on every
+        // one so it fades out the instant the user scrolls up (and back in
+        // the moment they land on the floor again).
+        updateDisclaimer();
+      }, { passive: true });
+      window.addEventListener('resize', function () {
+        positionScrollBtn();
+        // A viewport resize can change whether the pane even scrolls
+        // (scrollHeight == clientHeight reads as pinned to the floor).
+        updateDisclaimer();
+      });
+      chatWrap.addEventListener('wheel', noteUserScroll, { passive: true });
+      chatWrap.addEventListener('touchmove', noteUserScroll, { passive: true });
+      chatWrap.addEventListener('keydown', function (e) {
+        if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].indexOf(e.key) !== -1) noteUserScroll();
+      });
+
+      scrollBtn.addEventListener('click', function () {
+        // The pill is the ONLY opt-in to following the stream: pressing it
+        // arms the follow loop so the rest of the reply stays in view until
+        // the user scrolls away from the floor again.
+        followOutput = true;
+        scrollPageBottom(true);
+        updateScrollBtn();
+        if (isResponding) ensureFollowLoop();
+      });
+
+      updateScrollBtn();
+
+      /* Streaming content can grow scrollHeight without moving scrollTop,
+         which fires no scroll event — without this, the caption could sit
+         there visible while the pane is no longer at the floor. Watching
+         the wrap's height re-evaluates the exact-bottom state the moment
+         bubbles resize or new ones mount.
+
+         The PILL needs the same nudge, and it needs it more: the stream no
+         longer drags the view down, so nothing scrolls while a long reply
+         is written and the scroll event that used to reveal the pill never
+         fires. The message list is watched alongside the wrap because that
+         is the box that actually grows when a bubble is added or reflowed. */
+      if (typeof ResizeObserver === 'function') {
+        var contentResizeObserver = new ResizeObserver(updateScrollBtn);
+        contentResizeObserver.observe(chatWrap);
+        if (messages) contentResizeObserver.observe(messages);
+      }
+
+      var BOT_LOGO_SVG = '<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="6" r="3.2"/><circle cx="12" cy="12" r="2.8"/><circle cx="28" cy="12" r="2.8"/><circle cx="7" cy="20" r="2.4"/><circle cx="33" cy="20" r="2.4"/><circle cx="20" cy="20" r="2.2"/><circle cx="20" cy="28" r="2"/><circle cx="20" cy="34" r="1.8"/></svg>';
+
+      function formatTime(date) {
+        if (!date) return '';
+        return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      }
+
+      /* SQLite writes its timestamps in UTC but without a zone marker
+         ('YYYY-MM-DD HH:MM:SS' or 'YYYY-MM-DD HH:MM:SS.mmm'). new Date()
+         reads that shape as LOCAL time, which shifts every server stamp by
+         the UTC offset - the times in the chat would disagree with the
+         times in the clock. The stamp is turned into explicit UTC first,
+         so it is rendered in the reader's own timezone. */
+      function parseServerDate(value) {
+        if (!value) return null;
+        var text = String(value).trim();
+        var match = text.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d+)?$/);
+        if (!match) {
+          var parsed = new Date(text);
+          return isNaN(parsed.getTime()) ? null : parsed;
+        }
+        var utc = new Date(match[1] + 'T' + match[2] + (match[3] || '') + 'Z');
+        return isNaN(utc.getTime()) ? null : utc;
+      }
+
+      function formatServerTime(value) {
+        var date = parseServerDate(value);
+        return date ? date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+      }
+
+      function formatElapsed(seconds) {
+        var total = Math.max(0, Math.round(Number(seconds) || 0));
+        if (total < 60) return total + ' sec';
+        var minutes = Math.floor(total / 60);
+        var remainingSeconds = total % 60;
+        if (minutes < 60) return minutes + ' min ' + remainingSeconds + ' sec';
+        var hours = Math.floor(minutes / 60);
+        minutes %= 60;
+        return hours + ' h ' + minutes + ' min ' + remainingSeconds + ' sec';
+      }
+
+      function escapeHtml(text) {
+        return text
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      /* ---------- Syntax highlighting ----------
+         The highlighter lives in /scripts/syntax-highlight.js: it works out
+         the language of a snippet on its own - an inline `width: 24px;` is
+         CSS, a fenced block without an info string is whatever its contents
+         say it is - and returns the coloured HTML. If that script ever
+         fails to load, the code still renders, just without colours: a
+         missing highlighter must never cost the reader the code itself. */
+      var highlighter = window.InitiumHighlight || null;
+
+      function highlightInline(code) {
+        if (!highlighter) return code;
+        try {
+          return highlighter.highlight(code).html;
+        } catch (error) {
+          return code;
+        }
+      }
+
+      function highlightBlock(code, hint) {
+        if (!highlighter) return { language: '', label: '', html: code };
+        try {
+          return highlighter.highlight(code, hint);
+        } catch (error) {
+          return { language: '', label: '', html: code };
+        }
+      }
+
+      // Minimal markdown renderer for AI replies. Input is escaped to plain
+      // text FIRST, then markdown syntax is layered on top — so nothing the
+      // model outputs (or a prompt-injected instruction) can ever produce a
+      // live tag; every literal "<" in the reply stays inert text.
+      //
+      // The reply is walked line by line for block structure (fences,
+      // headings, lists, tables, quotes, rules) and only the prose that is
+      // left over is handed to inline(). inline() resolves its own
+      // placeholders before returning, so a table cell, list item or quote
+      // paragraph can never be left holding an internal BLOCK token.
+      function renderMarkdown(raw) {
+        var blocks = [];
+        var text = escapeHtml(raw == null ? '' : String(raw)).replace(/\r\n?/g, '\n');
+
+        // \u0000 delimits the placeholders below. Drop it from the input up
+        // front so the model cannot forge a token and have renderer
+        // internals spliced into its own reply.
+        text = text.replace(/\u0000/g, '');
+
+        // Reserve a placeholder; the value is spliced back in by inline().
+        function stash(html) {
+          blocks.push(html);
+          return '\u0000' + (blocks.length - 1) + '\u0000';
+        }
+
+        // Inline pass, run on the prose of one block only. Order matters:
+        // inline code and backslash escapes are pulled out first so no later
+        // rule can see inside them, images/links claim their URLs next (so
+        // emphasis can never rewrite something inside an href), then
+        // emphasis and the ==highlight== house convention.
+        function inline(s) {
+          s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, function (m, ticks, code) {
+            return stash('<code class="md-inline-code">' + highlightInline(code) + '</code>');
+          });
+
+          // Backslash escape — \* \_ \[ \] \| ... so a literal marker in the
+          // reply is not read as syntax by the rules below.
+          s = s.replace(/\\([\\`*_{}[\]()#+\-.!>|])/g, function (m, ch) {
+            return stash(ch);
+          });
+          // The same thing for the already-escaped forms of < > &.
+          s = s.replace(/\\(&gt;|&lt;|&amp;)/g, function (m, ch) {
+            return stash(ch);
+          });
+
+          // Images before links, otherwise "![alt](url)" keeps a stray "!".
+          s = s.replace(/!\[([^\]\n]*)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))*)\)/g, function (m, alt, url) {
+            return stash('<img class="md-img" src="' + url + '" alt="' + alt +
+              '" loading="lazy" referrerpolicy="no-referrer">');
+          });
+
+          // Links: only the URL is stashed, the label stays in the text so
+          // emphasis and highlighting still apply to what the user reads.
+          s = s.replace(/\[([^\]\n]*)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))*)\)/g, function (m, label, url) {
+            return '[' + label + '](' + stash(url) + ')';
+          });
+
+          // Emphasis accepts * and _ alike. The leading [^\w*_] guard keeps
+          // intraword foo_bar_baz and a bare "a *** b" untouched, and the
+          // runs may not cross a line break, so an unclosed marker on one
+          // line can never pair up with one several paragraphs away. The
+          // strong runs may contain the single-marker form so **a *b* c**
+          // nests, and the em run may not, so a bare * cannot pair with the
+          // half of a ** that strong already declined.
+          s = s
+            .replace(/(^|[^\w*_])\*\*\*(\S[^\n]*?)\*\*\*(?!\*)/g, '$1<strong><em>$2</em></strong>')
+            .replace(/(^|[^\w*_])\*\*(\S[^\n]*?)\*\*/g, '$1<strong>$2</strong>')
+            .replace(/(^|[^\w*_])\*([^*\s][^*\n]*?)\*(?!\*)/g, '$1<em>$2</em>')
+            .replace(/(^|[^\w*_])___(\S[^_\n]*?)___(?!_)/g, '$1<strong><em>$2</em></strong>')
+            .replace(/(^|[^\w*_])__(\S[^_\n]*?)__(?!_)/g, '$1<strong>$2</strong>')
+            .replace(/(^|[^\w*_])_([^_\s][^_\n]*?)_(?!_)/g, '$1<em>$2</em>');
+
+          // Links are turned into anchors before the highlight runs, so a
+          // ==highlighted link== keeps working.
+          s = s.replace(/\[([^\]\n]+)\]\(\u0000(\d+)\u0000\)/g, function (m, label, id) {
+            var url = blocks[Number(id)];
+            return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+          });
+
+          // Non-standard, house convention: ==text== marks an important
+          // line/passage with a soft yellow highlight. No official markdown
+          // spec covers this, so the model is told about it explicitly in
+          // the system prompt. <span> is what the .md-hl rule expects
+          // (display:inline + box-decoration-break, so the highlight wraps
+          // across a line break instead of being torn apart by a block).
+          s = s.replace(/==([\s\S]+?)==/g, function (m, inner) {
+            return stash('<span class="md-hl">' + inner + '</span>');
+          });
+
+          // Resolve placeholders — a highlight or a link can wrap inline
+          // code, so one pass is not enough — then fold the paragraph's own
+          // line breaks into <br>.
+          for (var pass = 0; pass < 8 && s.indexOf('\u0000') !== -1; pass++) {
+            s = s.replace(/\u0000(\d+)\u0000/g, function (m, id) {
+              var value = blocks[Number(id)];
+              return value === undefined ? '' : value;
+            });
+          }
+          return s.replace(/\u0000\d*\u0000/g, '').replace(/\n/g, '<br>').replace(/\u0000/g, '');
+        }
+
+        function isBlank(line) {
+          return /^\s*$/.test(line);
+        }
+
+        // Splits a table row on its pipes, honouring "a \| b" and leaving any
+        // pipe that sits inside an inline code span alone.
+        function splitTableRow(line) {
+          var s = line.trim();
+          if (s.charAt(0) === '|') s = s.slice(1);
+          if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+          var cells = [];
+          var cur = '';
+          var ticks = 0;
+          for (var i = 0; i < s.length; i++) {
+            var ch = s.charAt(i);
+            if (ch === '\\' && i + 1 < s.length) {
+              cur += ch + s.charAt(i + 1);
+              i++;
+              continue;
+            }
+            if (ch === '`') {
+              var run = 0;
+              while (s.charAt(i + run) === '`') run++;
+              if (ticks === 0) ticks = run; else if (ticks === run) ticks = 0;
+              cur += s.substr(i, run);
+              i += run - 1;
+              continue;
+            }
+            if (ch === '|' && !ticks) {
+              cells.push(cur);
+              cur = '';
+              continue;
+            }
+            cur += ch;
+          }
+          cells.push(cur);
+          return cells.map(function (cell) { return cell.trim(); });
+        }
+
+        function isTableSeparator(line) {
+          var cells = splitTableRow(line);
+          if (!cells.length) return false;
+          for (var i = 0; i < cells.length; i++) {
+            if (!/^:?-{2,}:?$/.test(cells[i])) return false;
+          }
+          return true;
+        }
+
+        function alignmentOf(cell) {
+          var left = /^:/.test(cell);
+          var right = /:$/.test(cell);
+          if (left && right) return 'center';
+          if (right) return 'right';
+          if (left) return 'left';
+          return '';
+        }
+
+        // "- x", "* x", "+ x", "1. x" and "1) x" all open a list item. The
+        // marker must be followed by whitespace or end the line, which is
+        // what keeps "---" a horizontal rule and "***" a rule too.
+        function listMatchAt(line) {
+          return /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/.exec(line.replace(/^[ \t]*/, ''));
+        }
+
+        function isBlockStart(line) {
+          var r = line.replace(/^[ \t]*/, '');
+          if (/^(?:`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*$/.test(r)) return true;
+          if (/^#{1,6}[ \t]*\S/.test(r)) return true;
+          if (/^([-*+]|\d{1,9}[.)])([ \t]+|$)/.test(r)) return true;
+          if (/^&gt;/.test(r)) return true;
+          if (/^(?:-{3,}|\*{3,}|_{3,})[ \t]*$/.test(r)) return true;
+          if (/^={2,}[ \t]*$/.test(r) || /^-{2,}[ \t]*$/.test(r)) return true;
+          return false;
+        }
+
+        // One <ul>/<ol> with at most one nested level inside it. Descending
+        // opens the sub-list *inside* the item we are already in, so the
+        // markup stays <li>text<ul>...</ul></li> and not a stray sibling.
+        // Nesting is measured from the indent of the first item, so a list
+        // that is itself indented still nests correctly.
+        function buildList(list, type, startAttr) {
+          var tag = type === 'ol' ? 'ol' : 'ul';
+          var base = list.length ? list[0].indent : 0;
+          var html = '<' + tag + ' class="md-list"' + startAttr + '>';
+          var open = 1;
+          for (var i = 0; i < list.length; i++) {
+            var depth = i === 0 ? 1 : Math.min(1, Math.floor((list[i].indent - base) / 2)) + 1;
+            if (depth > open) {
+              while (open < depth) { html += '<' + tag + ' class="md-list">'; open++; }
+              html += '<li>';
+            } else if (depth < open) {
+              while (open > depth) { html += '</li></' + tag + '>'; open--; }
+              html += '</li><li>';
+            } else if (i > 0) {
+              html += '</li><li>';
+            } else {
+              html += '<li>';
+            }
+            html += list[i].html;
+          }
+          html += '</li>';
+          for (var nest = open - 1; nest > 0; nest--) html += '</' + tag + '></li>';
+          return html + '</' + tag + '>';
+        }
+
+        // Every row is padded or clipped to the header's column count, or a
+        // short row leaves ragged cells behind and a long one spills out
+        // through the rounded border of .md-table-wrap.
+        function rowCells(row, tag, aligns) {
+          var html = '';
+          for (var c = 0; c < aligns.length; c++) {
+            var style = aligns[c] ? ' style="text-align:' + aligns[c] + '"' : '';
+            html += '<' + tag + style + '>' + inline(row[c] || '') + '</' + tag + '>';
+          }
+          return html;
+        }
+
+        // The copy button that sits on a code block and on a table. The
+        // click is handled once, on the body, and the text is read from
+        // the DOM at the moment of the click - the reply is re-rendered on
+        // every frame while it types, so a listener per button would be
+        // thrown away with it.
+        function copyButton(label) {
+          return '<button class="md-copy" type="button" data-md-copy aria-label="' + label +
+            '" data-tooltip="' + label + '">' +
+            '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">' +
+            '<rect x="5" y="3" width="8" height="10" rx="1.5" stroke="currentColor"/>' +
+            '<path d="M3 10V2.8A.8.8 0 0 1 3.8 2H10" stroke="currentColor"/></svg>' +
+            '<span>' + translate('chat.copy') + '</span></button>';
+        }
+
+        // Splices the parsed blocks together. A <br> is only emitted
+        // between two runs of prose — never next to a block element, whose
+        // CSS margin already provides the spacing and would otherwise be
+        // stacked on top of a line break. Inside a blockquote the runs are
+        // wrapped in their own <p> instead.
+        function itemsHtml(items, wrapPara) {
+          var html = '';
+          var prevBlock = true;
+          for (var i = 0; i < items.length; i++) {
+            var item = items[i];
+            if (i > 0 && !wrapPara && !prevBlock && !item.block) html += '<br>';
+            html += item.block ? item.html : (wrapPara ? '<p>' + item.html + '</p>' : item.html);
+            prevBlock = !!item.block;
+          }
+          return html;
+        }
+
+        function renderBlocks(src) {
+          var items = [];
+          var para = [];
+          var i = 0;
+
+          function flushPara() {
+            if (!para.length) return;
+            items.push({ block: false, html: inline(para.join('\n')) });
+            para = [];
+          }
+
+          while (i < src.length) {
+            var line = src[i];
+            var indent = /^[ \t]*/.exec(line)[0].length;
+            var rest = line.slice(indent);
+
+            if (isBlank(line)) {
+              flushPara();
+              i++;
+              continue;
+            }
+
+            // Fenced code first: its contents must survive every other rule
+            // below untouched. The fence is matched on its own length, so a
+            // 4-backtick fence can wrap a 3-backtick one, and a fence that
+            // is never closed still runs to the end of the reply instead of
+            // dumping "# comment" into the page as a live <h1>.
+            var fence = /^(?:`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*$/.exec(rest);
+            if (fence) {
+              flushPara();
+              var marker = /^(?:`{3,}|~{3,})/.exec(rest)[0];
+              var code = [];
+              i++;
+              while (i < src.length) {
+                var closer = /^(`{3,}|~{3,})[ \t]*$/.exec(src[i].replace(/^[ \t]*/, ''));
+                if (closer && closer[1].charAt(0) === marker.charAt(0) && closer[1].length >= marker.length) break;
+                code.push(src[i]);
+                i++;
+              }
+              i++;
+              // The fence's info string (```css) is a HINT, not a decision:
+              // it is used when it names a language the highlighter knows,
+              // and ignored when it does not, so a model that writes
+              // ```cssstyle still gets sensible colours instead of none.
+              var painted = highlightBlock(code.join('\n'), fence[1]);
+              items.push({
+                block: true,
+                html: '<div class="md-code-frame">' +
+                  '<div class="md-code-head">' +
+                    '<span class="md-lang">' + painted.label + '</span>' +
+                    copyButton('Copy code') +
+                  '</div>' +
+                  '<pre class="md-code-block"><code>' + painted.html + '</code></pre>' +
+                  '</div>'
+              });
+              continue;
+            }
+
+            var heading = /^(#{1,6})[ \t]*(?=\S)([^\n]*?)(?:[ \t]+#+)?[ \t]*$/.exec(rest);
+            if (heading) {
+              flushPara();
+              var level = heading[1].length;
+              items.push({ block: true, html: '<h' + level + ' class="md-h' + level + '">' + inline(heading[2]) + '</h' + level + '>' });
+              i++;
+              continue;
+            }
+
+            // Header row + "---|---" separator, then every following piped
+            // line is a data row.
+            var nextLine = src[i + 1];
+            if (line.indexOf('|') !== -1 && nextLine !== undefined && isTableSeparator(nextLine)) {
+              flushPara();
+              var aligns = splitTableRow(nextLine).map(alignmentOf);
+              var body = [];
+              var scan = i + 2;
+              while (scan < src.length && src[scan].indexOf('|') !== -1 && !isBlank(src[scan])) {
+                body.push(splitTableRow(src[scan]));
+                scan++;
+              }
+              items.push({
+                block: true,
+                html: '<div class="md-table-frame">' +
+                  '<div class="md-table-head">' +
+                    '<span class="md-lang">Table</span>' +
+                    copyButton('Copy table') +
+                  '</div>' +
+                  '<div class="md-table-wrap"><table class="md-table"><thead><tr>' +
+                  rowCells(splitTableRow(line), 'th', aligns) + '</tr></thead><tbody>' +
+                  body.map(function (row) { return '<tr>' + rowCells(row, 'td', aligns) + '</tr>'; }).join('') +
+                  '</tbody></table></div></div>'
+              });
+              i = scan;
+              continue;
+            }
+
+            // Setext heading. Handled before the horizontal rule so the
+            // "===" underline is not eaten by the ==highlight== rule.
+            if (para.length && /^=+[ \t]*$/.test(rest)) {
+              var setext = inline(para.join('\n'));
+              para = [];
+              items.push({ block: true, html: '<h1 class="md-h1">' + setext + '</h1>' });
+              i++;
+              continue;
+            }
+            if (para.length && /^-{2,}[ \t]*$/.test(rest)) {
+              var setext2 = inline(para.join('\n'));
+              para = [];
+              items.push({ block: true, html: '<h2 class="md-h2">' + setext2 + '</h2>' });
+              i++;
+              continue;
+            }
+
+            if (/^(?:-{3,}|\*{3,}|_{3,})[ \t]*$/.test(rest)) {
+              flushPara();
+              items.push({ block: true, html: '<hr class="md-hr">' });
+              i++;
+              continue;
+            }
+
+            var firstItem = listMatchAt(line);
+            if (firstItem) {
+              flushPara();
+              var type = /\d/.test(firstItem[2]) ? 'ol' : 'ul';
+              var list = [];
+              var startAttr = '';
+              while (i < src.length) {
+                var item = listMatchAt(src[i]);
+                if (!item || (/\d/.test(item[2]) ? 'ol' : 'ul') !== type) {
+                  // A blank line between two items of the same list keeps
+                  // the list together; anything else ends it.
+                  var resumes = isBlank(src[i]) && listMatchAt(src[i + 1] || '\u0000');
+                  if (!resumes || (/\d/.test(listMatchAt(src[i + 1])[2]) ? 'ol' : 'ul') !== type) break;
+                  i++;
+                  continue;
+                }
+                var itemIndent = /^[ \t]*/.exec(src[i])[0].length;
+                if (type === 'ol' && i === 0) {
+                  var first = parseInt(item[2], 10);
+                  if (first !== 1) startAttr = ' start="' + first + '"';
+                }
+                list.push({ indent: itemIndent, html: inline(item[4]) });
+                i++;
+              }
+              items.push({ block: true, html: buildList(list, type, startAttr) });
+              continue;
+            }
+
+            // Blockquote. escapeHtml() has already turned ">" into "&gt;"
+            // by this point. Consecutive lines stay in one paragraph — the
+            // .md-blockquote p margin would otherwise open a gap between
+            // every line of a continuous quote — and a bare ">" starts the
+            // next one.
+            if (/^&gt;/.test(rest)) {
+              flushPara();
+              var quoted = [];
+              while (i < src.length) {
+                var ql = src[i].replace(/^[ \t]*/, '');
+                if (/^&gt;/.test(ql)) {
+                  quoted.push(ql.replace(/^&gt;[ \t]?/, ''));
+                  i++;
+                  continue;
+                }
+                if (quoted.length && !isBlank(src[i]) && !isBlockStart(src[i])) {
+                  quoted.push(src[i]);
+                  i++;
+                  continue;
+                }
+                break;
+              }
+              items.push({ block: true, html: '<blockquote class="md-blockquote">' +
+                itemsHtml(renderBlocks(quoted), true) + '</blockquote>' });
+              continue;
+            }
+
+            para.push(line);
+            i++;
+          }
+          flushPara();
+          return items;
+        }
+
+        return itemsHtml(renderBlocks(text.split('\n')), false);
+      }
+
+      function copyText(text, btn) {
+        function done() {
+          var label = btn.querySelector('span');
+          if (label) {
+            // The label goes back to the words it started with, so a
+            // second click inside the second cannot leave "Copied" stuck
+            // on the button for good.
+            if (btn._copyLabel === undefined) btn._copyLabel = label.textContent;
+            label.textContent = translate('chat.copied');
+            clearTimeout(btn._copyTimer);
+            btn._copyTimer = setTimeout(function () { label.textContent = btn._copyLabel; }, 1200);
+          }
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(done);
+        } else {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          document.body.removeChild(ta);
+          done();
+        }
+      }
+
+      // ---------- Hovering a table ----------
+      // The column and the row the pointer is in are tinted the same way,
+      // so they cross like a crosshair, and the cell under the pointer is
+      // tinted harder where they meet. CSS cannot pick out "the same
+      // column in every other row", so the rows are walked here and the
+      // cells are marked.
+      var hoverTable = null;
+
+      function clearTableHover(table) {
+        if (!table) return;
+        var marked = table.querySelectorAll('.is-col-hovered, .is-cell-hovered, .is-row-hovered');
+        for (var i = 0; i < marked.length; i++) {
+          marked[i].classList.remove('is-col-hovered');
+          marked[i].classList.remove('is-cell-hovered');
+          marked[i].classList.remove('is-row-hovered');
+        }
+      }
+
+      function markTableColumn(table, index) {
+        var rows = table.rows;
+        for (var r = 0; r < rows.length; r++) {
+          var cell = rows[r].cells[index];
+          if (cell) cell.classList.add('is-col-hovered');
+        }
+      }
+
+      function tableCellOf(target) {
+        if (!target || !target.closest) return null;
+        return target.closest('.md-table td, .md-table th');
+      }
+
+      document.addEventListener('mouseover', function (event) {
+        var cell = tableCellOf(event.target);
+        if (!cell) return;
+        var table = cell.closest('table');
+        if (!table) return;
+        if (hoverTable !== table) {
+          clearTableHover(hoverTable);
+          hoverTable = table;
+        }
+        clearTableHover(table);
+        markTableColumn(table, cell.cellIndex);
+        cell.classList.add('is-cell-hovered');
+        // The row the cell is in wears the same band as the column.
+        if (cell.parentNode) cell.parentNode.classList.add('is-row-hovered');
+      });
+
+      document.addEventListener('mouseout', function (event) {
+        var cell = tableCellOf(event.target);
+        if (!cell) return;
+        var table = cell.closest('table');
+        if (!table) return;
+        // Moving to another cell is not leaving the table: the mouseover
+        // that follows takes over.
+        var next = tableCellOf(event.relatedTarget);
+        if (next && next.closest('table') === table) return;
+        clearTableHover(table);
+        if (hoverTable === table) hoverTable = null;
+      });
+
+      // ---------- Copying a code block or a table ----------
+      // What a copy button copies: the code exactly as it was written, or
+      // the table as tab-separated columns - which is what lands in a
+      // spreadsheet as columns.
+      function markdownCopyText(button) {
+        var frame = button.closest('.md-code-frame, .md-table-frame');
+        if (!frame) return null;
+        var code = frame.querySelector('pre code');
+        if (code) return code.textContent;
+        var table = frame.querySelector('table');
+        if (!table) return null;
+        var lines = [];
+        for (var i = 0; i < table.rows.length; i++) {
+          var cells = [];
+          for (var c = 0; c < table.rows[i].cells.length; c++) {
+            cells.push(table.rows[i].cells[c].textContent.replace(/\s+/g, ' ').trim());
+          }
+          lines.push(cells.join('\t'));
+        }
+        return lines.join('\n');
+      }
+
+      // One handler for every copy button in a reply, wherever the reply
+      // was rendered. The buttons are written into the HTML on every
+      // frame while the reply types, so a listener on each one would be
+      // thrown away with it - this one lives on the body and reads the
+      // text out of the DOM when the click lands.
+      document.addEventListener('click', function (event) {
+        var button = event.target.closest && event.target.closest('.md-copy');
+        if (!button) return;
+        var text = markdownCopyText(button);
+        if (text == null) return;
+        copyText(text, button);
+      });
+
+      function typewriteText(el, fullText, done, isCancelled) {
+        var i = 0;
+        el.textContent = '';
+        // Reveal several characters per animation tick so long replies (the
+        // common case once markdown/tables/code blocks are involved) finish
+        // in a reasonable time instead of trickling out for several seconds.
+        var chunk = Math.max(3, Math.ceil(fullText.length / 120));
+        var timer = setInterval(function () {
+          if (isCancelled && isCancelled()) {
+            clearInterval(timer);
+            return;
+          }
+          i += chunk;
+          // Render markdown live as it types (not just at the end) so the
+          // user isn't staring at raw **asterisks**/## symbols for the
+          // whole animation — a long reply used to look "stuck" in plain
+          // text until typing finished. A half-open marker (e.g. a "**"
+          // with no closing pair yet) just renders as literal text for a
+          // moment, which reads fine — far better than several seconds of
+          // unformatted markdown.
+          el.innerHTML = renderMarkdown(fullText.slice(0, i));
+          if (followOutput) {
+            scrollPageBottom(false);
+            if (isResponding) ensureFollowLoop();
+          }
+          if (i >= fullText.length) {
+            clearInterval(timer);
+            el.innerHTML = renderMarkdown(fullText);
+            if (done) done();
+          }
+        }, 12);
+      }
+
+      var followupRow = document.createElement('div');
+      followupRow.className = 'followup-row';
+      var currentSuggestions = [];
+
+      function hideFollowup() {
+        if (followupRow.parentNode) followupRow.parentNode.removeChild(followupRow);
+      }
+
+      function setSuggestions(suggestions) {
+        currentSuggestions = suggestions || [];
+      }
+
+      function showFollowup(targetRow) {
+        hideFollowup();
+        if (!currentSuggestions.length) return;
+        var rows = messages.querySelectorAll('.bot-row');
+        if (!rows.length) return;
+
+        followupRow.innerHTML = '';
+        currentSuggestions.forEach(function (suggestion) {
+          var chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'followup-chip';
+          chip.textContent = suggestion;
+          chip.setAttribute('aria-label', 'Ask: ' + suggestion);
+          chip.addEventListener('click', function () {
+            handleUserMessage(suggestion);
+          });
+          followupRow.appendChild(chip);
+        });
+
+        var target = targetRow && targetRow.isConnected ? targetRow : rows[rows.length - 1];
+        target.parentNode.insertBefore(followupRow, target.nextSibling);
+        if (followOutput) scrollPageBottom(false);
+      }
+
+      // The enhancement pass runs on the server (suggestions, the highlight
+      // and the title). It answers with a stream so every job it starts is
+      // announced as it begins - that is what the header pill counts.
+      function requestEnhancements(options) {
+        // The jobs this request opens, with the ids that close them again.
+        // A stream that dies on the way out must not leave a job spinning
+        // in the menu for ever, so every survivor is closed when the
+        // request settles, one way or the other.
+        var tracked = [];
+        return fetch('/api/chat/enhance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId: options.conversationId,
+            assistantMessageId: options.assistantMessageId,
+            message: options.message,
+            generateTitle: Boolean(options.generateTitle),
+          }),
+        })
+          .then(function (response) {
+            if (!response.ok) return null;
+            return readMessageStream(response, function (event) {
+              if (event.type === 'activity') {
+                opsRecordActivity(event.activity);
+                return;
+              }
+              if (event.type === 'op_start') {
+                // One operation started on the server side. It counts
+                // towards the chat it was started for, even if the user has
+                // moved on to another chat since - but only a turn that is
+                // still the one on screen gets a row in the menu.
+                if (options.requestGeneration === viewGeneration) {
+                  tracked.push({
+                    kind: event.kind,
+                    id: opsBegin(event.kind, options.conversationId, {
+                      activityId: event.activityId,
+                      startedAt: event.startedAt,
+                    }),
+                    activityId: event.activityId,
+                    completed: false,
+                  });
+                } else {
+                  opsCount(1, options.conversationId);
+                }
+                return;
+              }
+              if (event.type === 'op_done') {
+                // The job is through; its server activity record carries the
+                // tokens and the choice it made, and is archived even if the
+                // user has already switched to another chat.
+                var matched = null;
+                for (var i = 0; i < tracked.length; i++) {
+                  if (tracked[i].kind === event.kind && !tracked[i].completed) {
+                    matched = tracked[i];
+                    break;
+                  }
+                }
+                if (event.activity) opsRecordActivity(event.activity);
+                if (matched && options.requestGeneration === viewGeneration) {
+                  matched.completed = true;
+                  opsEnd(matched.id, event.activity);
+                }
+                return;
+              }
+              if (options.requestGeneration !== viewGeneration) return;
+              if (event.type === 'enhance_done') {
+                if (!options.row.isConnected) return;
+                if (event.title) applyConversationTitle(options.conversationId, event.title);
+                if (event.highlighted) options.bubble.innerHTML = renderMarkdown(event.highlighted);
+                setSuggestions(event.suggestions);
+                showFollowup(options.row);
+                return;
+              }
+              if (event.type === 'error') {
+                console.error('Reply enhancements failed:', event.error);
+              }
+            });
+          })
+          .then(function () {
+            // Every job the server announced is through by now - anything
+            // still on the list closes here (a stream that stopped early).
+            tracked.forEach(function (entry) {
+              if (!entry.completed) opsEnd(entry.id);
+            });
+          })
+          .catch(function (error) {
+            console.error('Reply enhancements failed:', error);
+            tracked.forEach(function (entry) {
+              if (!entry.completed) opsEnd(entry.id);
+            });
+          });
+      }
+
+      function stripHighlightMarkers(text) {
+        // Code may legitimately contain ==. Protect fenced and inline code
+        // before removing the markdown highlight pairs from prose.
+        return String(text == null ? '' : text)
+          .split(/(```[\s\S]*?```)/g)
+          .map(function (block, blockIndex) {
+            if (blockIndex % 2 === 1) return block;
+            return block.split(/(`[^`\n]*`)/g).map(function (part, partIndex) {
+              return partIndex % 2 === 1 ? part : part.replace(/==([\s\S]+?)==/g, '$1');
+            }).join('');
+          })
+          .join('');
+      }
+
+      function makeMeta(text, time, showRetry, onRetry, stripHighlights) {
+        var meta = document.createElement('div');
+        meta.className = 'msg-meta';
+        var menuWrap = document.createElement('div');
+        menuWrap.className = 'msg-meta-menu-wrap';
+        var toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'msg-meta-menu-toggle';
+        toggle.setAttribute('aria-label', 'Message options');
+        toggle.setAttribute('data-tooltip', 'Message options');
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.setAttribute('aria-haspopup', 'menu');
+        toggle.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+        var menu = document.createElement('div');
+        menu.className = 'msg-meta-menu';
+        menu.setAttribute('role', 'menu');
+        var timeEl = document.createElement('span');
+        timeEl.className = 'msg-time';
+        timeEl.textContent = time;
+        menu.appendChild(timeEl);
+        var copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'meta-btn';
+        copyBtn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><rect x="5" y="3" width="8" height="10" rx="1.5" stroke="currentColor"/><path d="M3 10V2.8A.8.8 0 0 1 3.8 2H10" stroke="currentColor"/></svg><span>' + translate('chat.copy') + '</span>';
+        copyBtn.setAttribute('data-label', translate('chat.copy'));
+        copyBtn.setAttribute('aria-label', translate('chat.copy'));
+        copyBtn.addEventListener('click', function () {
+          copyText(stripHighlights ? stripHighlightMarkers(text) : text, copyBtn);
+        });
+        menu.appendChild(copyBtn);
+        if (showRetry) {
+          var retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'meta-btn meta-retry';
+          retryBtn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M13 7a5 5 0 0 0-8.8-2L3 6M3 3v3h3M3 9a5 5 0 0 0 8.8 2L13 10m0 3v-3h-3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>' + translate('chat.retry') + '</span>';
+          retryBtn.setAttribute('aria-label', translate('chat.retry'));
+          retryBtn.addEventListener('click', onRetry);
+          menu.appendChild(retryBtn);
+        }
+        toggle.addEventListener('click', function (event) {
+          event.stopPropagation();
+          var opening = !menuWrap.classList.contains('is-open');
+          document.querySelectorAll('.msg-meta-menu-wrap.is-open').forEach(function (openMenu) {
+            openMenu.classList.remove('is-open');
+            openMenu.querySelector('.msg-meta-menu-toggle').setAttribute('aria-expanded', 'false');
+          });
+          menuWrap.classList.toggle('is-open', opening);
+          toggle.setAttribute('aria-expanded', String(opening));
+          if (opening) {
+            var rect = toggle.getBoundingClientRect();
+            var menuWidth = menu.offsetWidth;
+            var menuHeight = menu.offsetHeight;
+            var viewportWidth = document.documentElement.clientWidth;
+            var viewportHeight = window.innerHeight;
+            var left = Math.max(8, Math.min(viewportWidth - menuWidth - 8, rect.right - menuWidth));
+            var top = rect.bottom + 5;
+            if (top + menuHeight > viewportHeight - 8) top = rect.top - menuHeight - 5;
+            top = Math.max(8, Math.min(viewportHeight - menuHeight - 8, top));
+            menu.style.left = left + 'px';
+            menu.style.top = top + 'px';
+          }
+        });
+        menu.addEventListener('click', function (event) { event.stopPropagation(); });
+        menuWrap.appendChild(toggle);
+        menuWrap.appendChild(menu);
+        meta.appendChild(menuWrap);
+        return meta;
+      }
+
+      function closeMessageMenus() {
+        document.querySelectorAll('.msg-meta-menu-wrap.is-open').forEach(function (openMenu) {
+          openMenu.classList.remove('is-open');
+          openMenu.querySelector('.msg-meta-menu-toggle').setAttribute('aria-expanded', 'false');
+        });
+      }
+      document.addEventListener('click', closeMessageMenus);
+      chatWrap.addEventListener('scroll', closeMessageMenus);
+
+      /* ---- Hover bands around the messages --------------------------------
+         The options button is revealed when the pointer is over a message
+         OR over the band around it: the empty column above the message,
+         below it and beside it. The band is what lets the pointer travel
+         to a button that lives OUTSIDE the message (under it, in the
+         gutter) without the button vanishing on the way.
+
+         The bands TILE. A band's lower edge is the midpoint between this
+         message and the next one, its upper edge the midpoint with the
+         one before, so no two bands overlap and the pointer never lights
+         two buttons at once. The first and the last message get a fixed
+         pad on their outer edge. A follow-up chip row belongs to the
+         message above it, so it is part of that message's band and the
+         chips keep their message's button lit while the pointer is on
+         them.
+
+         The bands are measured in the SCROLL CONTENT's coordinates, so a
+         scroll does not invalidate them - only a change to the column
+         does (a new message, a message that grew, a resize), and that
+         drops the cache.
+
+         The whole thing is a pointer nicety: the phone has no pointer to
+         hover with, so there the button stays visible (see the desktop
+         block in the stylesheet). */
+      var MSG_BAND_PAD = 14;
+      var msgBands = null;
+      var msgBandTarget = null;
+      var msgPointer = null;
+      var msgBandFrame = 0;
+
+      function collectMessageBands() {
+        // The scroll content's top edge in viewport coordinates: everything
+        // below is measured against it, so a scroll leaves the numbers alone.
+        var origin = chatWrap.getBoundingClientRect().top - chatWrap.scrollTop;
+        var runs = [];
+        var children = messages.children;
+        var i;
+        for (i = 0; i < children.length; i++) {
+          var child = children[i];
+          var isMessage = child.classList.contains('bot-row') || child.classList.contains('msg-user');
+          if (!isMessage && !runs.length) continue;
+          var rect = child.getBoundingClientRect();
+          var unit = { top: rect.top - origin, bottom: rect.bottom - origin };
+          if (isMessage) {
+            runs.push({ el: child, top: unit.top, bottom: unit.bottom });
+          } else if (runs.length) {
+            // An accessory of the message above it (the follow-up chips):
+            // it stretches that message's band downwards.
+            runs[runs.length - 1].bottom = unit.bottom;
+          }
+        }
+        var bands = [];
+        for (i = 0; i < runs.length; i++) {
+          bands.push({
+            el: runs[i].el,
+            top: i > 0 ? (runs[i - 1].bottom + runs[i].top) / 2 : runs[i].top - MSG_BAND_PAD,
+            bottom: i < runs.length - 1 ? (runs[i].bottom + runs[i + 1].top) / 2 : runs[i].bottom + MSG_BAND_PAD
+          });
+        }
+        return bands;
+      }
+
+      function setMessageBandTarget(target) {
+        if (target === msgBandTarget) return;
+        if (msgBandTarget) msgBandTarget.classList.remove('is-hovered');
+        msgBandTarget = target;
+        if (target) target.classList.add('is-hovered');
+      }
+
+      function updateMessageHover() {
+        if (!msgPointer) {
+          setMessageBandTarget(null);
+          return;
+        }
+        if (!msgBands) msgBands = collectMessageBands();
+        var origin = chatWrap.getBoundingClientRect().top - chatWrap.scrollTop;
+        var column = messages.getBoundingClientRect();
+        var target = null;
+        // The band spans the whole column, so the pointer has to be inside
+        // the column horizontally - the page around it is not part of it.
+        if (msgPointer.clientX >= column.left && msgPointer.clientX <= column.right) {
+          var y = msgPointer.clientY - origin;
+          for (var i = 0; i < msgBands.length; i++) {
+            if (y >= msgBands[i].top && y <= msgBands[i].bottom) {
+              target = msgBands[i].el;
+              break;
+            }
+          }
+        }
+        setMessageBandTarget(target);
+      }
+
+      function scheduleMessageHover() {
+        if (msgBandFrame) return;
+        msgBandFrame = requestAnimationFrame(function () {
+          msgBandFrame = 0;
+          updateMessageHover();
+        });
+      }
+
+      chatWrap.addEventListener('mousemove', function (event) {
+        msgPointer = { clientX: event.clientX, clientY: event.clientY };
+        scheduleMessageHover();
+      });
+      chatWrap.addEventListener('mouseleave', function () {
+        msgPointer = null;
+        setMessageBandTarget(null);
+      });
+      // A scroll moves the messages under a still pointer, so the band under
+      // the pointer has to be worked out again.
+      chatWrap.addEventListener('scroll', scheduleMessageHover);
+      window.addEventListener('resize', function () {
+        msgBands = null;
+        scheduleMessageHover();
+      });
+      if (typeof MutationObserver !== 'undefined') {
+        // The column changed (a message was added, one grew, the view was
+        // reset): the measured bands no longer describe it.
+        new MutationObserver(function () {
+          msgBands = null;
+          if (msgBandTarget && !msgBandTarget.isConnected) {
+            msgBandTarget.classList.remove('is-hovered');
+            msgBandTarget = null;
+          }
+        }).observe(messages, { childList: true, subtree: true, characterData: true });
+      }
+
+      function refreshRetry() {
+        var rows = messages.querySelectorAll('.bot-row');
+        rows.forEach(function (row, i) {
+          var old = row.querySelector('.meta-retry');
+          if (old) old.remove();
+          if (i === rows.length - 1 && row === messages.lastElementChild) {
+            var meta = row.querySelector('.msg-meta-menu');
+            var bubble = row.querySelector('.chat-bubble.bot');
+            if (meta && bubble) {
+              var retryBtn = document.createElement('button');
+              retryBtn.type = 'button';
+              retryBtn.className = 'meta-btn meta-retry';
+              retryBtn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M13 7a5 5 0 0 0-8.8-2L3 6M3 3v3h3M3 9a5 5 0 0 0 8.8 2L13 10m0 3v-3h-3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>' + translate('chat.retry') + '</span>';
+              retryBtn.setAttribute('aria-label', translate('chat.retry'));
+              retryBtn.addEventListener('click', function () { retryResponse(row); });
+              meta.appendChild(retryBtn);
+            }
+          }
+        });
+      }
+
+      var TOOL_LABELS = {
+        get_time: 'Checking the time',
+        ask_question: 'Asking a question'
+      };
+
+      function retryResponse(row) {
+        var sourceMessage = row.getAttribute('data-source');
+        if (!sourceMessage) return;
+        var assistantMessageId = row.getAttribute('data-assistant-message-id');
+        row.remove();
+        if (questionDock) {
+          questionDock.classList.remove('is-active');
+          questionDock.innerHTML = '';
+        }
+        if (chatInputArea) chatInputArea.classList.remove('is-asking');
+        isResponding = true;
+        // Same as a fresh send: a retry does not arm the follow either.
+        followOutput = false;
+        if (currentConversationId) delete conversationCache[currentConversationId];
+        // The server replaces the failed reply and reuses the user message;
+        // without retryOf it falls back to the trailing reply.
+        sendBotReply(sourceMessage, { retry: true, retryOf: assistantMessageId || null });
+      }
+
+      function addBubble(text, who, messageTime) {
+        enteractivity();
+        var time = messageTime || formatTime(new Date());
+        var wrap = document.createElement('div');
+        wrap.className = 'msg-user';
+        var userDiv = document.createElement('div');
+        userDiv.className = 'chat-bubble user';
+        userDiv.textContent = text;
+        wrap.appendChild(userDiv);
+        wrap.appendChild(makeMeta(text, time, false, null));
+        messages.appendChild(wrap);
+        chatWrap.scrollTop = chatWrap.scrollHeight;
+      }
+
+      function renderQuestionCard(container, questions, onSubmit) {
+        var normalizedQuestions = (questions || []).map(function (question) {
+          var normalized = question || {};
+          normalized.options = (normalized.options || []).map(function (option) {
+            return typeof option === 'string' ? { label: option, description: '' } : option;
+          });
+          normalized.multiple = Boolean(normalized.multiple);
+          normalized.required = normalized.required !== false;
+          return normalized;
+        });
+        var answers = normalizedQuestions.map(function () { return { choices: [], custom: '' }; });
+        var qIndex = 0;
+
+        container.innerHTML = '';
+        container.classList.add('is-active');
+        var card = document.createElement('div');
+        card.className = 'question-card';
+        card.setAttribute('tabindex', '-1');
+        container.appendChild(card);
+        if (followOutput) scrollPageBottom(false);
+
+        function finishAll() {
+          var summary = normalizedQuestions.map(function (question, index) {
+            var answer = answers[index];
+            var chosen = answer.choices.join(', ') || answer.custom || (question.required ? translate('question.unanswered') : translate('question.skipped'));
+            return question.question + ': ' + chosen;
+          }).join('\n');
+          container.classList.remove('is-active');
+          container.innerHTML = '';
+          onSubmit(summary);
+        }
+
+        function renderStep() {
+          card.innerHTML = '';
+          var question = normalizedQuestions[qIndex];
+          var answer = answers[qIndex];
+          var head = document.createElement('div');
+          head.className = 'question-head';
+          var headText = document.createElement('div');
+          var questionText = document.createElement('p');
+          questionText.className = 'question-text';
+          questionText.textContent = question.question;
+          headText.appendChild(questionText);
+          if (question.description) {
+            var description = document.createElement('div');
+            description.className = 'question-foot';
+            description.textContent = question.description;
+            headText.appendChild(description);
+          }
+          head.appendChild(headText);
+          if (normalizedQuestions.length > 1) {
+            var stepLabel = document.createElement('span');
+            stepLabel.className = 'question-step';
+            stepLabel.textContent = (qIndex + 1) + ' / ' + normalizedQuestions.length;
+            head.appendChild(stepLabel);
+          }
+          var closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'question-close';
+          closeBtn.setAttribute('aria-label', 'Dismiss question');
+          closeBtn.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+          closeBtn.addEventListener('click', function () {
+            container.classList.remove('is-active');
+            container.innerHTML = '';
+          });
+          head.appendChild(closeBtn);
+          card.appendChild(head);
+
+          var list = document.createElement('div');
+          list.className = 'question-list';
+          card.appendChild(list);
+
+          function updateRows() {
+            list.querySelectorAll('.question-row[data-option]').forEach(function (row) {
+              row.classList.toggle('is-selected', answer.choices.indexOf(row.getAttribute('data-option')) !== -1);
+            });
+          }
+
+          question.options.forEach(function (option, optionIndex) {
+            var row = document.createElement('div');
+            row.className = 'question-row';
+            row.setAttribute('data-option', option.label);
+            var check = document.createElement('span');
+            check.className = 'question-option-check';
+            var label = document.createElement('span');
+            label.className = 'question-row-label';
+            label.textContent = option.label;
+            row.appendChild(check);
+            row.appendChild(label);
+            if (option.description) {
+              var infoButton = document.createElement('button');
+              infoButton.type = 'button';
+              infoButton.className = 'question-info-btn';
+              infoButton.textContent = 'i';
+              infoButton.setAttribute('aria-label', 'Details for ' + option.label);
+              var infoPanel = document.createElement('div');
+              infoPanel.className = 'question-info-panel';
+              infoPanel.hidden = true;
+              infoPanel.textContent = option.description;
+              infoButton.addEventListener('click', function (event) {
+                event.stopPropagation();
+                list.querySelectorAll('.question-info-panel').forEach(function (panel) {
+                  if (panel !== infoPanel) panel.hidden = true;
+                });
+                infoPanel.hidden = !infoPanel.hidden;
+              });
+              row.appendChild(infoButton);
+              list.appendChild(row);
+              list.appendChild(infoPanel);
+            } else {
+              list.appendChild(row);
+            }
+            row.addEventListener('click', function (event) {
+              if (option.description && event && event.target && event.target.closest('.question-info-btn')) return;
+              if (question.multiple) {
+                var choiceIndex = answer.choices.indexOf(option.label);
+                if (choiceIndex === -1) answer.choices.push(option.label);
+                else answer.choices.splice(choiceIndex, 1);
+              } else {
+                answer.choices = [option.label];
+                answer.custom = '';
+              }
+              updateRows();
+              updateNavigation();
+            });
+          });
+
+          var answerInput = document.createElement('textarea');
+          answerInput.className = 'question-answer-input';
+          answerInput.placeholder = question.options.length ? translate('question.otherDetails') : translate('question.typeAnswer');
+          answerInput.value = answer.custom;
+          answerInput.setAttribute('aria-label', translate('question.yourAnswerTo', { question: question.question }));
+          answerInput.addEventListener('input', function () {
+            answer.custom = answerInput.value.trim();
+            if (answer.custom && !question.multiple) answer.choices = [];
+            updateRows();
+            updateNavigation();
+          });
+          card.appendChild(answerInput);
+
+          var navigation = document.createElement('div');
+          navigation.className = 'question-nav';
+          var leftGroup = document.createElement('div');
+          leftGroup.className = 'question-nav-group';
+          var previous = document.createElement('button');
+          previous.type = 'button';
+          previous.textContent = translate('question.back');
+          previous.disabled = qIndex === 0;
+          previous.addEventListener('click', function () { if (qIndex > 0) { qIndex--; renderStep(); } });
+          leftGroup.appendChild(previous);
+          var skip = document.createElement('button');
+          skip.type = 'button';
+          skip.textContent = translate('question.skip');
+          skip.disabled = question.required;
+          skip.addEventListener('click', function () { if (!question.required) { answer.choices = []; answer.custom = ''; goNext(); } });
+          leftGroup.appendChild(skip);
+          navigation.appendChild(leftGroup);
+          var next = document.createElement('button');
+          next.type = 'button';
+          next.className = 'question-next';
+          next.textContent = qIndex === normalizedQuestions.length - 1 ? translate('question.submit') : translate('question.next');
+          next.addEventListener('click', goNext);
+          navigation.appendChild(next);
+          card.appendChild(navigation);
+
+          function hasAnswer() {
+            return answer.choices.length > 0 || Boolean(answer.custom);
+          }
+          function updateNavigation() {
+            next.disabled = question.required && !hasAnswer();
+          }
+          function goNext() {
+            if (question.required && !hasAnswer()) return;
+            if (qIndex < normalizedQuestions.length - 1) { qIndex++; renderStep(); }
+            else finishAll();
+          }
+          updateNavigation();
+          card.focus();
+        }
+
+        renderStep();
+      }
+
+      function requestFailedMessage(error) {
+        if (error && error.message === 'rate_limited') {
+          return "You're sending messages too quickly. Give it a moment and try again.";
+        }
+        if (error && error.message && error.message !== 'request_failed') {
+          return error.message;
+        }
+        return "Something went wrong reaching Initium. Please try again.";
+      }
+
+      // One id per send attempt, reused by the automatic reconnect so the
+      // server can recognise the turn it may have already saved.
+      function createRequestId() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+          return window.crypto.randomUUID();
+        }
+        return 'req-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+      }
+
+      function readMessageStream(response, onEvent) {        if (!response.body || !response.body.getReader) {
+          return response.text().then(function (text) {
+            text.split('\n').forEach(function (line) {
+              if (line.trim()) onEvent(JSON.parse(line));
+            });
+          });
+        }
+
+        var reader = response.body.getReader();
+        var decoder = new TextDecoder();
+        var buffer = '';
+
+        function readNext() {
+          return reader.read().then(function (part) {
+            buffer += decoder.decode(part.value || new Uint8Array(), { stream: !part.done });
+            var lines = buffer.split('\n');
+            buffer = lines.pop();
+            lines.forEach(function (line) {
+              if (line.trim()) onEvent(JSON.parse(line));
+            });
+            if (part.done) {
+              if (buffer.trim()) onEvent(JSON.parse(buffer));
+              return;
+            }
+            return readNext();
+          });
+        }
+
+        return readNext();
+      }
+
+      function sendBotReply(sourceMessage, options) {
+        options = options || {};
+        var retryOf = options.retryOf || null;
+        var retryRequest = Boolean(options.retry || retryOf);
+        var clientRequestId = options.clientRequestId || createRequestId();
+        hideFollowup();
+        setSuggestions([]);
+        var requestGeneration = viewGeneration;
+        var wasNewConversation = !currentConversationId;
+
+        var row = document.createElement('div');
+        row.className = 'bot-row';
+        row.setAttribute('data-source', sourceMessage);
+        var logo = document.createElement('span');
+        logo.className = 'bot-logo';
+        logo.setAttribute('aria-hidden', 'true');
+        logo.innerHTML = BOT_LOGO_SVG;
+        var content = document.createElement('div');
+        content.className = 'bot-content';
+
+        var trace = document.createElement('div');
+        trace.className = 'tool-trace';
+        trace.setAttribute('aria-live', 'polite');
+        trace.hidden = true;
+        content.appendChild(trace);
+
+        var div = document.createElement('div');
+        div.className = 'chat-bubble bot';
+        div.innerHTML = '<span class="thinking-indicator"><span class="thinking-phase">Existing...</span><span class="thinking-elapsed">0 sec</span></span>';
+        content.appendChild(div);
+        row.appendChild(logo);
+        row.appendChild(content);
+        messages.appendChild(row);
+        chatWrap.scrollTop = chatWrap.scrollHeight;
+
+        var thinkingPhase = div.querySelector('.thinking-phase');
+        var thinkingElapsed = div.querySelector('.thinking-elapsed');
+        var thinkingStartedAt = Date.now();
+        var thinkingTimer = setInterval(function () {
+          if (requestGeneration !== viewGeneration) {
+            clearInterval(thinkingTimer);
+            return;
+          }
+          thinkingElapsed.textContent = formatElapsed((Date.now() - thinkingStartedAt) / 1000);
+        }, 1000);
+        function stopThinking() {
+          clearInterval(thinkingTimer);
+        }
+        function setThinkingPhase(label) {
+          thinkingPhase.textContent = label + '...';
+        }
+
+        var toolSteps = {};
+        var replyReceived = false;
+        var typewriterDone = false;
+        var streamedAnswer = '';
+        var assistantMessageId = null;
+        var generationTimes = [];
+        var responseSettled = false;
+
+        // The answer itself is the first operation of the turn: it lands in
+        // the menu with its own spinner and counts towards the chat. The
+        // enhancement jobs that follow announce their own rows, and this
+        // one fades out the moment the reply itself is in.
+        var answerOpId = opsBegin('answer');
+        var answerOpOpen = true;
+        var answerActivityRecord = null;
+        function closeAnswerOp(record) {
+          if (!answerOpOpen) return;
+          answerOpOpen = false;
+          opsEnd(answerOpId, record || answerActivityRecord);
+        }
+
+        function completeResponse() {
+          if (responseSettled) return;
+          responseSettled = true;
+          onBotDone();
+        }
+
+        function renderCompletedReply(text) {
+          if (streamRenderFrame !== null) {
+            cancelAnimationFrame(streamRenderFrame);
+            streamRenderFrame = null;
+          }
+          div.innerHTML = renderMarkdown(text);
+        }
+
+        // A fast stream can emit dozens of tokens a second. Re-parsing the
+        // whole markdown document for each one wastes frames; at most one
+        // render per animation frame is enough for the eye.
+        var streamRenderFrame = null;
+        function scheduleStreamRender() {
+          if (streamRenderFrame !== null) return;
+          streamRenderFrame = requestAnimationFrame(function () {
+            streamRenderFrame = null;
+            if (requestGeneration !== viewGeneration) return;
+            div.innerHTML = renderMarkdown(streamedAnswer);
+            if (followOutput) scrollPageBottom(false);
+          });
+        }
+
+        function addSimplifiedLabel(seconds, actions) {
+          trace.hidden = false;
+          generationTimes.push(seconds);
+          var label = document.createElement('div');
+          label.className = 'thinking-indicator generation-time-label';
+          actions = Number(actions) || 0;
+          label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' + actions + ' ' + translate(actions === 1 ? 'chat.action' : 'chat.actions');
+          trace.appendChild(label);
+        }
+
+        function ensureSimplifiedLabels(times) {
+          (times || []).forEach(function (seconds, index) {
+            if (trace.querySelectorAll('.generation-time-label').length <= index) {
+              addSimplifiedLabel(seconds);
+            }
+          });
+        }
+
+        function maybeShowFollowup() {
+          if (typewriterDone) showFollowup();
+        }
+
+        // A turn can learn its conversation id from a reply, a question, or
+        // an error response. The id has to be adopted everywhere at once -
+        // URL, sidebar, saved cookie - or the next send starts a second
+        // conversation.
+        function adoptConversation(conversationId) {
+          if (!conversationId || conversationId === currentConversationId) return;
+          currentConversationId = conversationId;
+          refreshChatActionAvailability();
+          opsAdoptConversation(conversationId);
+          applyConversationTitle(conversationId, deriveTitle(sourceMessage));
+          loadHistoryList(currentConversationId);
+          setLastConversationCookie(currentConversationId);
+          updateUrlForConversation(currentConversationId, true);
+        }
+
+        function handleEvent(event) {
+          if (requestGeneration !== viewGeneration) return;
+          if (event.type === 'thinking') {
+            setThinkingPhase(event.label || 'Existing');
+            return;
+          }
+          if (event.type === 'tool_start') {
+            setComposerToolLock(true);
+            if (event.name === 'ask_question' && chatInputArea) chatInputArea.classList.add('is-asking');
+            trace.hidden = false;
+            setThinkingPhase(TOOL_LABELS[event.name] || event.name);
+            var key = String(event.round || 1) + ':' + String(event.index || 0);
+            var call = { name: event.name, args: event.args || {} };
+            var step = createToolStep(call, true);
+            toolSteps[key] = step;
+            trace.appendChild(step);
+            if (followOutput) scrollPageBottom(false);
+            return;
+          }
+          if (event.type === 'tool_done') {
+            var doneKey = String(event.round || 1) + ':' + String(event.index || 0);
+            var doneStep = toolSteps[doneKey];
+            if (!doneStep) {
+              trace.hidden = false;
+              doneStep = createToolStep(event, false);
+              trace.appendChild(doneStep);
+            } else {
+              finishToolStep(doneStep, event);
+            }
+            if (followOutput) scrollPageBottom(false);
+            return;
+          }
+          if (event.type === 'token') {
+            replyReceived = true;
+            streamedAnswer = event.content || streamedAnswer + (event.token || '');
+            stopThinking();
+            scheduleStreamRender();
+            return;
+          }
+          if (event.type === 'simplified') {
+            addSimplifiedLabel(event.seconds, event.actions);
+            return;
+          }
+          if (event.type === 'reply') {
+            replyReceived = true;
+            stopThinking();
+            if (event.activity) {
+              answerActivityRecord = event.activity;
+              opsRecordActivity(event.activity);
+            }
+            ensureSimplifiedLabels(event.generationTimes);
+            if (event.assistantMessageId) {
+              assistantMessageId = event.assistantMessageId;
+              row.setAttribute('data-assistant-message-id', event.assistantMessageId);
+            }
+            if (event.conversationId && event.conversationId !== currentConversationId) {
+              currentConversationId = event.conversationId;
+              refreshChatActionAvailability();
+              // The operations of this turn belong to the chat that has just
+              // been created, so they move over to it.
+              opsAdoptConversation(event.conversationId);
+              applyConversationTitle(event.conversationId, deriveTitle(sourceMessage));
+              loadHistoryList(currentConversationId);
+              setLastConversationCookie(currentConversationId);
+              updateUrlForConversation(currentConversationId, true);
+            }
+            if (event.toolCalls && event.toolCalls.length && !trace.childNodes.length) {
+              trace.hidden = false;
+              event.toolCalls.forEach(function (call) { trace.appendChild(createToolStep(call, false)); });
+            }
+            var answer = event.reply || streamedAnswer || "I don't have a response for that.";
+            assistantMessageId = event.assistantMessageId || null;
+            renderCompletedReply(answer);
+            content.appendChild(makeMeta(answer, formatTime(new Date()), false, null, true));
+            refreshRetry();
+            typewriterDone = true;
+            maybeShowFollowup();
+            return;
+          }
+          if (event.type === 'question') {
+            replyReceived = true;
+            stopThinking();
+            if (event.activity) {
+              answerActivityRecord = event.activity;
+              opsRecordActivity(event.activity);
+            }
+            if (chatInputArea) chatInputArea.classList.remove('is-asking');
+            if (event.assistantMessageId) {
+              assistantMessageId = event.assistantMessageId;
+              row.setAttribute('data-assistant-message-id', event.assistantMessageId);
+            }
+            if (event.conversationId && event.conversationId !== currentConversationId) {
+              adoptConversation(event.conversationId);
+            }
+            if (event.toolCalls && event.toolCalls.length && !trace.childNodes.length) {
+              trace.hidden = false;
+              event.toolCalls.forEach(function (call) { trace.appendChild(createToolStep(call, false)); });
+            }
+            var qSummary = event.questions.length > 1
+              ? 'I have a few questions before continuing — see below.'
+              : 'I have a question before continuing — see below.';
+            typewriteText(div, qSummary, function () {
+              content.appendChild(makeMeta(qSummary, formatTime(new Date()), false, null));
+              refreshRetry();
+              typewriterDone = true;
+              maybeShowFollowup();
+              completeResponse();
+            }, function () { return requestGeneration !== viewGeneration; });
+            renderQuestionCard(questionDock, event.questions, function (answerText) {
+              handleUserMessage(answerText);
+            });
+            return;
+          }
+          if (event.type === 'highlight') {
+            if (requestGeneration === viewGeneration) {
+              renderCompletedReply(event.reply);
+            }
+            return;
+          }
+          if (event.type === 'done') {
+            // The answer is over the moment the stream has delivered it:
+            // this row fades out of the menu now, and the enhancement jobs
+            // behind it bring their own up as they start.
+            closeAnswerOp();
+            if (assistantMessageId && event.conversationId) {
+              requestEnhancements({
+                conversationId: event.conversationId,
+                assistantMessageId: assistantMessageId,
+                message: sourceMessage,
+                generateTitle: wasNewConversation,
+                row: row,
+                bubble: div,
+                requestGeneration: requestGeneration,
+              });
+            }
+            maybeShowFollowup();
+            if (!questionDock.classList.contains('is-active')) completeResponse();
+            return;
+          }
+          if (event.type === 'error') {
+            var streamError = new Error(event.error || 'request_failed');
+            streamError.conversationId = event.conversationId || null;
+            streamError.assistantMessageId = event.assistantMessageId || null;
+            streamError.activity = event.activity || null;
+            throw streamError;
+          }
+        }
+
+        var requestAttempts = 0;
+        function requestReply() {
+          requestAttempts++;
+          return fetch('/api/chat/message', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: sourceMessage,
+              conversationId: currentConversationId,
+              retry: retryRequest,
+              retryOf: retryOf,
+              clientRequestId: clientRequestId,
+            }),
+          })
+            .then(function (response) {
+              if (response.status === 429) return Promise.reject(new Error('rate_limited'));
+              if (!response.ok) return response.json().then(function (data) {
+                var err = new Error(data.error || 'request_failed');
+                err.conversationId = data.conversationId || null;
+                err.assistantMessageId = data.assistantMessageId || null;
+                err.activity = data.activity || null;
+                return Promise.reject(err);
+              });
+              return readMessageStream(response, handleEvent);
+            })
+            .catch(function (error) {
+              // If the server got far enough to name a conversation, adopt
+              // it before reconnecting. The retry then continues that
+              // conversation instead of starting another one.
+              if (error && error.conversationId) adoptConversation(error.conversationId);
+              // A failed attempt is an activity row too, even when the client
+              // immediately reconnects and the next attempt succeeds.
+              if (error && error.activity) opsRecordActivity(error.activity);
+              if (!replyReceived && requestAttempts < 2 && (!error || error.message !== 'rate_limited')) {
+                setThinkingPhase('Reconnecting');
+                return new Promise(function (resolve) { setTimeout(resolve, 800); }).then(requestReply);
+              }
+              throw error;
+            });
+        }
+
+        requestReply()
+          .then(function () {
+            if (!replyReceived && requestGeneration === viewGeneration) {
+              throw new Error('request_failed');
+            }
+            // A stream that ended without its done event is closed by the
+            // catch below; a normal one closed its answer operation when
+            // the done event named it finished.
+          })
+          .catch(function (error) {
+            stopThinking();
+            if (error && error.activity) {
+              answerActivityRecord = error.activity;
+              opsRecordActivity(error.activity);
+            }
+            closeAnswerOp(error && error.activity ? error.activity : answerActivityRecord);
+            if (requestGeneration !== viewGeneration) {
+              completeResponse();
+              return;
+            }
+            if (replyReceived) {
+              completeResponse();
+              return;
+            }
+            if (error && error.conversationId && error.conversationId !== currentConversationId) {
+              adoptConversation(error.conversationId);
+            }
+            if (error && error.assistantMessageId) {
+              assistantMessageId = error.assistantMessageId;
+              row.setAttribute('data-assistant-message-id', error.assistantMessageId);
+            }
+            var message = requestFailedMessage(error);
+            typewriteText(div, message, function () {
+              content.appendChild(makeMeta(message, formatTime(new Date()), false, null));
+              refreshRetry();
+              completeResponse();
+            }, function () { return requestGeneration !== viewGeneration; });
+          });
+      }
+
+      function handleUserMessage(value) {
+        // Writing in a chat moves it to the top of the history list.
+        promoteHistoryItem(currentConversationId);
+        if (isResponding) {
+          enqueueMessage(value);
+          input.value = '';
+          autosizeInput();
+          return;
+        }
+        isResponding = true;
+        // Sending does not arm the follow: the reply is written where the
+        // user left the view, and the scroll-to-bottom pill is there if
+        // they want to ride along with it.
+        followOutput = false;
+        if (currentConversationId) delete conversationCache[currentConversationId];
+        addBubble(value, 'user');
+        input.value = '';
+        autosizeInput();
+        scrollPageBottom(false);
+        updateScrollBtn();
+        hideFollowup();
+        questionDock.classList.remove('is-active');
+        questionDock.innerHTML = '';
+        if (chatInputArea) chatInputArea.classList.remove('is-asking');
+        sendBotReply(value);
+      }
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var value = input.value.trim();
+        if (!value) return;
+        handleUserMessage(value);
+      });
+
+      var settingsOverlay = document.getElementById('settings-modal-overlay');
+      var settingsCloseBtn = document.getElementById('settings-modal-close');
+      // Settings is a view of the chat column, not a page-wide dialog: the
+      // sidebar, its history and the account row stay visible and usable.
+      if (chatMain && settingsOverlay && settingsOverlay.parentElement !== chatMain) {
+        chatMain.appendChild(settingsOverlay);
+      }
+      var settingsUsernameEl = document.getElementById('settings-username');
+      /* Scoped to [data-theme-option], NOT .theme-choice: the Style picker
+         below reuses the same .theme-choice class, and a class-based query
+         swept the Classic/Minimal buttons into this NodeList. setTheme()
+         then cleared their aria-pressed on every theme change, and a click
+         on one of them called setTheme(null), which wrote data-theme="null"
+         and knocked the page onto the :root light palette. Theme and Style
+         are independent controls and must never share a NodeList. */
+      var themeChoices = document.querySelectorAll('[data-theme-option]');
+      var settingsLogoutBtn = document.getElementById('settings-logout');
+      var settingsDeleteAllBtn = document.getElementById('settings-delete-all-chats');
+      if (settingsDeleteAllBtn) settingsDeleteAllBtn.addEventListener('click', deleteAllConversations);
+      var settingsDeleteAccountBtn = document.getElementById('settings-delete-account');
+      if (settingsDeleteAccountBtn) settingsDeleteAccountBtn.addEventListener('click', deleteAccount);
+
+      // Appearance controls
+      var USER_OUTLINE_STYLE_KEY = 'initium-user-outline-style';
+      var USER_OUTLINE_COLOR_KEY = 'initium-user-outline-color';
+
+      var styleChoices = Array.prototype.slice.call(
+        document.querySelectorAll('[data-style-option]'));
+      var selectedStyle = 'classic';
+
+      /* Style is now a two-option package: Classic (dashed outline) or
+         Minimal (no outline). Anything previously stored that is not
+         'minimal' - including the old solid/double/groove styles - resolves
+         to Classic, so no migration step is needed.
+         The colour key is still honoured so a colour a user picked before
+         the picker was removed keeps working; it is just no longer editable.
+         When nothing is stored we write nothing at all, which lets the
+         theme-derived --user-bubble-border-color token apply instead of an
+         inline style permanently overriding it. */
+      function applyAppearanceSettings() {
+        var stored = window.initiumGetPreferenceCookie(USER_OUTLINE_STYLE_KEY);
+        if (stored === null) stored = localStorage.getItem(USER_OUTLINE_STYLE_KEY);
+        selectedStyle = stored === 'minimal' ? 'minimal' : 'classic';
+        window.initiumSetPreferenceCookie(USER_OUTLINE_STYLE_KEY, selectedStyle);
+
+        var isMinimal = selectedStyle === 'minimal';
+
+        document.documentElement.style.setProperty(
+          '--user-bubble-border-style',
+          isMinimal ? 'none' : 'dashed');
+        document.documentElement.style.setProperty(
+          '--user-bubble-border-width',
+          isMinimal ? '0px' : '1.5px');
+        /* Exact parity. Classic's frame per side is padding + border =
+           10 + 1.5 = 11.5px block and 14 + 1.5 = 15.5px inline. Minimal has
+           no border, so its padding is set to that full frame and the two
+           bubbles measure identical. Text box untouched; padding grows
+           outward so wrapping never changes. */
+        document.documentElement.style.setProperty(
+          '--user-bubble-pad-block',
+          isMinimal ? '11.5px' : '10px');
+        document.documentElement.style.setProperty(
+          '--user-bubble-pad-inline',
+          isMinimal ? '15.5px' : '14px');
+
+        var storedColor = window.initiumGetPreferenceCookie(USER_OUTLINE_COLOR_KEY);
+        if (storedColor === null) {
+          storedColor = localStorage.getItem(USER_OUTLINE_COLOR_KEY);
+          if (storedColor) window.initiumSetPreferenceCookie(USER_OUTLINE_COLOR_KEY, storedColor);
+        }
+        if (storedColor) {
+          document.documentElement.style.setProperty(
+            '--user-bubble-border-color', storedColor);
+        } else {
+          document.documentElement.style.removeProperty(
+            '--user-bubble-border-color');
+        }
+
+        styleChoices.forEach(function (choice) {
+          choice.setAttribute('aria-pressed',
+            choice.getAttribute('data-style-option') === selectedStyle ? 'true' : 'false');
+        });
+      }
+
+      styleChoices.forEach(function (choice) {
+        choice.addEventListener('click', function () {
+          selectedStyle = choice.getAttribute('data-style-option');
+          window.initiumSetPreferenceCookie(USER_OUTLINE_STYLE_KEY, selectedStyle);
+          applyAppearanceSettings();
+        });
+      });
+
+      applyAppearanceSettings();
+var accountToggleBtn = document.getElementById('account-toggle');
+        var accountAvatar = document.getElementById('account-avatar');
+      var settingsAvatarEl = document.getElementById('settings-avatar');
+      var settingsAccountTypeEl = document.getElementById('settings-account-type');
+      /* The footer's account card: the name and the account type beside the
+         pfp, mirroring the settings identity block. */
+      var accountNameEl = document.getElementById('account-name');
+      var accountTypeEl = document.getElementById('account-type');
+      var profileImageInput = document.getElementById('profile-image-input');
+      var profileImageUpload = document.getElementById('profile-image-upload');
+      var profileImageRemove = document.getElementById('profile-image-remove');
+      var profileImageStatus = document.getElementById('profile-image-status');
+      var accountName = '';
+      var accountProfileImage = null;
+
+      function setAvatarImage(element, image, fallback) {
+        if (!element) return;
+        element.textContent = image ? '' : fallback;
+        element.style.backgroundImage = image ? 'url("' + image + '")' : '';
+      }
+      function applyProfileImage(image) {
+        accountProfileImage = image || null;
+        var initials = accountName ? accountName.trim().split(/[._-]+/).filter(Boolean).map(function (part) { return part.charAt(0); }).join('').slice(0, 2).toUpperCase() : '?';
+        setAvatarImage(accountAvatar, accountProfileImage, initials || '?');
+        setAvatarImage(settingsAvatarEl, accountProfileImage, initials || '?');
+        if (profileImageRemove) profileImageRemove.disabled = !accountProfileImage;
+      }
+
+      function applyAccountName(username) {
+        if (!username) return;
+        accountName = username;
+        var initials = username.trim().split(/[._-]+/).filter(Boolean).map(function (part) { return part.charAt(0); }).join('').slice(0, 2).toUpperCase();
+        if (accountAvatar) accountAvatar.textContent = initials || username.charAt(0).toUpperCase();
+        if (accountToggleBtn) {
+          accountToggleBtn.title = 'Settings for ' + username;
+          accountToggleBtn.setAttribute('data-tooltip', accountToggleBtn.title);
+        }
+        if (settingsUsernameEl) settingsUsernameEl.textContent = username;
+        if (accountNameEl) accountNameEl.textContent = username;
+        if (!accountProfileImage && settingsAvatarEl) settingsAvatarEl.textContent = initials || username.charAt(0).toUpperCase();
+        applyProfileImage(accountProfileImage);
+      }
+
+      function applyAccountFallback() {
+        if (accountAvatar) accountAvatar.textContent = '?';
+        if (accountToggleBtn) {
+          accountToggleBtn.title = 'Settings';
+          accountToggleBtn.setAttribute('data-tooltip', accountToggleBtn.title);
+        }
+        if (settingsUsernameEl) settingsUsernameEl.textContent = 'Account';
+        if (accountNameEl) accountNameEl.textContent = 'Account';
+        if (accountTypeEl) accountTypeEl.textContent = 'Standard basic';
+        if (settingsAvatarEl) settingsAvatarEl.textContent = '?';
+        applyProfileImage(null);
+      }
+
+      var accountRequest = fetch('/api/auth/me')
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (user) {
+          if (user && user.username) {
+            accountType = user.accountType === 'Premium ultra' ? 'Premium ultra' : 'Standard basic';
+            if (settingsAccountTypeEl) settingsAccountTypeEl.textContent = accountType === 'Premium ultra' ? 'Premium Ultra' : 'Standard basic';
+            if (accountTypeEl) accountTypeEl.textContent = accountType === 'Premium ultra' ? 'Premium Ultra' : 'Standard basic';
+            if (accountType !== 'Premium ultra' && computerMode === 'cloud') {
+              computerMode = 'none';
+              localStorage.setItem('initium-computer-mode', 'none');
+              refreshComputerPicker();
+            }
+            accountProfileImage = user.profileImage || null;
+            applyAccountName(user.username);
+          }
+          else applyAccountFallback();
+        })
+        .catch(function (error) {
+          applyAccountFallback();
+          console.error('Failed to load account identity:', error);
+        });
+
+      var cropOverlay = document.getElementById('profile-crop-overlay');
+      var cropCanvas = document.getElementById('profile-crop-canvas');
+      var cropContext = cropCanvas && cropCanvas.getContext('2d');
+      var cropDragArea = document.getElementById('profile-crop-drag-area');
+      var cropZoom = document.getElementById('profile-crop-zoom');
+      var cropImage = null;
+      var cropObjectUrl = null;
+      var cropZoomValue = 1;
+      var cropRotation = 0;
+      var cropOffsetX = 0;
+      var cropOffsetY = 0;
+      var cropPointer = null;
+      var cropOpen = false;
+
+      function drawProfileCrop() {
+        if (!cropContext || !cropImage) return;
+        var canvasSize = cropCanvas.width;
+        var quarterTurn = Math.abs(cropRotation % 180) === 90;
+        var rotatedWidth = quarterTurn ? cropImage.naturalHeight : cropImage.naturalWidth;
+        var rotatedHeight = quarterTurn ? cropImage.naturalWidth : cropImage.naturalHeight;
+        var scale = Math.max(canvasSize / rotatedWidth, canvasSize / rotatedHeight) * cropZoomValue;
+        var drawWidth = cropImage.naturalWidth * scale;
+        var drawHeight = cropImage.naturalHeight * scale;
+        var boundWidth = quarterTurn ? drawHeight : drawWidth;
+        var boundHeight = quarterTurn ? drawWidth : drawHeight;
+        cropOffsetX = Math.max(-(boundWidth - canvasSize) / 2, Math.min((boundWidth - canvasSize) / 2, cropOffsetX));
+        cropOffsetY = Math.max(-(boundHeight - canvasSize) / 2, Math.min((boundHeight - canvasSize) / 2, cropOffsetY));
+
+        cropContext.clearRect(0, 0, canvasSize, canvasSize);
+        cropContext.save();
+        cropContext.translate(canvasSize / 2 + cropOffsetX, canvasSize / 2 + cropOffsetY);
+        cropContext.rotate(cropRotation * Math.PI / 180);
+        cropContext.drawImage(cropImage, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+        cropContext.restore();
+      }
+
+      function hideProfileCrop() {
+        cropOpen = false;
+        if (cropOverlay) {
+          cropOverlay.classList.remove('is-visible');
+          cropOverlay.hidden = true;
+        }
+        cropImage = null;
+        cropPointer = null;
+        if (cropObjectUrl) URL.revokeObjectURL(cropObjectUrl);
+        cropObjectUrl = null;
+      }
+
+      function closeProfileCrop() {
+        if (cropOpen) closeOverlayLayer('profile-crop');
+        else hideProfileCrop();
+      }
+
+      function openProfileCrop(file) {
+        if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) {
+          if (profileImageStatus) profileImageStatus.textContent = 'Choose a PNG, JPEG, or WebP image.';
+          return;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          if (profileImageStatus) profileImageStatus.textContent = 'Choose an image smaller than 8 MB.';
+          return;
+        }
+        if (profileImageStatus) profileImageStatus.textContent = '';
+        cropObjectUrl = URL.createObjectURL(file);
+        cropImage = new Image();
+        cropImage.onload = function () {
+          cropZoomValue = 1;
+          cropRotation = 0;
+          cropOffsetX = 0;
+          cropOffsetY = 0;
+          if (cropZoom) cropZoom.value = '1';
+          drawProfileCrop();
+          cropOverlay.hidden = false;
+          cropOverlay.classList.add('is-visible');
+          cropOpen = true;
+          openOverlayLayer({ id: 'profile-crop', z: 720, close: hideProfileCrop });
+          document.getElementById('profile-crop-save').focus();
+        };
+        cropImage.onerror = function () {
+          if (cropObjectUrl) URL.revokeObjectURL(cropObjectUrl);
+          cropObjectUrl = null;
+          cropImage = null;
+          if (profileImageStatus) profileImageStatus.textContent = 'That image could not be opened.';
+        };
+        cropImage.src = cropObjectUrl;
+      }
+
+      if (cropZoom) cropZoom.addEventListener('input', function () {
+        cropZoomValue = Number(cropZoom.value) || 1;
+        drawProfileCrop();
+      });
+      document.getElementById('profile-crop-rotate-left').addEventListener('click', function () { cropRotation = (cropRotation + 270) % 360; drawProfileCrop(); });
+      document.getElementById('profile-crop-rotate-right').addEventListener('click', function () { cropRotation = (cropRotation + 90) % 360; drawProfileCrop(); });
+      cropDragArea.addEventListener('pointerdown', function (event) {
+        if (!cropImage) return;
+        cropPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        cropDragArea.classList.add('is-dragging');
+        cropDragArea.setPointerCapture(event.pointerId);
+      });
+      cropDragArea.addEventListener('pointermove', function (event) {
+        if (!cropPointer || cropPointer.id !== event.pointerId) return;
+        var rect = cropDragArea.getBoundingClientRect();
+        cropOffsetX += (event.clientX - cropPointer.x) * (cropCanvas.width / rect.width);
+        cropOffsetY += (event.clientY - cropPointer.y) * (cropCanvas.height / rect.height);
+        cropPointer.x = event.clientX;
+        cropPointer.y = event.clientY;
+        drawProfileCrop();
+      });
+      function stopCropDrag(event) {
+        if (!cropPointer || (event && cropPointer.id !== event.pointerId)) return;
+        cropPointer = null;
+        cropDragArea.classList.remove('is-dragging');
+      }
+      cropDragArea.addEventListener('pointerup', stopCropDrag);
+      cropDragArea.addEventListener('pointercancel', stopCropDrag);
+      document.getElementById('profile-crop-close').addEventListener('click', closeProfileCrop);
+      document.getElementById('profile-crop-discard').addEventListener('click', closeProfileCrop);
+      cropOverlay.addEventListener('click', function (event) { if (event.target === cropOverlay) closeProfileCrop(); });
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && cropOpen && isTopOverlayLayer('profile-crop')) closeProfileCrop();
+      });
+      document.getElementById('profile-crop-save').addEventListener('click', function () {
+        if (!cropCanvas || !cropImage) return;
+        saveProfileImage(cropCanvas.toDataURL('image/jpeg', 0.88)).then(closeProfileCrop).catch(function () {});
+      });
+      function saveProfileImage(image) {
+        if (profileImageStatus) profileImageStatus.textContent = 'Saving…';
+        return fetch('/api/auth/profile-image', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileImage: image }),
+        }).then(function (response) {
+          if (!response.ok) return response.json().then(function (data) { throw new Error(data.error || 'Could not save photo.'); });
+          return response.json();
+        }).then(function (data) {
+          applyProfileImage(data.profileImage);
+          if (profileImageStatus) profileImageStatus.textContent = data.profileImage ? 'Photo saved.' : 'Photo removed.';
+        }).catch(function (error) {
+          if (profileImageStatus) profileImageStatus.textContent = error.message || 'Could not save photo.';
+          throw error;
+        });
+      }
+      if (profileImageUpload && profileImageInput) profileImageUpload.addEventListener('click', function () { profileImageInput.click(); });
+      if (profileImageInput) profileImageInput.addEventListener('change', function () {
+        var file = profileImageInput.files && profileImageInput.files[0];
+        if (file) openProfileCrop(file);
+        profileImageInput.value = '';
+      });
+      if (profileImageRemove) profileImageRemove.addEventListener('click', function () { if (accountProfileImage) saveProfileImage(null).catch(function () {}); });
+
+      /* Settings is one dialog with a category list (General, Appearance,
+         Usage, Service status, Account). The only reason to touch history
+         here is the Android hardware Back button: it fires popstate, and
+         without a pushed entry it would navigate the whole page away instead
+         of just closing the dialog. The dialog is an overlay layer, so the
+         shared stack owns that entry: the Back gesture closes the top layer,
+         and a tap around the panel is swallowed by the shield instead of
+         reaching the chat underneath. */
+      var settingsOpen = false;
+
+      function hideSettings() {
+        settingsOpen = false;
+        settingsOverlay.classList.remove('is-visible');
+        if (chatMain) chatMain.classList.remove('is-settings-open');
+      }
+
+      function openSettings() {
+        if (accountName) applyAccountName(accountName);
+        else accountRequest.then(function () { if (accountName) applyAccountName(accountName); });
+        if (opsMenuOpen) setOpsMenuOpen(false);
+        if (typeof setActionPanelOpen === 'function') setActionPanelOpen(false);
+        if (typeof setModelPickerOpen === 'function') setModelPickerOpen(false);
+        if (chatMain) chatMain.classList.add('is-settings-open');
+        settingsOverlay.classList.add('is-visible');
+        if (settingsCloseBtn) settingsCloseBtn.focus();
+        if (!settingsOpen) {
+          settingsOpen = true;
+          openOverlayLayer({
+            id: 'settings',
+            z: 600,
+            close: hideSettings
+          });
+        }
+      }
+
+      function closeSettings() {
+        if (settingsOpen) {
+          closeOverlayLayer('settings');
+        } else {
+          hideSettings();
+        }
+      }
+
+      if (settingsOverlay) {
+        if (accountToggleBtn) accountToggleBtn.addEventListener('click', function () {
+          if (settingsOpen) closeSettings();
+          else openSettings();
+        });
+        if (settingsCloseBtn) settingsCloseBtn.addEventListener('click', closeSettings);
+        settingsOverlay.addEventListener('click', function (event) {
+          if (event.target === settingsOverlay) closeSettings();
+        });
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape' && settingsOverlay.classList.contains('is-visible')) closeSettings();
+        });
+      }
+
+      var settingsCategoryButtons = Array.prototype.slice.call(document.querySelectorAll('[data-settings-target]'));
+      var settingsSections = Array.prototype.slice.call(document.querySelectorAll('[data-settings-section]'));
+      var settingsSearch = document.getElementById('settings-search');
+      var activeSettingsCategory = 'general';
+
+      function showSettingsCategory(category) {
+        activeSettingsCategory = category;
+        settingsCategoryButtons.forEach(function (button) {
+          var active = button.getAttribute('data-settings-target') === category;
+          button.classList.toggle('is-active', active);
+          button.hidden = false;
+        });
+        settingsSections.forEach(function (section) {
+          section.hidden = section.getAttribute('data-settings-section') !== category;
+        });
+      }
+
+      settingsCategoryButtons.forEach(function (button) {
+        button.addEventListener('click', function () {
+          if (settingsSearch) settingsSearch.value = '';
+          var category = button.getAttribute('data-settings-target');
+          showSettingsCategory(category);
+          if (category === 'usage') refreshUsageStats();
+          if (category === 'status') refreshServiceStatus();
+        });
+      });
+
+      if (settingsSearch) settingsSearch.addEventListener('input', function () {
+        var query = settingsSearch.value.trim().toLowerCase();
+        if (!query) return showSettingsCategory(activeSettingsCategory);
+        settingsCategoryButtons.forEach(function (button) {
+          var section = document.querySelector('[data-settings-section="' + button.getAttribute('data-settings-target') + '"]');
+          button.hidden = !section || section.textContent.toLowerCase().indexOf(query) === -1;
+        });
+        settingsSections.forEach(function (section) {
+          section.hidden = section.textContent.toLowerCase().indexOf(query) === -1;
+        });
+      });
+      showSettingsCategory(activeSettingsCategory);
+
+      var languageSelect = document.getElementById('settings-language');
+      function resolvedLanguage(preference) {
+        if (preference === 'en' || preference === 'ro' || preference === 'hi') return preference;
+        var detected = (navigator.language || 'en').toLowerCase().split('-')[0];
+        return detected === 'ro' || detected === 'hi' ? detected : 'en';
+      }
+
+      // Every static label in the page is marked with a data-i18n attribute;
+      // applyLanguage() rewrites those in place, so switching language is a
+      // real interface change rather than just a lang attribute.
+      var TRANSLATIONS = {
+        en: {
+          'nav.general': 'General',
+          'nav.appearance': 'Appearance',
+          'nav.usage': 'Usage',
+          'nav.status': 'Service status',
+          'nav.account': 'Account',
+          'settings.title': 'Settings',
+          'settings.close': 'Close settings',
+          'settings.language': 'Language',
+          'settings.languageDesc': 'Choose the language for the interface. Auto Detect falls back to English.',
+          'settings.theme': 'Theme',
+          'settings.themeDesc': 'Choose light or dark.',
+          'settings.style': 'Style',
+          'settings.styleDesc': 'Character treatment for your own messages.',
+          'settings.light': 'Light (Default)',
+          'settings.dark': 'Dark',
+          'settings.classic': 'Classic (Default)',
+          'settings.minimal': 'Minimal',
+          'sidebar.utilities': 'Utilities',
+          'sidebar.chat': 'Chat',
+          'sidebar.noConversations': 'No conversations yet.',
+          'sidebar.chats': 'Chats',
+          'sidebar.loadOlder': 'Load older chats',
+          'sidebar.account': 'Account',
+          'account.standard': 'Standard basic',
+          'account.logout': 'Log out',
+          'account.logoutDesc': 'End your current session and return to the sign-in screen.',
+          'account.deleteChats': 'Delete all chats',
+          'account.deleteChatsDesc': 'Remove every saved conversation from this account.',
+          'account.deleteAccount': 'Delete account',
+          'account.deleteAccountDesc': 'Permanently remove your account, every saved chat and your profile. This cannot be undone.',
+          'top.noActivity': 'No activity',
+          'activity.active': 'Active',
+          'activity.history': 'History',
+          'activity.noActive': 'No activity',
+          'activity.noHistory': 'No completed tasks yet.',
+          'empty.title': 'Initium',
+          'empty.subtitle': 'Artificial General Intelligence',
+          'pull.newChat': 'New chat',
+          'loading.title': 'Loading your chat',
+          'loading.subtitle': 'Getting things ready',
+          'composer.placeholder': 'Message Initium…',
+          'composer.messageLabel': 'Message',
+          'composer.send': 'Send message',
+          'composer.voice': 'Voice input',
+          'composer.actions': 'Chat actions',
+          'composer.disclaimer': 'AI can make mistakes.',
+          'composer.expand': 'Expand composer',
+          'actions.newChat': 'New chat',
+          'actions.newChatDesc': 'Start a fresh chat',
+          'actions.selectModel': 'Select model',
+          'actions.rename': 'Rename chat',
+          'actions.openToRename': 'Open a chat to rename',
+          'queue.queued': 'Queued',
+          'queue.waiting': 'waiting for reply',
+          'queue.edit': 'Edit',
+          'queue.forget': 'Forget',
+          'usage.title': 'Model usage',
+          'usage.desc': 'Estimated token totals from your conversations.',
+          'usage.model': 'Model',
+          'usage.input': 'Input tokens',
+          'usage.output': 'Output tokens',
+          'usage.total': 'Total',
+          'usage.updated': 'Updated {time}',
+          'usage.noActivity': 'No model activity yet.',
+          'usage.unavailable': 'Usage is unavailable right now.',
+          'usage.unavailableCell': 'Unavailable',
+          'status.title': 'Service status',
+          'status.desc': 'Live checks of the services this app depends on.',
+          'status.overall': 'Overall status',
+          'status.database': 'Database',
+          'status.model': 'Cloud model provider',
+          'status.checking': 'Checking…',
+          'status.checkingShort': 'Checking',
+          'status.operational': 'Operational',
+          'status.degraded': 'Partially degraded',
+          'status.not_operational': 'Degraded',
+          'status.unknown': 'Status unavailable',
+          'status.checkAgain': 'Check again',
+          'status.checkedNow': 'Checked just now.',
+          'status.checkedSeconds': 'Checked {n} seconds ago.',
+          'status.checkedMinute': 'Checked 1 minute ago.',
+          'status.checkedMinutes': 'Checked {n} minutes ago.',
+          'status.unreachable': 'The server did not respond. You can try again below.',
+          'chat.retry': 'Retry',
+          'chat.copy': 'Copy',
+          'chat.copied': 'Copied',
+          'chat.loadEarlier': 'Load earlier messages',
+          'chat.loadingEarlier': 'Loading earlier messages…',
+          'chat.simplified': 'Existed for',
+          'chat.action': 'action',
+          'chat.actions': 'actions',
+          'question.back': '← Back',
+          'question.skip': 'Skip',
+          'question.next': 'Next →',
+          'question.submit': 'Submit →',
+          'question.otherDetails': 'Other details…',
+          'question.typeAnswer': 'Type your answer…',
+          'question.yourAnswerTo': 'Your answer to: {question}',
+          'question.unanswered': '(unanswered)',
+          'question.skipped': '(skipped)',
+          'activity.status.success': 'Completed',
+          'activity.status.failed': 'Failed',
+          'activity.status.rejected': 'Rejected',
+          'activity.status.empty': 'No result',
+          'activity.status.retried': 'Retried',
+          'activity.status.requested': 'Retry requested',
+          'activity.status.skipped': 'Skipped',
+          'activity.status.question': 'Question',
+          'activity.status.running': 'Running',
+          'activity.detail.kicker': 'Decision details',
+          'activity.detail.open': 'Click for details',
+          'activity.detail.started': 'Started',
+          'activity.detail.finished': 'Finished',
+          'activity.detail.duration': 'Duration',
+          'activity.detail.input': 'Input tokens',
+          'activity.detail.output': 'Output tokens',
+          'activity.detail.total': 'Total tokens',
+          'activity.detail.retry': 'Retry',
+          'activity.detail.retryOf': 'Retry of',
+          'activity.detail.retriedMessage': 'Retried message',
+          'activity.detail.code': 'Status code',
+          'activity.detail.error': 'Error',
+          'activity.detail.reply': 'Reply',
+          'activity.detail.questions': 'Questions',
+          'activity.detail.context': 'Context',
+          'activity.detail.messages': '{n} message(s) sent to the model',
+          'activity.detail.omitted': '{n} older message(s) omitted',
+          'activity.detail.budget': 'Budget {n} tokens',
+          'activity.detail.tools': 'Tools used',
+          'activity.detail.title': 'Generated title',
+          'activity.detail.modelOutput': 'Model output',
+          'activity.detail.source': 'Source exchange',
+          'activity.detail.highlighted': 'Highlighted passage',
+          'activity.detail.reason': 'Reason',
+          'activity.detail.sequence': 'Word order match',
+          'activity.detail.lengthRatio': 'Length ratio',
+          'activity.detail.markers': 'Markers added',
+          'activity.detail.suggestions': 'Suggestions',
+          'activity.detail.discarded': 'Discarded candidates',
+          'activity.detail.startedStamp': 'Started {time}',
+          'activity.value.yes': 'Yes',
+          'activity.value.no': 'No',
+          'activity.value.running': 'Running',
+          'activity.value.retried': 'Replaces an earlier reply',
+          'activity.value.previousReply': 'the previous reply',
+          'activity.value.none': 'The model returned no suggestions.'
+        },
+        ro: {
+          'nav.general': 'General',
+          'nav.appearance': 'Aspect',
+          'nav.usage': 'Utilizare',
+          'nav.status': 'Starea serviciilor',
+          'nav.account': 'Cont',
+          'settings.title': 'Setări',
+          'settings.close': 'Închide setările',
+          'settings.language': 'Limbă',
+          'settings.languageDesc': 'Alege limba interfeței. Detectarea automată revine la engleză.',
+          'settings.theme': 'Temă',
+          'settings.themeDesc': 'Alege luminos sau întunecat.',
+          'settings.style': 'Stil',
+          'settings.styleDesc': 'Tratamentul caracterelor pentru mesajele tale.',
+          'settings.light': 'Luminos (Implicit)',
+          'settings.dark': 'Întunecat',
+          'settings.classic': 'Clasic (Implicit)',
+          'settings.minimal': 'Minimal',
+          'sidebar.utilities': 'Utilități',
+          'sidebar.chat': 'Chat',
+          'sidebar.noConversations': 'Încă nu există conversații.',
+          'sidebar.chats': 'Conversații',
+          'sidebar.loadOlder': 'Încarcă conversații mai vechi',
+          'sidebar.account': 'Cont',
+          'account.standard': 'Standard de bază',
+          'account.logout': 'Deconectare',
+          'account.logoutDesc': 'Încheie sesiunea curentă și revino la ecranul de autentificare.',
+          'account.deleteChats': 'Șterge toate conversațiile',
+          'account.deleteChatsDesc': 'Elimină toate conversațiile salvate din acest cont.',
+          'account.deleteAccount': 'Șterge contul',
+          'account.deleteAccountDesc': 'Elimină definitiv contul, toate conversațiile și profilul. Această acțiune nu poate fi anulată.',
+          'top.noActivity': 'Nicio activitate',
+          'activity.active': 'Active',
+          'activity.history': 'Istoric',
+          'activity.noActive': 'Nicio activitate',
+          'activity.noHistory': 'Încă nicio sarcină finalizată.',
+          'empty.title': 'Initium',
+          'empty.subtitle': 'Artificial General Intelligence',
+          'pull.newChat': 'Chat nou',
+          'loading.title': 'Se încarcă chatul',
+          'loading.subtitle': 'Se pregătește totul',
+          'composer.placeholder': 'Scrie un mesaj pentru Initium…',
+          'composer.messageLabel': 'Mesaj',
+          'composer.send': 'Trimite mesajul',
+          'composer.voice': 'Intrare vocală',
+          'composer.actions': 'Acțiuni chat',
+          'composer.disclaimer': 'AI poate greși.',
+          'composer.expand': 'Extinde câmpul de mesaj',
+          'actions.newChat': 'Chat nou',
+          'actions.newChatDesc': 'Începe o conversație nouă',
+          'actions.selectModel': 'Selectează modelul',
+          'actions.rename': 'Redenumește chatul',
+          'actions.openToRename': 'Deschide un chat pentru a-l redenumi',
+          'queue.queued': 'În așteptare',
+          'queue.waiting': 'în așteptarea răspunsului',
+          'queue.edit': 'Editează',
+          'queue.forget': 'Uită',
+          'usage.title': 'Utilizarea modelului',
+          'usage.desc': 'Totaluri estimate de tokenuri din conversațiile tale.',
+          'usage.model': 'Model',
+          'usage.input': 'Tokenuri de intrare',
+          'usage.output': 'Tokenuri de ieșire',
+          'usage.total': 'Total',
+          'usage.updated': 'Actualizat {time}',
+          'usage.noActivity': 'Încă nu există activitate a modelului.',
+          'usage.unavailable': 'Utilizarea este indisponibilă momentan.',
+          'usage.unavailableCell': 'Indisponibil',
+          'status.title': 'Starea serviciilor',
+          'status.desc': 'Verificări în timp real ale serviciilor de care depinde aplicația.',
+          'status.overall': 'Starea generală',
+          'status.database': 'Bază de date',
+          'status.model': 'Furnizorul modelului cloud',
+          'status.checking': 'Se verifică…',
+          'status.checkingShort': 'Se verifică',
+          'status.operational': 'Operațional',
+          'status.degraded': 'Parțial degradat',
+          'status.not_operational': 'Degradat',
+          'status.unknown': 'Stare indisponibilă',
+          'status.checkAgain': 'Verifică din nou',
+          'status.checkedNow': 'Verificat acum.',
+          'status.checkedSeconds': 'Verificat acum {n} secunde.',
+          'status.checkedMinute': 'Verificat acum 1 minut.',
+          'status.checkedMinutes': 'Verificat acum {n} minute.',
+          'status.unreachable': 'Serverul nu a răspuns. Poți încerca din nou mai jos.',
+          'chat.retry': 'Reîncearcă',
+          'chat.copy': 'Copiază',
+          'chat.copied': 'Copiat',
+          'chat.loadEarlier': 'Încarcă mesajele anterioare',
+          'chat.loadingEarlier': 'Se încarcă mesajele anterioare…',
+          'chat.simplified': 'Existent',
+          'chat.action': 'acțiune',
+          'chat.actions': 'acțiuni',
+          'question.back': '← Înapoi',
+          'question.skip': 'Sari peste',
+          'question.next': 'Următorul →',
+          'question.submit': 'Trimite →',
+          'question.otherDetails': 'Alte detalii…',
+          'question.typeAnswer': 'Scrie răspunsul…',
+          'question.yourAnswerTo': 'Răspunsul tău la: {question}',
+          'question.unanswered': '(fără răspuns)',
+          'question.skipped': '(omis)',
+          'activity.status.success': 'Finalizat',
+          'activity.status.failed': 'Eșuat',
+          'activity.status.rejected': 'Respins',
+          'activity.status.empty': 'Fără rezultat',
+          'activity.status.retried': 'Reîncercat',
+          'activity.status.requested': 'Reîncercare cerută',
+          'activity.status.skipped': 'Omis',
+          'activity.status.question': 'Întrebare',
+          'activity.status.running': 'În curs',
+          'activity.detail.kicker': 'Detaliile deciziei',
+          'activity.detail.open': 'Apasă pentru detalii',
+          'activity.detail.started': 'Început',
+          'activity.detail.finished': 'Finalizat',
+          'activity.detail.duration': 'Durată',
+          'activity.detail.input': 'Tokenuri de intrare',
+          'activity.detail.output': 'Tokenuri de ieșire',
+          'activity.detail.total': 'Tokenuri totale',
+          'activity.detail.retry': 'Reîncercare',
+          'activity.detail.retryOf': 'Reîncearcă',
+          'activity.detail.retriedMessage': 'Mesaj reîncercat',
+          'activity.detail.code': 'Cod de stare',
+          'activity.detail.error': 'Eroare',
+          'activity.detail.reply': 'Răspuns',
+          'activity.detail.questions': 'Întrebări',
+          'activity.detail.context': 'Context',
+          'activity.detail.messages': '{n} mesaj(e) trimise modelului',
+          'activity.detail.omitted': '{n} mesaj(e) mai vechi omise',
+          'activity.detail.budget': 'Buget {n} tokenuri',
+          'activity.detail.tools': 'Instrumente folosite',
+          'activity.detail.title': 'Titlu generat',
+          'activity.detail.modelOutput': 'Ieșirea modelului',
+          'activity.detail.source': 'Schimbul sursă',
+          'activity.detail.highlighted': 'Pasaj evidențiat',
+          'activity.detail.reason': 'Motiv',
+          'activity.detail.sequence': 'Potrivirea ordinii cuvintelor',
+          'activity.detail.lengthRatio': 'Raport de lungime',
+          'activity.detail.markers': 'Markere adăugate',
+          'activity.detail.suggestions': 'Sugestii',
+          'activity.detail.discarded': 'Candidați eliminați',
+          'activity.detail.startedStamp': 'Început {time}',
+          'activity.value.yes': 'Da',
+          'activity.value.no': 'Nu',
+          'activity.value.running': 'În curs',
+          'activity.value.retried': 'Înlocuiește un răspuns anterior',
+          'activity.value.previousReply': 'răspunsul anterior',
+          'activity.value.none': 'Modelul nu a returnat sugestii.'
+        },
+        hi: {
+          'nav.general': 'सामान्य',
+          'nav.appearance': 'रूप-रंग',
+          'nav.usage': 'उपयोग',
+          'nav.status': 'सेवा स्थिति',
+          'nav.account': 'खाता',
+          'settings.title': 'सेटिंग्स',
+          'settings.close': 'सेटिंग्स बंद करें',
+          'settings.language': 'भाषा',
+          'settings.languageDesc': 'इंटरफ़ेस की भाषा चुनें। ऑटो डिटेक्ट अंग्रेज़ी पर लौटता है।',
+          'settings.theme': 'थीम',
+          'settings.themeDesc': 'हल्का या गहरा चुनें।',
+          'settings.style': 'शैली',
+          'settings.styleDesc': 'आपके संदेशों का रूप।',
+          'settings.light': 'हल्का (डिफ़ॉल्ट)',
+          'settings.dark': 'गहरा',
+          'settings.classic': 'क्लासिक (डिफ़ॉल्ट)',
+          'settings.minimal': 'न्यूनतम',
+          'sidebar.utilities': 'उपयोगिताएँ',
+          'sidebar.chat': 'चैट',
+          'sidebar.noConversations': 'अभी कोई बातचीत नहीं।',
+          'sidebar.chats': 'बातचीत',
+          'sidebar.loadOlder': 'पुरानी बातचीत लोड करें',
+          'sidebar.account': 'खाता',
+          'account.standard': 'मानक बेसिक',
+          'account.logout': 'लॉग आउट',
+          'account.logoutDesc': 'अपना सत्र समाप्त करें और साइन-इन स्क्रीन पर लौटें।',
+          'account.deleteChats': 'सभी चैट हटाएँ',
+          'account.deleteChatsDesc': 'इस खाते की सभी सहेजी गई बातचीत हटाएँ।',
+          'account.deleteAccount': 'खाता हटाएँ',
+          'account.deleteAccountDesc': 'अपना खाता, सभी सहेजी गई चैट और प्रोफ़ाइल स्थायी रूप से हटाएँ। इसे पूर्ववत नहीं किया जा सकता।',
+          'top.noActivity': 'कोई गतिविधि नहीं',
+          'activity.active': 'सक्रिय',
+          'activity.history': 'इतिहास',
+          'activity.noActive': 'कोई गतिविधि नहीं',
+          'activity.noHistory': 'अभी कोई पूर्ण कार्य नहीं।',
+          'empty.title': 'Initium',
+          'empty.subtitle': 'Artificial General Intelligence',
+          'pull.newChat': 'नई चैट',
+          'loading.title': 'आपकी चैट लोड हो रही है',
+          'loading.subtitle': 'सब कुछ तैयार हो रहा है',
+          'composer.placeholder': 'Initium को संदेश लिखें…',
+          'composer.messageLabel': 'संदेश',
+          'composer.send': 'संदेश भेजें',
+          'composer.voice': 'वॉइस इनपुट',
+          'composer.actions': 'चैट क्रियाएँ',
+          'composer.disclaimer': 'AI गलतियाँ कर सकता है।',
+          'composer.expand': 'संदेश बॉक्स बड़ा करें',
+          'actions.newChat': 'नई चैट',
+          'actions.newChatDesc': 'नई बातचीत शुरू करें',
+          'actions.selectModel': 'मॉडल चुनें',
+          'actions.rename': 'चैट का नाम बदलें',
+          'actions.openToRename': 'नाम बदलने के लिए चैट खोलें',
+          'queue.queued': 'कतार में',
+          'queue.waiting': 'उत्तर की प्रतीक्षा',
+          'queue.edit': 'संपादित करें',
+          'queue.forget': 'भूल जाएँ',
+          'usage.title': 'मॉडल उपयोग',
+          'usage.desc': 'आपकी बातचीत से अनुमानित टोकन कुल।',
+          'usage.model': 'मॉडल',
+          'usage.input': 'इनपुट टोकन',
+          'usage.output': 'आउटपुट टोकन',
+          'usage.total': 'कुल',
+          'usage.updated': '{time} पर अपडेट किया गया',
+          'usage.noActivity': 'अभी कोई मॉडल गतिविधि नहीं।',
+          'usage.unavailable': 'उपयोग अभी उपलब्ध नहीं है।',
+          'usage.unavailableCell': 'अनुपलब्ध',
+          'status.title': 'सेवा स्थिति',
+          'status.desc': 'ऐप जिन सेवाओं पर निर्भर है, उनकी लाइव जाँच।',
+          'status.overall': 'समग्र स्थिति',
+          'status.database': 'डेटाबेस',
+          'status.model': 'क्लाउड मॉडल प्रदाता',
+          'status.checking': 'जाँच हो रही है…',
+          'status.checkingShort': 'जाँच हो रही है',
+          'status.operational': 'चालू',
+          'status.degraded': 'आंशिक रूप से बाधित',
+          'status.not_operational': 'बाधित',
+          'status.unknown': 'स्थिति उपलब्ध नहीं',
+          'status.checkAgain': 'फिर जाँचें',
+          'status.checkedNow': 'अभी जाँचा गया।',
+          'status.checkedSeconds': '{n} सेकंड पहले जाँचा गया।',
+          'status.checkedMinute': '1 मिनट पहले जाँचा गया।',
+          'status.checkedMinutes': '{n} मिनट पहले जाँचा गया।',
+          'status.unreachable': 'सर्वर ने जवाब नहीं दिया। नीचे फिर कोशिश करें।',
+          'chat.retry': 'फिर से कोशिश करें',
+          'chat.copy': 'कॉपी करें',
+          'chat.copied': 'कॉपी किया गया',
+          'chat.loadEarlier': 'पहले के संदेश लोड करें',
+          'chat.loadingEarlier': 'पहले के संदेश लोड हो रहे हैं…',
+          'chat.simplified': 'मौजूदा',
+          'chat.action': 'क्रिया',
+          'chat.actions': 'क्रियाएँ',
+          'question.back': '← पीछे',
+          'question.skip': 'छोड़ें',
+          'question.next': 'अगला →',
+          'question.submit': 'जमा करें →',
+          'question.otherDetails': 'अन्य विवरण…',
+          'question.typeAnswer': 'अपना उत्तर लिखें…',
+          'question.yourAnswerTo': 'इसका आपका उत्तर: {question}',
+          'question.unanswered': '(अनुत्तरित)',
+          'question.skipped': '(छोड़ा गया)',
+          'activity.status.success': 'पूर्ण',
+          'activity.status.failed': 'विफल',
+          'activity.status.rejected': 'अस्वीकृत',
+          'activity.status.empty': 'कोई परिणाम नहीं',
+          'activity.status.retried': 'फिर से कोशिश',
+          'activity.status.requested': 'फिर से कोशिश का अनुरोध',
+          'activity.status.skipped': 'छोड़ा गया',
+          'activity.status.question': 'प्रश्न',
+          'activity.status.running': 'चल रहा है',
+          'activity.detail.kicker': 'निर्णय का विवरण',
+          'activity.detail.open': 'विवरण देखें',
+          'activity.detail.started': 'शुरू',
+          'activity.detail.finished': 'पूर्ण',
+          'activity.detail.duration': 'अवधि',
+          'activity.detail.input': 'इनपुट टोकन',
+          'activity.detail.output': 'आउटपुट टोकन',
+          'activity.detail.total': 'कुल टोकन',
+          'activity.detail.retry': 'फिर से कोशिश',
+          'activity.detail.retryOf': 'पिछला उत्तर',
+          'activity.detail.retriedMessage': 'फिर से भेजा गया संदेश',
+          'activity.detail.code': 'स्थिति कोड',
+          'activity.detail.error': 'त्रुटि',
+          'activity.detail.reply': 'उत्तर',
+          'activity.detail.questions': 'प्रश्न',
+          'activity.detail.context': 'संदर्भ',
+          'activity.detail.messages': 'मॉडल को {n} संदेश भेजे गए',
+          'activity.detail.omitted': '{n} पुराने संदेश छोड़े गए',
+          'activity.detail.budget': '{n} टोकन का बजट',
+          'activity.detail.tools': 'उपयोग किए गए टूल',
+          'activity.detail.title': 'बनाया गया शीर्षक',
+          'activity.detail.modelOutput': 'मॉडल का आउटपुट',
+          'activity.detail.source': 'स्रोत वार्तालाप',
+          'activity.detail.highlighted': 'हाइलाइट किया गया अंश',
+          'activity.detail.reason': 'कारण',
+          'activity.detail.sequence': 'शब्द क्रम मिलान',
+          'activity.detail.lengthRatio': 'लंबाई अनुपात',
+          'activity.detail.markers': 'मार्कर जोड़े गए',
+          'activity.detail.suggestions': 'सुझाव',
+          'activity.detail.discarded': 'हटाए गए विकल्प',
+          'activity.detail.startedStamp': 'शुरू {time}',
+          'activity.value.yes': 'हाँ',
+          'activity.value.no': 'नहीं',
+          'activity.value.running': 'चल रहा है',
+          'activity.value.retried': 'पिछला उत्तर बदलता है',
+          'activity.value.previousReply': 'पिछला उत्तर',
+          'activity.value.none': 'मॉडल ने कोई सुझाव नहीं दिया।'
+        }
+      };
+
+      var currentLanguage = 'en';
+
+      function translate(key, vars) {
+        // The activity menu can paint before the translation table is
+        // assigned at the bottom of this file (restored history renders
+        // immediately). Guard that window instead of crashing the whole
+        // script: the caller's fallback text is used until the table exists.
+        var tables = typeof TRANSLATIONS === 'undefined' ? null : TRANSLATIONS;
+        var table = (tables && (tables[currentLanguage] || tables.en)) || {};
+        var text = table[key] || (tables && tables.en && tables.en[key]) || key;
+        if (!vars) return text;
+        return text.replace(/\{(\w+)\}/g, function (match, name) {
+          return vars[name] === undefined ? match : String(vars[name]);
+        });
+      }
+
+      function translateElement(root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('[data-i18n]').forEach(function (element) {
+          element.textContent = translate(element.getAttribute('data-i18n'));
+        });
+        root.querySelectorAll('[data-i18n-placeholder]').forEach(function (element) {
+          element.setAttribute('placeholder', translate(element.getAttribute('data-i18n-placeholder')));
+        });
+        root.querySelectorAll('[data-i18n-aria-label]').forEach(function (element) {
+          element.setAttribute('aria-label', translate(element.getAttribute('data-i18n-aria-label')));
+        });
+        root.querySelectorAll('[data-i18n-title]').forEach(function (element) {
+          element.setAttribute('title', translate(element.getAttribute('data-i18n-title')));
+        });
+        root.querySelectorAll('[data-i18n-tooltip]').forEach(function (element) {
+          element.setAttribute('data-tooltip', translate(element.getAttribute('data-i18n-tooltip')));
+        });
+      }
+
+      function applyLanguage(preference) {
+        currentLanguage = resolvedLanguage(preference);
+        document.documentElement.lang = currentLanguage;
+        translateElement(document);
+        if (typeof tickStatusChecked === 'function') tickStatusChecked();
+      }
+
+      if (languageSelect) {
+        var savedLanguage = localStorage.getItem('initium-language') || 'auto';
+        languageSelect.value = ['auto', 'en', 'ro', 'hi'].indexOf(savedLanguage) !== -1 ? savedLanguage : 'auto';
+        applyLanguage(languageSelect.value);
+        languageSelect.addEventListener('change', function () {
+          localStorage.setItem('initium-language', languageSelect.value);
+          applyLanguage(languageSelect.value);
+          // Labels built by scripts (the history heading, usage alerts,
+          // status words) are re-rendered in the new language.
+          if (typeof loadHistoryList === 'function') loadHistoryList(currentConversationId);
+          if (typeof refreshUsageStats === 'function') refreshUsageStats();
+          if (typeof refreshServiceStatus === 'function' && activeSettingsCategory === 'status') {
+            refreshServiceStatus();
+          }
+        });
+      } else {
+        applyLanguage('auto');
+      }
+
+      var usageBody = document.getElementById('settings-usage-body');
+      var usageUpdated = document.getElementById('settings-usage-updated');
+      function formatTokenCount(value) {
+        return Math.max(0, Math.round(Number(value) || 0)).toLocaleString();
+      }
+      function refreshUsageStats() {
+        if (!usageBody) return;
+        fetch('/api/chat/usage')
+          .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('Usage is unavailable.')); })
+          .then(function (data) {
+            var usage = data.usage || {};
+            var item = usage.cloud || {};
+            var row = usageBody.rows[0];
+            if (row) {
+              row.cells[1].textContent = formatTokenCount(item.inputTokens);
+              row.cells[2].textContent = formatTokenCount(item.outputTokens);
+              row.cells[3].textContent = formatTokenCount(item.totalTokens);
+            }
+            if (usageUpdated) usageUpdated.textContent = data.updatedAt
+              ? translate('usage.updated', { time: new Date(data.updatedAt).toLocaleString() })
+              : translate('usage.noActivity');
+          })
+          .catch(function () {
+            Array.prototype.forEach.call(usageBody.rows, function (row) {
+              for (var i = 1; i < row.cells.length; i++) row.cells[i].textContent = translate('usage.unavailableCell');
+            });
+            if (usageUpdated) usageUpdated.textContent = translate('usage.unavailable');
+          });
+      }
+      refreshUsageStats();
+
+      // Service status, adapted from Simplicity's status page. The server
+      // caches checks for 30 seconds, so the UI never polls faster than the
+      // cache can change.
+      var statusBanner = document.getElementById('settings-status-banner');
+      var statusBannerState = document.getElementById('settings-status-banner-state');
+      var statusRows = document.getElementById('settings-status-rows');
+      var statusRowDatabase = document.getElementById('settings-status-row-database');
+      var statusRowModel = document.getElementById('settings-status-row-model');
+      var statusChecked = document.getElementById('settings-status-checked');
+      var statusRefreshBtn = document.getElementById('settings-status-refresh');
+      var statusLastCheckedAt = null;
+      var STATUS_GLYPH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5 10-11"/></svg>';
+      var STATUS_KEYS = {
+        operational: 'status.operational',
+        degraded: 'status.degraded',
+        not_operational: 'status.not_operational',
+        unknown: 'status.unknown'
+      };
+
+      function statusWord(state) {
+        return translate(STATUS_KEYS[state] || 'status.unknown');
+      }
+
+      function setStatusGlyphs() {
+        [statusBanner, statusRowDatabase, statusRowModel].forEach(function (element) {
+          if (!element) return;
+          var glyph = element.querySelector('.settings-status-glyph');
+          if (glyph) glyph.innerHTML = STATUS_GLYPH;
+        });
+      }
+      setStatusGlyphs();
+
+      function setStatusRow(row, component) {
+        if (!row) return;
+        var state = component && component.status && STATUS_KEYS[component.status] ? component.status : 'unknown';
+        row.setAttribute('data-state', state);
+        var word = row.querySelector('.settings-status-state');
+        if (word) word.textContent = statusWord(state);
+      }
+
+      function statusAgo(iso) {
+        var then = new Date(iso).getTime();
+        if (isNaN(then)) return '';
+        var seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
+        if (seconds < 10) return translate('status.checkedNow');
+        if (seconds < 60) return translate('status.checkedSeconds', { n: seconds });
+        var minutes = Math.round(seconds / 60);
+        return minutes === 1 ? translate('status.checkedMinute') : translate('status.checkedMinutes', { n: minutes });
+      }
+
+      function tickStatusChecked() {
+        if (!statusChecked || !statusLastCheckedAt) return;
+        statusChecked.textContent = statusAgo(statusLastCheckedAt);
+      }
+
+      function renderStatus(data) {
+        statusLastCheckedAt = data.checkedAt;
+        var overall = STATUS_KEYS[data.overall] ? data.overall : 'unknown';
+        if (statusBanner) statusBanner.className = 'settings-status-banner state-' + overall;
+        if (statusBannerState) statusBannerState.textContent = statusWord(overall);
+        if (statusRows) statusRows.hidden = false;
+        var database = null;
+        var model = null;
+        (data.components || []).forEach(function (component) {
+          if (component.id === 'database') database = component;
+          if (component.id === 'model') model = component;
+        });
+        setStatusRow(statusRowDatabase, database);
+        setStatusRow(statusRowModel, model);
+        if (statusRefreshBtn) statusRefreshBtn.disabled = false;
+        tickStatusChecked();
+      }
+
+      function renderStatusUnreachable() {
+        statusLastCheckedAt = null;
+        if (statusBanner) statusBanner.className = 'settings-status-banner state-unknown';
+        if (statusBannerState) statusBannerState.textContent = statusWord('unknown');
+        if (statusRows) statusRows.hidden = true;
+        if (statusRefreshBtn) statusRefreshBtn.disabled = false;
+        if (statusChecked) statusChecked.textContent = translate('status.unreachable');
+      }
+
+      function refreshServiceStatus() {
+        if (!statusBanner) return;
+        if (statusRefreshBtn) statusRefreshBtn.disabled = true;
+        return fetch('/api/health', { cache: 'no-store' })
+          .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('Health check failed.')); })
+          .then(function (data) {
+            if (!data || !data.status) throw new Error('Unexpected response.');
+            renderStatus(data.status);
+          })
+          .catch(renderStatusUnreachable);
+      }
+
+      if (statusRefreshBtn) {
+        statusRefreshBtn.addEventListener('click', refreshServiceStatus);
+      }
+      setInterval(tickStatusChecked, 5000);
+      // Background tabs do not poll; the next regular interval catches up.
+      // Background tabs and closed settings do not poll; the next open or
+      // manual check catches up.
+      setInterval(function () {
+        if (document.visibilityState === 'visible' &&
+            settingsOverlay && settingsOverlay.classList.contains('is-visible') &&
+            activeSettingsCategory === 'status') {
+          refreshServiceStatus();
+        }
+      }, 31000);
+
+      function setTheme(theme) {
+        /* Belt-and-braces: only light/dark are real themes. Anything else
+           (null from a stray data-* read, a typo in a new button) would write
+           data-theme="<junk>", which matches neither html[data-theme="light"]
+           nor html[data-theme="dark"] and silently drops the whole page onto
+           the :root light palette. */
+        if (theme !== 'light' && theme !== 'dark') return;
+        document.documentElement.setAttribute('data-theme', theme);
+        themeChoices.forEach(function (choice) {
+          choice.setAttribute('aria-pressed', choice.getAttribute('data-theme-option') === theme ? 'true' : 'false');
+        });
+        if (window.initiumSetThemeCookie) window.initiumSetThemeCookie(theme);
+      }
+
+      themeChoices.forEach(function (choice) {
+        choice.addEventListener('click', function () {
+          setTheme(choice.getAttribute('data-theme-option'));
+        });
+      });
+      setTheme(document.documentElement.getAttribute('data-theme') || 'light');
+
+      if (settingsLogoutBtn) {
+        settingsLogoutBtn.addEventListener('click', function () {
+          fetch('/api/auth/logout', { method: 'POST' }).then(function () {
+            window.location.href = '/login.html';
+          });
+        });
+      }
+
+      var LAST_CONVERSATION_COOKIE = 'initium-last-conversation';
+
+      function setLastConversationCookie(conversationId) {
+        var date = new Date();
+        date.setTime(date.getTime() + 30 * 24 * 60 * 60 * 1000);
+        document.cookie = LAST_CONVERSATION_COOKIE + '=' + encodeURIComponent(conversationId) + '; expires=' + date.toUTCString() + '; path=/; SameSite=Lax';
+      }
+
+      function getLastConversationCookie() {
+        var match = document.cookie.match(new RegExp('(?:^|; )' + LAST_CONVERSATION_COOKIE + '=([^;]*)'));
+        return match ? decodeURIComponent(match[1]) : null;
+      }
+
+      function clearLastConversationCookie() {
+        document.cookie = LAST_CONVERSATION_COOKIE + '=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; SameSite=Lax';
+      }
+
+      function getConversationIdFromUrl() {
+        var match = window.location.pathname.match(/^\/chat\/([^/]+)\/?$/);
+        return match ? decodeURIComponent(match[1]) : null;
+      }
+
+      // The overlay's dead step is still the current one: a URL update
+      // consumes it, so a closed overlay never leaves a step in the history.
+      function overlayConsumeStaleEntry() {
+        if (overlayEntryState !== 'stale') return false;
+        overlayEntryState = 'none';
+        overlayEntryToken = null;
+        return true;
+      }
+
+      function updateUrlForConversation(conversationId, pushState) {
+        var url = '/chat/' + conversationId;
+        /* An overlay that closed itself (the drawer, when a conversation is
+           opened) leaves its step current; converting this push into a
+           replace consumes that step, so Back returns to the previous
+           conversation instead of to a leftover overlay step. */
+        var stale = overlayConsumeStaleEntry();
+        var replaceInsteadOfPush = pushState && stale;
+        if (window.location.pathname === url) {
+          // Already there - but the leftover overlay step still gets scrubbed
+          // so a later Back press does not land on overlay state.
+          if (replaceInsteadOfPush || stale) window.history.replaceState({ conversationId: conversationId }, '', url);
+          return;
+        }
+        if (replaceInsteadOfPush || !pushState) {
+          window.history.replaceState({ conversationId: conversationId }, '', url);
+        } else {
+          window.history.pushState({ conversationId: conversationId }, '', url);
+        }
+      }
+
+      function updateUrlForNewChat(pushState) {
+        var stale = overlayConsumeStaleEntry();
+        var replaceInsteadOfPush = pushState && stale;
+        if (window.location.pathname === '/chat.html' || window.location.pathname === '/chat') {
+          if (replaceInsteadOfPush || stale) window.history.replaceState({ conversationId: null }, '', '/chat.html');
+          return;
+        }
+        if (replaceInsteadOfPush || !pushState) {
+          window.history.replaceState({ conversationId: null }, '', '/chat.html');
+        } else {
+          window.history.pushState({ conversationId: null }, '', '/chat.html');
+        }
+      }
+
+      function historyTitleFor(conversationId) {
+        // Prefer the title store: the sidebar row is only a mirror of it, and
+        // it can be missing for a conversation that was never listed.
+        var stored = currentTitleFor(conversationId);
+        if (stored) return stored;
+        var item = historyList.querySelector('.history-item[data-id="' + conversationId + '"] .history-item-title');
+        return item ? item.textContent : null;
+      }
+
+      window.addEventListener('popstate', function (event) {
+        /* The overlay manager runs first and says whether this pop closed an
+           overlay (the drawer, the chat options popup, a dialog, the
+           settings panel) or was a real navigation. An overlay pop restores
+           the view that was already showing, so it must not be read as one. */
+        if (overlayPopConsumed) { overlayPopConsumed = false; return; }
+        var urlConversationId = (event.state && event.state.conversationId) || getConversationIdFromUrl();
+        if (urlConversationId) {
+          if (urlConversationId !== currentConversationId) openConversation(urlConversationId, { pushState: false, title: historyTitleFor(urlConversationId) });
+        } else if (currentConversationId !== null) {
+          startNewChat({ pushState: false });
+        }
+      });
+
+      var urlConversationId = getConversationIdFromUrl();
+      setChatLoading(true);
+      loadHistoryList(urlConversationId);
+      if (urlConversationId) openConversation(urlConversationId, { pushState: false });
+      else setChatLoading(false);
+    })();

@@ -24,8 +24,8 @@
 //
 // Criticality: the database is core to the service (without it nothing
 // works). The model provider is essential to cloud chat specifically — if it
-// is unavailable the service degrades (accounts, history and Initium Local
-// still work), but the picture is reported honestly either way.
+// is unavailable the service degrades (accounts and history still work), but
+// the picture is reported honestly either way.
 
 const db = require('../db/client');
 const { getCloudModelStatus } = require('./model');

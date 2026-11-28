@@ -3,12 +3,11 @@ const DEFAULT_MODEL_ID = 'meta-llama/llama-3.3-70b-instruct:free';
 
 const REQUEST_TIMEOUT_MS = 30000;
 
-// The cloud model is an optional integration: Initium Local (in-browser
-// WebLLM), authentication and everything else in the app run without it, so a
-// missing or invalid OPENROUTER_* value must NOT stop the server from
-// starting. Configuration is therefore validated lazily, per use, instead of
-// throwing at module load, and the current state is reported through
-// getCloudModelStatus() for the startup log and /api/health.
+// The cloud model is an optional integration: authentication and the rest of
+// the app run without it, so a missing or invalid OPENROUTER_* value must NOT
+// stop the server from starting. Configuration is therefore validated lazily,
+// per use, instead of throwing at module load, and the current state is
+// reported through getCloudModelStatus() for the startup log and /api/health.
 //
 // Secrets are never part of logs or statuses: a missing key is reported by
 // variable name only, never by value; the base URL is described but never

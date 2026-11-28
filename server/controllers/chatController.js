@@ -1,6 +1,8 @@
+const crypto = require('crypto');
 const { createChatCompletion } = require('../services/model');
 const { TOOL_DEFINITIONS, runTool, isTerminalTool } = require('../services/tools');
 const conversations = require('../services/conversationService');
+const activityService = require('../services/activityService');
 const usageService = require('../services/usageService');
 
 const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
@@ -14,6 +16,29 @@ const HIGHLIGHT_SYSTEM_PROMPT = 'You will be given a chat reply written in markd
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_TOOL_ROUNDS = 3;
+
+// Older turns are dropped from the model request once the conversation
+// grows past this budget. The reply and tool schemas need room too, so the
+// cap is deliberately below a typical 32k context window. Override with
+// INITIUM_MAX_CONTEXT_TOKENS when pointing the app at a model with a
+// different window.
+const MAX_CONTEXT_TOKENS = Math.max(2000, Number(process.env.INITIUM_MAX_CONTEXT_TOKENS) || 24000);
+
+// Keep the most recent messages that fit, and report how many were left
+// out so the caller can tell the model why its memory starts mid-thread.
+function trimHistoryToBudget(history, maxTokens) {
+  const budget = Math.max(1, Number(maxTokens) || MAX_CONTEXT_TOKENS);
+  const kept = [];
+  let used = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i];
+    const tokens = usageService.estimateTokens(message.content);
+    if (kept.length && used + tokens > budget) break;
+    kept.unshift(message);
+    used += tokens;
+  }
+  return { messages: kept, omitted: history.length - kept.length };
+}
 
 const TITLE_SYSTEM_PROMPT = 'Summarize the following exchange as a short chat title: 3-6 words, no quotes, no trailing punctuation, no prefix like "Title:". Reply with only the title.';
 
@@ -35,36 +60,91 @@ function validateMessage(message) {
   return null;
 }
 
+// One usage meter per decision. createChatCompletion reports a single
+// estimate after a stream completes; the meter adds it to the decision's own
+// totals before passing it on to the account-wide usage counter, so an
+// activity row can say what that title/highlight/suggestion call actually
+// cost instead of only the turn's combined total.
+function createUsageMeter(onUsage) {
+  const usage = { inputTokens: 0, outputTokens: 0 };
+  return {
+    usage,
+    onUsage(value) {
+      usage.inputTokens += Math.max(0, Number(value && value.inputTokens) || 0);
+      usage.outputTokens += Math.max(0, Number(value && value.outputTokens) || 0);
+      if (typeof onUsage === 'function') return onUsage(value);
+      return undefined;
+    },
+  };
+}
+
+function outcome(value, status, usage, startedAt, details) {
+  return {
+    value,
+    status,
+    usage,
+    startedAt,
+    finishedAt: new Date(),
+    details: details || {},
+  };
+}
+
+function extractedHighlights(text) {
+  const passages = [];
+  const pattern = /==([\s\S]+?)==/g;
+  let match;
+  while ((match = pattern.exec(String(text || ''))) !== null) {
+    const passage = match[1].trim();
+    if (passage) passages.push(passage);
+  }
+  return passages;
+}
+
 async function generateTitle(userMessage, assistantReply, onUsage) {
+  const startedAt = new Date();
+  const meter = createUsageMeter(onUsage);
+  const source = { user: userMessage, assistant: assistantReply };
   try {
     const reply = await createChatCompletion({
       messages: [
         { role: 'system', content: TITLE_SYSTEM_PROMPT },
         { role: 'user', content: `User: ${userMessage}\nAssistant: ${assistantReply}` },
       ],
-      onUsage,
+      onUsage: meter.onUsage,
       // Some models (e.g. ling-3.0-flash-fin-free) emit an internal
       // "reasoning" pass before the final content — a small token budget
       // gets exhausted there and content ends up empty. 200 gives enough
       // headroom for that plus a short title.
       maxTokens: 200,
     });
-    return reply.content ? reply.content.trim() : null;
+    const title = reply.content ? reply.content.trim() : null;
+    return outcome(title, title ? 'success' : 'empty', meter.usage, startedAt, {
+      title,
+      modelOutput: reply.content || '',
+      source,
+      error: title ? null : 'The model returned an empty title.',
+    });
   } catch (error) {
     console.error('Title generation failed:', error.message);
-    return null;
+    return outcome(null, 'failed', meter.usage, startedAt, { source, error: error.message });
   }
 }
 
 async function highlightReply(replyText, onUsage) {
+  const startedAt = new Date();
+  const meter = createUsageMeter(onUsage);
+  if (!replyText || replyText.length < 40) {
+    return outcome(null, 'skipped', meter.usage, startedAt, {
+      reason: 'The reply is too short to need a highlight.',
+    });
+  }
   try {
-    if (!replyText || replyText.length < 40) return null;
     const reply = await createChatCompletion({
       messages: [
         { role: 'system', content: HIGHLIGHT_SYSTEM_PROMPT },
         { role: 'user', content: replyText },
       ],
-      onUsage,
+      onUsage: meter.onUsage,
       // This model's internal reasoning pass alone has been observed to run
       // to ~10,000 characters (~3000+ tokens) for a single moderate-length
       // reply — far more than the reply itself — and that reasoning is
@@ -75,7 +155,14 @@ async function highlightReply(replyText, onUsage) {
       // reasoning AND the full echo, or content silently comes back empty.
       maxTokens: 8000,
     });
-    if (!reply.content) { console.log('[highlight] rejected: empty content from model'); return null; }
+    if (!reply.content) {
+      console.log('[highlight] rejected: empty content from model');
+      return outcome(null, 'rejected', meter.usage, startedAt, {
+        reason: 'The model returned an empty response.',
+        output: '',
+        candidatePassage: null,
+      });
+    }
     const highlighted = reply.content.trim();
     // Sanity check: this call must only ADD == markers, never rewrite the
     // reply. If stripping the markers doesn't reproduce the original text
@@ -108,18 +195,52 @@ async function highlightReply(replyText, onUsage) {
     }
     const sequenceMatch = originalWords.length ? inOrder / originalWords.length : 0;
     const lengthRatio = originalWords.length ? strippedWords.length / originalWords.length : 1;
-    if (sequenceMatch < 0.95) { console.log('[highlight] rejected: sequenceMatch', sequenceMatch.toFixed(3)); return null; }
-    if (lengthRatio > 1.1 || lengthRatio < 0.95) { console.log('[highlight] rejected: lengthRatio', lengthRatio.toFixed(3)); return null; }
-    if (stripped === highlighted) { console.log('[highlight] rejected: no markers added'); return null; }
+    const passages = extractedHighlights(highlighted);
+    const details = {
+      output: highlighted,
+      candidatePassage: passages.join('\n\n') || null,
+      checks: {
+        sequenceMatch,
+        lengthRatio,
+        markersAdded: stripped !== highlighted,
+      },
+    };
+    if (sequenceMatch < 0.95) {
+      console.log('[highlight] rejected: sequenceMatch', sequenceMatch.toFixed(3));
+      return outcome(null, 'rejected', meter.usage, startedAt, {
+        ...details,
+        reason: 'The model changed too much of the original reply.',
+      });
+    }
+    if (lengthRatio > 1.1 || lengthRatio < 0.95) {
+      console.log('[highlight] rejected: lengthRatio', lengthRatio.toFixed(3));
+      return outcome(null, 'rejected', meter.usage, startedAt, {
+        ...details,
+        reason: 'The highlighted reply was noticeably longer or shorter than the original.',
+      });
+    }
+    if (stripped === highlighted) {
+      console.log('[highlight] rejected: no markers added');
+      return outcome(null, 'rejected', meter.usage, startedAt, {
+        ...details,
+        reason: 'The model did not add highlight markers.',
+      });
+    }
     console.log('[highlight] accepted');
-    return highlighted;
+    return outcome(highlighted, 'success', meter.usage, startedAt, {
+      ...details,
+      selectedPassage: details.candidatePassage,
+    });
   } catch (error) {
     console.error('Highlight pass failed:', error.message);
-    return null;
+    return outcome(null, 'failed', meter.usage, startedAt, { error: error.message });
   }
 }
 
 async function generateSuggestions(userMessage, assistantReply, previousMessages, onUsage) {
+  const startedAt = new Date();
+  const meter = createUsageMeter(onUsage);
+  const source = { user: userMessage, assistant: assistantReply };
   try {
     const context = (previousMessages || []).slice(-8).map((message) =>
       `${message.role === 'assistant' ? 'Assistant' : 'User'}: ${message.content}`
@@ -129,13 +250,22 @@ async function generateSuggestions(userMessage, assistantReply, previousMessages
         { role: 'system', content: SUGGESTIONS_SYSTEM_PROMPT },
         { role: 'user', content: `${context ? `Recent conversation:\n${context}\n` : ''}Current exchange:\nUser: ${userMessage}\nAssistant: ${assistantReply}` },
       ],
-      onUsage,
+      onUsage: meter.onUsage,
       // Same reasoning-budget concern as generateTitle above — this model's
       // reasoning-token usage varies per call, so leave extra headroom.
       maxTokens: 500,
     });
-    if (!reply.content) return [];
-    return reply.content
+    if (!reply.content) {
+      return outcome([], 'empty', meter.usage, startedAt, {
+        rawOutput: '',
+        suggestions: [],
+        discarded: [],
+        source,
+        previousMessages: (previousMessages || []).length,
+      });
+    }
+    const discarded = [];
+    const suggestions = reply.content
       .split('\n')
       .map((line) => line.replace(/^[-*\d.)\s]+/, '').replace(/^["']|["']$/g, '').trim())
       .filter(Boolean)
@@ -146,17 +276,66 @@ async function generateSuggestions(userMessage, assistantReply, previousMessages
       //   occasionally leaked out of this model's reasoning — no genuine
       //   follow-up question contains backslashes, braces, or math delimiters.
       .filter((line) => {
-        if (line.length > MAX_SUGGESTION_CHARS) return false;
-        if (line.split(/\s+/).length > MAX_SUGGESTION_WORDS) return false;
-        if (/[\\{}$<>]/.test(line)) return false;
-        const letters = line.replace(/[^a-zA-Z]/g, '').length;
-        if (letters < 3 || letters / line.length <= 0.5) return false;
-        return line.endsWith('?') || SUGGESTION_LEAD_WORDS.test(line);
+        let reason = null;
+        if (line.length > MAX_SUGGESTION_CHARS) {
+          reason = 'Longer than ' + MAX_SUGGESTION_CHARS + ' characters';
+        } else if (line.split(/\s+/).length > MAX_SUGGESTION_WORDS) {
+          reason = 'Longer than ' + MAX_SUGGESTION_WORDS + ' words';
+        } else if (/[\\{}$<>]/.test(line)) {
+          reason = 'Contains code, math or notation';
+        } else {
+          const letters = line.replace(/[^a-zA-Z]/g, '').length;
+          if (letters < 3 || letters / line.length <= 0.5) {
+            reason = 'Not enough readable words';
+          } else if (!line.endsWith('?') && !SUGGESTION_LEAD_WORDS.test(line)) {
+            reason = 'Not phrased as a follow-up question';
+          }
+        }
+        if (reason) {
+          discarded.push({ text: line, reason });
+          return false;
+        }
+        return true;
       })
       .slice(0, MAX_SUGGESTIONS);
+    return outcome(suggestions, suggestions.length ? 'success' : 'empty', meter.usage, startedAt, {
+      rawOutput: reply.content,
+      suggestions,
+      discarded,
+      source,
+      previousMessages: (previousMessages || []).length,
+    });
   } catch (error) {
     console.error('Suggestion generation failed:', error.message);
-    return [];
+    return outcome([], 'failed', meter.usage, startedAt, { source, error: error.message });
+  }
+}
+
+function buildActivity({ id, kind, status, startedAt, finishedAt, usage, messageId, details }) {
+  return {
+    id: id || crypto.randomUUID(),
+    kind,
+    status: status || 'success',
+    label: activityService.KIND_LABELS[kind] || kind,
+    inputTokens: Math.max(0, Number(usage && usage.inputTokens) || 0),
+    outputTokens: Math.max(0, Number(usage && usage.outputTokens) || 0),
+    messageId: messageId || null,
+    startedAt: startedAt instanceof Date ? startedAt.toISOString() : new Date(startedAt).toISOString(),
+    finishedAt: finishedAt instanceof Date ? finishedAt.toISOString() : new Date(finishedAt).toISOString(),
+    details: details || {},
+  };
+}
+
+// An activity row is an audit trail, not part of the reply path: a database
+// hiccup storing it must never turn a successful answer into an error. The
+// same record still goes to the browser, where the live menu can show it.
+async function saveActivity(userId, conversationId, record) {
+  try {
+    const saved = await activityService.recordActivity(userId, conversationId, record);
+    return saved || { ...record, conversationId };
+  } catch (error) {
+    console.error('Failed to save activity:', error.message);
+    return { ...record, conversationId };
   }
 }
 
@@ -177,11 +356,20 @@ async function sendMessage(req, res, next) {
     });
   }
 
-  const { message, conversationId } = req.body || {};
-  const validationError = validateMessage(message);
-  if (validationError) return res.status(400).json({ error: validationError });
+  const { message, conversationId, retryOf } = req.body || {};
+  const rawClientRequestId = req.body && req.body.clientRequestId;
+  const clientRequestId = typeof rawClientRequestId === 'string' && rawClientRequestId.length <= 100
+    ? rawClientRequestId
+    : null;
+  const requestedRetry = Boolean(retryOf) || Boolean(req.body && req.body.retry === true);
+  let isRetry = requestedRetry;
+  let trimmedMessage = '';
+  if (!isRetry) {
+    const validationError = validateMessage(message);
+    if (validationError) return res.status(400).json({ error: validationError });
+    trimmedMessage = message.trim();
+  }
 
-  const trimmedMessage = message.trim();
   let activeConversationId = conversationId;
   const generationTimes = [];
   const trace = [];
@@ -189,10 +377,41 @@ async function sendMessage(req, res, next) {
   let cloudOutputTokens = 0;
   let usageSaved = false;
   const turnStartedAt = Date.now();
+  const turnStartedDate = new Date(turnStartedAt);
+  const answerActivityId = crypto.randomUUID();
+  const answerUsage = { inputTokens: 0, outputTokens: 0 };
+  const answerContext = { messages: 0, omitted: 0, maxTokens: MAX_CONTEXT_TOKENS };
+  let answerMessageId = null;
 
   function addCloudUsage(usage) {
     cloudInputTokens += Math.max(0, Number(usage && usage.inputTokens) || 0);
     cloudOutputTokens += Math.max(0, Number(usage && usage.outputTokens) || 0);
+  }
+
+  function addAnswerUsage(usage) {
+    answerUsage.inputTokens += Math.max(0, Number(usage && usage.inputTokens) || 0);
+    answerUsage.outputTokens += Math.max(0, Number(usage && usage.outputTokens) || 0);
+    addCloudUsage(usage);
+  }
+
+  function answerActivityDetails(extra) {
+    return {
+      messageId: answerMessageId,
+      retry: requestedRetry
+        ? { requested: true, of: retryOf || null }
+        : null,
+      context: answerContext,
+      tools: trace
+        .filter((entry) => entry.type === 'tool' && entry.call)
+        .map((entry) => ({
+          name: entry.call.name,
+          args: entry.call.args,
+          result: entry.call.result,
+          durationMs: entry.call.durationMs,
+        })),
+      generationTimes,
+      ...extra,
+    };
   }
 
   async function saveCloudUsage() {
@@ -213,8 +432,22 @@ async function sendMessage(req, res, next) {
 
   async function finishTurn(replyText, toolCalls) {
     const assistantMessageId = await conversations.saveMessage(activeConversationId, 'assistant', replyText, toolCalls.length ? toolCalls : null, generationTimes, trace);
+    answerMessageId = assistantMessageId;
     await conversations.touchConversation(activeConversationId);
     await saveCloudUsage();
+    const activity = await saveActivity(req.user.id, activeConversationId, buildActivity({
+      id: answerActivityId,
+      kind: 'answer',
+      status: 'success',
+      startedAt: turnStartedDate,
+      finishedAt: new Date(),
+      usage: answerUsage,
+      messageId: assistantMessageId,
+      details: answerActivityDetails({
+        reply: replyText,
+        question: false,
+      }),
+    }));
 
     sendEvent({
       type: 'reply',
@@ -223,6 +456,7 @@ async function sendMessage(req, res, next) {
       generationTimes,
       conversationId: activeConversationId,
       assistantMessageId,
+      activity,
     });
     sendEvent({
       type: 'done',
@@ -236,27 +470,91 @@ async function sendMessage(req, res, next) {
     const summary = questions.map((q) => '- ' + q.question).join('\n');
     const replyText = 'I need a bit more information before I continue:\n' + summary;
 
-    await conversations.saveMessage(activeConversationId, 'assistant', replyText, toolCalls, generationTimes, trace);
+    const assistantMessageId = await conversations.saveMessage(
+      activeConversationId, 'assistant', replyText, toolCalls, generationTimes, trace, questions);
+    answerMessageId = assistantMessageId;
     await conversations.touchConversation(activeConversationId);
     await saveCloudUsage();
+    const activity = await saveActivity(req.user.id, activeConversationId, buildActivity({
+      id: answerActivityId,
+      kind: 'answer',
+      status: 'question',
+      startedAt: turnStartedDate,
+      finishedAt: new Date(),
+      usage: answerUsage,
+      messageId: assistantMessageId,
+      details: answerActivityDetails({
+        reply: replyText,
+        question: true,
+        questions,
+      }),
+    }));
 
     sendEvent({
       type: 'question',
       questions,
       toolCalls,
       conversationId: activeConversationId,
+      assistantMessageId,
+      activity,
     });
     sendEvent({ type: 'done', conversationId: activeConversationId });
     return res.end();
   }
 
   try {
+    // A retried send (the client's first attempt lost its response) carries
+    // the same client-generated id. If that turn is already in the database,
+    // continue it instead of creating a second conversation and a duplicate
+    // user message.
+    if (!isRetry && clientRequestId) {
+      const existing = await conversations.findUserMessageByClientRequestId(req.user.id, clientRequestId);
+      if (existing) {
+        activeConversationId = existing.conversation_id;
+        isRetry = true;
+        trimmedMessage = existing.content;
+      }
+    }
+
     if (activeConversationId) {
       const owns = await conversations.ownsConversation(req.user.id, activeConversationId);
       if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
     } else {
+      if (isRetry) return res.status(400).json({ error: 'conversationId is required to retry a reply.' });
       activeConversationId = await conversations.createConversation(req.user.id, trimmedMessage);
     }
+
+    // Retry works on the turn that is already in the database: the trailing
+    // assistant message is removed, the user message that produced it is
+    // reused, and nothing is inserted twice. A normal send still saves the
+    // user message before the model call.
+    let modelHistory;
+    if (isRetry) {
+      const retry = await conversations.prepareRetry(activeConversationId, retryOf || null);
+      if (!retry) return res.status(409).json({ error: 'This reply can no longer be retried.' });
+      trimmedMessage = retry.userMessage;
+      modelHistory = await conversations.getConversationHistory(activeConversationId);
+    } else {
+      modelHistory = await conversations.getConversationHistory(activeConversationId);
+      await conversations.saveMessage(activeConversationId, 'user', trimmedMessage, null, null, null, null, clientRequestId);
+      // The conversation is "used" from the moment the message is sent, not
+      // when the answer comes back: the history is ordered by this stamp, and
+      // the chat you just wrote in has to be the one on top of the list.
+      await conversations.touchConversation(activeConversationId);
+      modelHistory = modelHistory.concat([{ role: 'user', content: trimmedMessage }]);
+    }
+
+    const bounded = trimHistoryToBudget(modelHistory, MAX_CONTEXT_TOKENS);
+    answerContext.messages = bounded.messages.length;
+    answerContext.omitted = bounded.omitted;
+    const modelMessages = [{ role: 'system', content: SYSTEM_PROMPT }];
+    if (bounded.omitted > 0) {
+      modelMessages.push({
+        role: 'system',
+        content: `The first ${bounded.omitted} message(s) of this conversation were omitted to fit the context window. Continue from the recent messages below.`,
+      });
+    }
+    modelMessages.push(...bounded.messages);
 
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -264,18 +562,25 @@ async function sendMessage(req, res, next) {
     res.setHeader('Connection', 'keep-alive');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-    const history = await conversations.getConversationHistory(activeConversationId);
-    await conversations.saveMessage(activeConversationId, 'user', trimmedMessage, null);
-    // The conversation is "used" from the moment the message is sent, not
-    // when the answer comes back: the history is ordered by this stamp, and
-    // the chat you just wrote in has to be the one on top of the list.
-    await conversations.touchConversation(activeConversationId);
-
-    const modelMessages = [
-      { role: 'system', content: SYSTEM_PROMPT },
-      ...history,
-      { role: 'user', content: trimmedMessage },
-    ];
+    // A retry is itself a decision worth keeping: it explains why the chat
+    // suddenly has two answer records, and which reply the user asked to
+    // replace. The record is sent live so the activity menu lists it before
+    // the replacement answer has even started streaming.
+    if (requestedRetry) {
+      const retryActivity = await saveActivity(req.user.id, activeConversationId, buildActivity({
+        kind: 'retry',
+        status: 'requested',
+        startedAt: turnStartedDate,
+        finishedAt: new Date(),
+        usage: { inputTokens: 0, outputTokens: 0 },
+        messageId: retryOf || null,
+        details: {
+          retryOf: retryOf || null,
+          message: trimmedMessage,
+        },
+      }));
+      sendEvent({ type: 'activity', activity: retryActivity });
+    }
 
     const toolCalls = [];
     const seenCalls = new Set();
@@ -284,12 +589,12 @@ async function sendMessage(req, res, next) {
     let reportedActionCount = 0;
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      sendEvent({ type: 'thinking', phase: round + 1, label: 'Simplifying' });
+      sendEvent({ type: 'thinking', phase: round + 1, label: 'Existing' });
       const reply = await createChatCompletion({
         messages: modelMessages,
         tools: forceFinalAnswer ? undefined : TOOL_DEFINITIONS,
-        onUsage: addCloudUsage,
-        onToken: (token, content) => sendEvent({ type: 'token', token, content, conversationId: activeConversationId }),
+        onUsage: addAnswerUsage,
+        onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
       });
       const now = Date.now();
       const seconds = Math.max(1, Math.round((now - lastSimplifiedAt) / 1000));
@@ -314,14 +619,38 @@ async function sendMessage(req, res, next) {
 
       let sawRepeat = false;
       for (const [index, call] of reply.tool_calls.entries()) {
-        const args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
-        const callKey = call.function.name + ':' + JSON.stringify(args);
+        // A model can emit a tool call whose arguments are not valid JSON,
+        // or not an object at all. That is a model mistake, not a server
+        // failure: report it back to the model as the tool result and let
+        // it try again or answer without the tool.
+        let args = {};
+        let argsError = null;
+        try {
+          args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+        } catch (error) {
+          argsError = 'The model sent malformed JSON for this tool call.';
+        }
+        if (!argsError && (!args || typeof args !== 'object' || Array.isArray(args))) {
+          argsError = 'The model sent tool arguments that were not an object.';
+          args = {};
+        }
+
+        const callKey = call.function.name + ':' + JSON.stringify(args) + (argsError ? ':invalid' : '');
         if (seenCalls.has(callKey)) sawRepeat = true;
         seenCalls.add(callKey);
 
-        sendEvent({ type: 'tool_start', index, name: call.function.name, args, round: round + 1 });
+        sendEvent({ type: 'tool_start', index, name: call.function.name, args, round: round + 1, invalid: Boolean(argsError) });
         const toolStartedAt = Date.now();
-        const result = await runTool(call.function.name, args);
+        let result;
+        if (argsError) {
+          result = { error: argsError };
+        } else {
+          try {
+            result = await runTool(call.function.name, args);
+          } catch (toolError) {
+            result = { error: toolError.message || 'The tool could not run.' };
+          }
+        }
         const toolCall = {
           name: call.function.name,
           args,
@@ -332,7 +661,7 @@ async function sendMessage(req, res, next) {
         trace.push({ type: 'tool', call: toolCall });
         sendEvent({ type: 'tool_done', index, round: round + 1, ...toolCall });
 
-        if (isTerminalTool(call.function.name)) {
+        if (!argsError && isTerminalTool(call.function.name)) {
           return await finishWithQuestion(toolCall, toolCalls);
         }
 
@@ -355,8 +684,8 @@ async function sendMessage(req, res, next) {
     const finalReply = await createChatCompletion({
       messages: modelMessages,
       tools: undefined,
-      onUsage: addCloudUsage,
-      onToken: (token, content) => sendEvent({ type: 'token', token, content, conversationId: activeConversationId }),
+      onUsage: addAnswerUsage,
+      onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
     });
     const now = Date.now();
     const seconds = Math.max(1, Math.round((now - lastSimplifiedAt) / 1000));
@@ -401,125 +730,53 @@ async function sendMessage(req, res, next) {
     // the model call). Leaving it with no reply makes the conversation look
     // like it silently lost data on reload, so always pair it with something,
     // even on failure. This save is best-effort: a DB hiccup here must not
-    // mask the original error.
+    // mask the original error. The id is returned so the client can retry
+    // this exact turn instead of sending the user message again.
+    let errorAssistantMessageId = null;
     if (activeConversationId) {
       try {
-        await conversations.saveMessage(activeConversationId, 'assistant', errorMessage, null);
+        errorAssistantMessageId = await conversations.saveMessage(activeConversationId, 'assistant', errorMessage, null);
+        answerMessageId = errorAssistantMessageId;
         await conversations.touchConversation(activeConversationId);
       } catch (saveError) {
         console.error('Failed to save error reply:', saveError);
       }
     }
 
+    let errorActivity = null;
+    if (activeConversationId) {
+      errorActivity = await saveActivity(req.user.id, activeConversationId, buildActivity({
+        id: answerActivityId,
+        kind: 'answer',
+        status: 'failed',
+        startedAt: turnStartedDate,
+        finishedAt: new Date(),
+        usage: answerUsage,
+        messageId: errorAssistantMessageId,
+        details: answerActivityDetails({
+          reply: errorMessage,
+          error: (error && error.message) || errorMessage,
+          statusCode,
+        }),
+      }));
+    }
+
     if (res.headersSent) {
-      sendEvent({ type: 'error', error: errorMessage, conversationId: activeConversationId || null });
+      sendEvent({
+        type: 'error',
+        error: errorMessage,
+        conversationId: activeConversationId || null,
+        assistantMessageId: errorAssistantMessageId,
+        activity: errorActivity,
+      });
       return res.end();
     }
-    return res.status(statusCode).json({ error: errorMessage, conversationId: activeConversationId || null });
-  }
-}
-
-// Initium Local support: the actual reply is generated client-side by
-// WebLLM (in-browser inference), but persistence — conversations, messages,
-// sidebar history, titles, suggestions — stays entirely server-side and
-// identical to Cloud mode, per the user's explicit requirement ("everything
-// remains the same, just the model changes"). These two endpoints split
-// sendMessage's responsibilities so the client can drive inference itself
-// while still reusing every bit of existing save/best-effort logic.
-
-async function startLocalMessage(req, res, next) {
-  const { message, conversationId } = req.body || {};
-  const validationError = validateMessage(message);
-  if (validationError) return res.status(400).json({ error: validationError });
-
-  const trimmedMessage = message.trim();
-  let activeConversationId = conversationId;
-  const isNewConversation = !conversationId;
-
-  try {
-    if (activeConversationId) {
-      const owns = await conversations.ownsConversation(req.user.id, activeConversationId);
-      if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
-    } else {
-      activeConversationId = await conversations.createConversation(req.user.id, trimmedMessage);
-    }
-
-    const history = await conversations.getConversationHistory(activeConversationId);
-    await conversations.saveMessage(activeConversationId, 'user', trimmedMessage, null);
-    // The conversation is "used" from the moment the message is sent, not
-    // when the answer comes back: the history is ordered by this stamp, and
-    // the chat you just wrote in has to be the one on top of the list.
-    await conversations.touchConversation(activeConversationId);
-
-    res.json({
-      conversationId: activeConversationId,
-      isNewConversation,
-      history,
-      systemPrompt: SYSTEM_PROMPT,
+    return res.status(statusCode).json({
+      error: errorMessage,
+      conversationId: activeConversationId || null,
+      assistantMessageId: errorAssistantMessageId,
+      activity: errorActivity,
     });
-  } catch (error) {
-    next(error);
-  }
-}
-
-async function finishLocalMessage(req, res, next) {
-  const { conversationId, message, reply, toolCalls, generationTimes, trace, isNewConversation, clientTitle } = req.body || {};
-  if (!conversationId || typeof reply !== 'string' || !reply.trim()) {
-    return res.status(400).json({ error: 'conversationId and reply are required.' });
-  }
-
-  try {
-    const owns = await conversations.ownsConversation(req.user.id, conversationId);
-    if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
-
-    const replyText = reply.trim();
-    const cleanToolCalls = Array.isArray(toolCalls) && toolCalls.length ? toolCalls : null;
-    const cleanTrace = Array.isArray(trace) ? trace.map((entry) => {
-      if (!entry || typeof entry !== 'object') return null;
-      if (entry.type === 'tool' && Number.isInteger(entry.callIndex) && cleanToolCalls && cleanToolCalls[entry.callIndex]) {
-        return { type: 'tool', call: cleanToolCalls[entry.callIndex] };
-      }
-      if (entry.type === 'simplified') {
-        return {
-          type: 'simplified',
-          seconds: Math.max(1, Math.round(Number(entry.seconds) || 1)),
-          actions: Math.max(0, Math.round(Number(entry.actions) || 0)),
-        };
-      }
-      return null;
-    }).filter(Boolean) : [];
-    const assistantMessageId = await conversations.saveMessage(conversationId, 'assistant', replyText, cleanToolCalls, Array.isArray(generationTimes) ? generationTimes : null, cleanTrace.length ? cleanTrace : null);
-    await conversations.touchConversation(conversationId);
-
-    const trimmedMessage = typeof message === 'string' ? message.trim() : '';
-    try {
-      await usageService.addUsage(
-        req.user.id,
-        'local',
-        usageService.estimateTokens(trimmedMessage),
-        usageService.estimateTokens(replyText),
-      );
-    } catch (usageError) {
-      console.error('Failed to save Local token usage:', usageError.message);
-    }
-
-    // Local-mode titles are generated client-side by the same WebLLM model
-    // the user is chatting with (chat.html sends it as clientTitle) since
-    // the server has no local model to call — generateTitle here would hit
-    // the Cloud backend for a Local-mode conversation, which is wrong even
-    // when that backend is healthy.
-    let title;
-    if (isNewConversation && typeof clientTitle === 'string' && clientTitle.trim()) {
-      title = await conversations.updateTitle(conversationId, clientTitle, 'auto');
-    }
-
-    res.json({
-      conversationId,
-      title: title || undefined,
-      assistantMessageId,
-    });
-  } catch (error) {
-    next(error);
   }
 }
 
@@ -572,37 +829,91 @@ async function enhanceReply(req, res, next) {
     res.setHeader('Connection', 'keep-alive');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-    jobs.forEach((job) => sendEvent({ type: 'op_start', kind: job.kind }));
-
     // The jobs run side by side, and each one says when it is done rather
     // than the whole batch announcing itself at the end - so the browser
     // can take a finished job's spinner out of the pill's menu the moment
     // that job is actually through, even while the others are still going.
-    const results = await Promise.all(jobs.map((job) =>
-      job.run()
-        .then((value) => {
-          sendEvent({ type: 'op_done', kind: job.kind });
-          return { kind: job.kind, value };
-        })
-        .catch((error) => {
-          console.error(`[${job.kind}] failed:`, error.message);
-          sendEvent({ type: 'op_done', kind: job.kind });
-          return { kind: job.kind, value: null };
-        })
-    ));
+    //
+    // Each job also writes its own activity row before it reports completion:
+    // the row carries the tokens that call cost, the title/highlight/prompts
+    // it chose, its timestamps and any failure or rejection reason. The same
+    // record travels on op_done, so the live menu and the reloaded chat show
+    // the identical entry.
+    const results = await Promise.all(jobs.map(async (job) => {
+      const activityId = crypto.randomUUID();
+      const startedAt = new Date();
+      sendEvent({
+        type: 'op_start',
+        kind: job.kind,
+        activityId,
+        startedAt: startedAt.toISOString(),
+      });
+
+      let result;
+      try {
+        result = await job.run();
+      } catch (error) {
+        console.error(`[${job.kind}] failed:`, error.message);
+        result = {
+          value: job.kind === 'suggestions' ? [] : null,
+          status: 'failed',
+          usage: { inputTokens: 0, outputTokens: 0 },
+          startedAt,
+          finishedAt: new Date(),
+          details: { error: error.message || 'The operation could not finish.' },
+        };
+      }
+
+      // Apply the result before recording it, so the activity row shows what
+      // was actually stored rather than what the model proposed.
+      try {
+        if (job.kind === 'highlight' && result.value) {
+          await conversations.updateAssistantMessage(conversationId, assistantMessageId, result.value);
+        }
+        if (job.kind === 'title' && result.value) {
+          const savedTitle = await conversations.updateTitle(conversationId, result.value);
+          result.value = savedTitle;
+          result.details = { ...(result.details || {}), title: savedTitle };
+        }
+      } catch (saveError) {
+        console.error(`[${job.kind}] could not be saved:`, saveError.message);
+        result.value = job.kind === 'suggestions' ? [] : null;
+        result.status = 'failed';
+        result.details = {
+          ...(result.details || {}),
+          error: saveError.message || 'The result could not be saved.',
+        };
+      }
+
+      const activity = await saveActivity(req.user.id, conversationId, buildActivity({
+        id: activityId,
+        kind: job.kind,
+        status: result.status,
+        startedAt: result.startedAt || startedAt,
+        finishedAt: result.finishedAt || new Date(),
+        usage: result.usage,
+        messageId: assistantMessageId,
+        details: result.details || {},
+      }));
+
+      sendEvent({
+        type: 'op_done',
+        kind: job.kind,
+        activityId,
+        activity,
+      });
+      return { kind: job.kind, value: result.value, outcome: result, activity };
+    }));
 
     const suggestions = (results.find((entry) => entry.kind === 'suggestions') || {}).value || [];
     const highlighted = (results.find((entry) => entry.kind === 'highlight') || {}).value || null;
     const title = (results.find((entry) => entry.kind === 'title') || {}).value || null;
 
-    if (highlighted) await conversations.updateAssistantMessage(conversationId, assistantMessageId, highlighted);
-    const savedTitle = title ? await conversations.updateTitle(conversationId, title) : null;
-
     sendEvent({
       type: 'enhance_done',
       suggestions: suggestions.length ? suggestions : undefined,
       highlighted: highlighted || undefined,
-      title: savedTitle || undefined,
+      title: title || undefined,
     });
     return res.end();
   } catch (error) {
@@ -636,9 +947,13 @@ async function updateOperations(req, res, next) {
 
 async function listConversations(req, res, next) {
   try {
-    const rows = await conversations.listConversations(req.user.id);
+    const limit = req.query.limit ? Math.min(100, Math.max(1, Number(req.query.limit) || 1)) : null;
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const { rows, total } = await conversations.listConversations(req.user.id, { limit, offset });
     res.json({
       conversations: rows.map((row) => ({ id: row.id, title: row.title, createdAt: row.created_at, updatedAt: row.updated_at, operations: Number(row.operations) || 0 })),
+      total,
+      hasMore: limit ? offset + rows.length < total : false,
     });
   } catch (error) {
     next(error);
@@ -656,8 +971,26 @@ async function getUsage(req, res, next) {
 
 async function getConversation(req, res, next) {
   try {
-    const conversation = await conversations.getConversation(req.user.id, req.params.id);
+    const limit = req.query.limit ? Math.min(200, Math.max(1, Number(req.query.limit) || 0)) : null;
+    let beforeCreatedAt = null;
+    let beforeSeq = null;
+    if (typeof req.query.before === 'string') {
+      const split = req.query.before.lastIndexOf('|');
+      if (split > 0) {
+        beforeCreatedAt = req.query.before.slice(0, split);
+        beforeSeq = Number(req.query.before.slice(split + 1));
+        if (!Number.isFinite(beforeSeq)) beforeSeq = null;
+      }
+    }
+    const conversation = await conversations.getConversation(req.user.id, req.params.id, {
+      limit,
+      beforeCreatedAt,
+      beforeSeq,
+    });
     if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
+    // The activity log travels with the chat, so a reload shows the same
+    // decisions (and their token counts) the header menu showed live.
+    conversation.activity = await activityService.listActivity(req.user.id, conversation.id);
     res.json(conversation);
   } catch (error) {
     next(error);
@@ -700,4 +1033,16 @@ async function deleteAllConversations(req, res, next) {
   }
 }
 
-module.exports = { sendMessage, startLocalMessage, finishLocalMessage, enhanceReply, updateOperations, getUsage, listConversations, getConversation, deleteConversation, deleteAllConversations, updateConversationTitle };
+module.exports = {
+  sendMessage,
+  enhanceReply,
+  updateOperations,
+  getUsage,
+  listConversations,
+  getConversation,
+  deleteConversation,
+  deleteAllConversations,
+  updateConversationTitle,
+  trimHistoryToBudget,
+  MAX_CONTEXT_TOKENS,
+};

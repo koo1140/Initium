@@ -2,22 +2,19 @@ const helmet = require('helmet');
 
 const cspDirectives = {
   defaultSrc: ["'self'"],
-  // 'wasm-unsafe-eval' (not the broader 'unsafe-eval') is required for
-  // Initium Local — WebLLM compiles/instantiates WebAssembly modules for
-  // in-browser model inference, which the WASM-specific CSP source covers
-  // without opening up arbitrary eval() the way 'unsafe-eval' would.
-  scriptSrc: ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://unpkg.com'],
+  // All scripts are served from /scripts as separate files. No inline
+  // script, no CDN and no eval are needed anywhere in the app.
+  scriptSrc: ["'self'"],
+  // Several UI surfaces set inline style attributes (table alignment,
+  // composer geometry, user-selected outline colour), so style attributes
+  // stay allowed; the stylesheets themselves are same-origin.
   styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
   fontSrc: ["'self'", 'https://fonts.gstatic.com'],
   // Profile-photo uploads are decoded from a temporary object URL before
   // being resized and saved. Browsers treat those URLs as the blob: origin.
-  imgSrc: ["'self'", 'data:', 'blob:', 'https://github.com', 'https://release-assets.githubusercontent.com'],
-  mediaSrc: ["'self'", 'https://github.com', 'https://release-assets.githubusercontent.com'],
-  // Initium Local's model files (weights + WASM libs) are fetched
-  // through /api/model-cache/* on our own origin — the server fetches from
-  // Hugging Face/GitHub once and disk-caches the result, so the browser
-  // never needs a direct connection to those external hosts.
-  connectSrc: ["'self'", 'https://unpkg.com'],
+  imgSrc: ["'self'", 'data:', 'blob:'],
+  mediaSrc: ["'self'"],
+  connectSrc: ["'self'"],
   objectSrc: ["'none'"],
   baseUri: ["'self'"],
   frameAncestors: ["'self'"],

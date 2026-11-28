@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const db = require('../db/client');
+const activityService = require('./activityService');
 
 // Titles hold the first message (or a user rename). Nothing truncates a
 // title here: the chat-top pill lets a long title overflow and scrolls it
@@ -15,19 +16,25 @@ function deriveTitle(text) {
   return cleaned || 'New chat';
 }
 
-async function listConversations(userId) {
-  const result = await db.execute({
-    // Newest first, and "newest" means the chat that was used last: the
-    // one you just sent a message in belongs on top. updated_at carries
-    // millisecond precision (see touchConversation), so the order is
-    // strict; the extra columns only break a tie that should not happen.
-    sql: 'SELECT id, title, created_at, updated_at, operations FROM conversations WHERE user_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC',
+async function listConversations(userId, options = {}) {
+  const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : null;
+  const offset = Number.isInteger(options.offset) && options.offset > 0 ? options.offset : 0;
+  const args = [userId];
+  let sql = 'SELECT id, title, created_at, updated_at, operations FROM conversations WHERE user_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC';
+  if (limit) {
+    sql += ' LIMIT ? OFFSET ?';
+    args.push(limit, offset);
+  }
+  const result = await db.execute({ sql, args });
+  if (!limit) return { rows: result.rows, total: result.rows.length };
+  const count = await db.execute({
+    sql: 'SELECT COUNT(*) AS total FROM conversations WHERE user_id = ?',
     args: [userId],
   });
-  return result.rows;
+  return { rows: result.rows, total: Number(count.rows[0] && count.rows[0].total) || 0 };
 }
 
-async function getConversation(userId, conversationId) {
+async function getConversation(userId, conversationId, options = {}) {
   const convResult = await db.execute({
     sql: 'SELECT id, title, created_at, operations FROM conversations WHERE id = ? AND user_id = ?',
     args: [conversationId, userId],
@@ -35,25 +42,62 @@ async function getConversation(userId, conversationId) {
   const conversation = convResult.rows[0];
   if (!conversation) return null;
 
-  const messagesResult = await db.execute({
-    sql: 'SELECT id, role, content, tool_calls, generation_times, trace, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC',
-    args: [conversationId],
-  });
+  const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(200, options.limit) : null;
+  const beforeCreatedAt = typeof options.beforeCreatedAt === 'string' ? options.beforeCreatedAt : null;
+  const beforeSeq = options.beforeSeq === undefined || options.beforeSeq === null
+    ? null
+    : (Number.isFinite(Number(options.beforeSeq)) ? Number(options.beforeSeq) : null);
+  const columns = 'rowid AS seq, id, role, content, tool_calls, generation_times, trace, question, created_at';
+  let messagesResult;
+  let rows;
+  let hasMore = false;
+
+  if (limit) {
+    const args = [conversationId];
+    let sql = `SELECT ${columns} FROM messages WHERE conversation_id = ?`;
+    if (beforeCreatedAt && beforeSeq !== null) {
+      sql += ' AND (created_at < ? OR (created_at = ? AND rowid < ?))';
+      args.push(beforeCreatedAt, beforeCreatedAt, beforeSeq);
+    }
+    sql += ' ORDER BY created_at DESC, rowid DESC LIMIT ?';
+    args.push(limit + 1);
+    messagesResult = await db.execute({ sql, args });
+    if (messagesResult.rows.length > limit) {
+      hasMore = true;
+      rows = messagesResult.rows.slice(0, limit);
+    } else {
+      rows = messagesResult.rows.slice();
+    }
+    rows.reverse();
+  } else {
+    messagesResult = await db.execute({
+      sql: `SELECT ${columns} FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC`,
+      args: [conversationId],
+    });
+    rows = messagesResult.rows;
+  }
+
+  const messages = rows.map((row) => ({
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    toolCalls: row.tool_calls ? JSON.parse(row.tool_calls) : null,
+    generationTimes: row.generation_times ? JSON.parse(row.generation_times) : null,
+    trace: row.trace ? JSON.parse(row.trace) : null,
+    question: row.question ? JSON.parse(row.question) : null,
+    createdAt: row.created_at,
+  }));
 
   return {
     id: conversation.id,
     title: conversation.title,
     createdAt: conversation.created_at,
     operations: Number(conversation.operations) || 0,
-    messages: messagesResult.rows.map((row) => ({
-      id: row.id,
-      role: row.role,
-      content: row.content,
-      toolCalls: row.tool_calls ? JSON.parse(row.tool_calls) : null,
-      generationTimes: row.generation_times ? JSON.parse(row.generation_times) : null,
-      trace: row.trace ? JSON.parse(row.trace) : null,
-      createdAt: row.created_at,
-    })),
+    messages,
+    hasMore,
+    nextBefore: hasMore && messages.length
+      ? messages[0].createdAt + '|' + rows[0].seq
+      : null,
   };
 }
 
@@ -135,7 +179,7 @@ async function getTitleSource(conversationId) {
 
 async function getConversationHistory(conversationId) {
   const result = await db.execute({
-    sql: 'SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC',
+    sql: 'SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC',
     args: [conversationId],
   });
   return result.rows.map((row) => ({ role: row.role, content: row.content }));
@@ -155,11 +199,12 @@ async function getAssistantMessageContext(userId, conversationId, messageId) {
   };
 }
 
-async function saveMessage(conversationId, role, content, toolCalls, generationTimes, trace) {
+async function saveMessage(conversationId, role, content, toolCalls, generationTimes, trace, question, clientRequestId) {
   const id = crypto.randomUUID();
   await db.execute({
-    sql: 'INSERT INTO messages (id, conversation_id, role, content, tool_calls, generation_times, trace) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    args: [id, conversationId, role, content, toolCalls ? JSON.stringify(toolCalls) : null, generationTimes ? JSON.stringify(generationTimes) : null, trace ? JSON.stringify(trace) : null],
+    sql: `INSERT INTO messages (id, conversation_id, role, content, tool_calls, generation_times, trace, question, client_request_id, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))`,
+    args: [id, conversationId, role, content, toolCalls ? JSON.stringify(toolCalls) : null, generationTimes ? JSON.stringify(generationTimes) : null, trace ? JSON.stringify(trace) : null, question ? JSON.stringify(question) : null, clientRequestId || null],
   });
   return id;
 }
@@ -184,6 +229,64 @@ async function updateAssistantMessage(conversationId, messageId, content) {
   });
 }
 
+async function prepareRetry(conversationId, assistantMessageId) {
+  const result = await db.execute({
+    sql: 'SELECT id, role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC',
+    args: [conversationId],
+  });
+  const rows = result.rows;
+  if (!rows.length) return null;
+
+  // With an id, retry that exact reply. Without one, retry the trailing
+  // assistant message. Either way only the last message can be replaced:
+  // deleting an older reply would orphan the turns that came after it.
+  // A turn whose assistant row was never written (the server failed before
+  // saving the error reply) ends on the user message; that user message is
+  // reused as-is.
+  const index = assistantMessageId
+    ? rows.findIndex((row) => row.id === assistantMessageId)
+    : rows.length - 1;
+  if (index === -1 || index !== rows.length - 1) return null;
+
+  let userIndex;
+  let removedAssistantId = null;
+  if (rows[index].role === 'assistant') {
+    userIndex = index - 1;
+    removedAssistantId = rows[index].id;
+  } else if (!assistantMessageId && rows[index].role === 'user') {
+    userIndex = index;
+  } else {
+    return null;
+  }
+  while (userIndex >= 0 && rows[userIndex].role !== 'user') userIndex--;
+  if (userIndex === -1) return null;
+
+  if (removedAssistantId) {
+    await db.execute({
+      sql: "DELETE FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
+      args: [removedAssistantId, conversationId],
+    });
+  }
+
+  return { userMessage: rows[userIndex].content, assistantMessageId: removedAssistantId };
+}
+
+// A send that failed after the server had already saved it is retried with
+// the same client-generated id. Finding the row means the turn exists, so
+// the conversation is reused instead of a second one being created.
+async function findUserMessageByClientRequestId(userId, clientRequestId) {
+  if (!clientRequestId) return null;
+  const result = await db.execute({
+    sql: `SELECT messages.id, messages.conversation_id, messages.content
+          FROM messages
+          JOIN conversations ON conversations.id = messages.conversation_id
+          WHERE conversations.user_id = ? AND messages.role = 'user' AND messages.client_request_id = ?
+          LIMIT 1`,
+    args: [userId, clientRequestId],
+  });
+  return result.rows[0] || null;
+}
+
 async function deleteConversation(userId, conversationId) {
   const result = await db.execute({
     sql: 'SELECT id FROM conversations WHERE id = ? AND user_id = ?',
@@ -192,6 +295,7 @@ async function deleteConversation(userId, conversationId) {
   if (!result.rows[0]) return false;
 
   await db.execute({ sql: 'DELETE FROM messages WHERE conversation_id = ?', args: [conversationId] });
+  await activityService.deleteForConversation(conversationId);
   await db.execute({ sql: 'DELETE FROM conversations WHERE id = ?', args: [conversationId] });
   return true;
 }
@@ -201,6 +305,7 @@ async function deleteAllConversations(userId) {
     sql: 'SELECT id FROM conversations WHERE user_id = ?',
     args: [userId],
   });
+  await activityService.deleteAllForConversations(convs.rows.map((row) => row.id));
   for (const row of convs.rows) {
     await db.execute({ sql: 'DELETE FROM messages WHERE conversation_id = ?', args: [row.id] });
   }
@@ -229,6 +334,8 @@ module.exports = {
   saveMessage,
   updateLastAssistantMessage,
   updateAssistantMessage,
+  prepareRetry,
+  findUserMessageByClientRequestId,
   deleteConversation,
   deleteAllConversations,
   ownsConversation,

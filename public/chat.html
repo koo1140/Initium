@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chat — Initium</title>
+<meta name="description" content="Chat with Initium AI and manage your conversations.">
+<link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
+<script src="/scripts/theme-init.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/styles/chat.css?v=20261128-25">
+</head>
+<body class="page-ui page-chat" data-no-nav data-require-auth>
+  <div class="chat-shell">
+    <aside class="chat-sidebar" id="chat-sidebar">
+      <div class="chat-sidebar-head">
+        <div class="chat-brand-mount" data-brand-mark></div>
+      </div>
+
+      <!-- The new-chat control, dressed as a history row: the Utilities
+           section at the top of the column is where it lives on every
+           screen size - a pill floating in the footer read as a different
+           kind of control altogether. -->
+      <div class="chat-sidebar-utils">
+        <p class="history-section-label" data-i18n="sidebar.utilities">Utilities</p>
+        <button class="new-chat-btn new-chat-btn--util" id="new-chat-btn-util" type="button" aria-label="Start new chat" title="Start new chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          <span class="new-chat-label" data-i18n="sidebar.chat">Chat</span>
+        </button>
+      </div>
+
+      <div class="history-list" id="history-list">
+        <p class="history-empty" id="history-empty" data-i18n="sidebar.noConversations">No conversations yet.</p>
+      </div>
+
+      <div class="chat-sidebar-foot">
+        <button class="sidebar-account-btn" id="account-toggle" type="button" aria-label="Open settings" title="Settings">
+            <span class="account-btn" id="account-avatar" aria-hidden="true">…</span>
+            <span class="account-meta" id="account-meta">
+              <span class="account-name" id="account-name">Account</span>
+              <span class="account-type" id="account-type">Standard basic</span>
+            </span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- The desktop column keeps its state across a reload: the choice is
+         written to localStorage every time the sidebar is opened or closed
+         and read back here, right after the element it belongs to, so the
+         column already has its remembered width in the FIRST frame. Waiting
+         for the script at the end of the body would show the sidebar open
+         for a moment and then collapse it, which reads as a glitch rather
+         than as a remembered layout.
+         The phone drawer is not part of this: it is a transient overlay and
+         always starts closed. -->
+    <script src="/scripts/sidebar-restore.js"></script>
+
+    <div class="chat-sidebar-backdrop" id="chat-sidebar-backdrop" aria-hidden="true"></div>
+
+    <div class="chat-main">
+      <header class="chat-top">
+        <div class="chat-top-actions chat-top-left" aria-label="Chat title and sidebar">
+          <!-- Default label is the action the button takes next: the sidebar
+               starts expanded (desktop), so it reads "Close sidebar" with the
+               arrow unflipped. syncTopSidebarToggle re-reads it per layout on
+               load, so the mobile drawer gets "Open sidebar" instead. -->
+          <button class="chat-top-action sidebar-toggle-mobile" id="sidebar-toggle-mobile" type="button" aria-label="Close sidebar" aria-expanded="false" data-tooltip="Close sidebar">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M9 4.5v15" stroke="currentColor" stroke-width="1.8"/><g class="sidebar-toggle-arrow"><path d="m15 9-3 3 3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+          </button>
+          <!-- The title only exists once a chat is loaded. Until then the
+               box is empty and collapses (see .chat-top-title:empty), so the
+               pill holds nothing but the sidebar toggle. -->
+          <span class="chat-top-title" id="chat-top-title"></span>
+        </div>
+        <!-- The operation pill, the only control on the right of the header -
+             it simply inherits the base .chat-top-actions anchoring (top:14 /
+             right:18) instead of centring itself. It shows both states side
+             by side while the assistant works - "<loader> 2 Tasks" with the
+             check-check tally right after it - and once nothing is running
+             only the tally is left: "<check-check> 4". Clicking it opens the
+             floating activity menu below, which lists the operations running
+             right now. With no chat open there is nothing to count at all,
+             so the pill stays hidden until a new chat's first message gives
+             it something to say. -->
+        <button class="chat-top-actions chat-top-activity" id="activity-toggle" type="button" aria-expanded="false" aria-controls="activity-menu" hidden>
+          <!-- Lucide's loader-circle. It only exists while an operation is
+               running, so it starts hidden. The hidden attribute is what
+               hides it: an SVG element has no .hidden property, so setting
+               one would do nothing at all. -->
+          <svg class="chat-top-activity-loader" id="activity-loader" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+          </svg>
+          <!-- The running tasks. It only exists while the loader spins, so
+               it starts hidden - same story as the loader above. -->
+          <span class="chat-top-activity-label" id="activity-label" hidden></span>
+          <!-- The tally of everything this chat has had: Lucide's
+               check-check with the number after it. It shows whenever a chat
+               is open - during work it sits behind the loader, after the
+               last task it is all that is left. -->
+          <span class="chat-top-activity-done" id="activity-done" hidden>
+            <svg class="chat-top-activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 7 17l-5-5"/>
+              <path d="m22 10-7.5 7.5L13 16"/>
+            </svg>
+            <span class="chat-top-activity-count" id="activity-count">0</span>
+          </span>
+        </button>
+        <!-- The floating activity menu the pill opens. It lists the
+             operations running right now, each with its own spinner, and a
+             row lets itself fade out when its job is done. With nothing
+             running it says so. The rows are written by the operation
+             counter; the pill's script is what opens and closes it. -->
+        <div class="activity-menu" id="activity-menu" role="region" aria-label="Assistant activity" hidden>
+          <section class="activity-section">
+            <p class="activity-heading" data-i18n="activity.active">Active</p>
+            <div class="activity-list" id="activity-active-list"></div>
+            <p class="activity-empty" id="activity-empty" data-i18n="activity.noActive">No activity</p>
+          </section>
+          <section class="activity-section">
+            <p class="activity-heading" data-i18n="activity.history">History</p>
+            <div class="activity-list" id="activity-history-list"></div>
+            <p class="activity-empty" id="activity-history-empty" data-i18n="activity.noHistory">No completed tasks yet.</p>
+          </section>
+        </div>
+      </header>
+      <main class="chat-wrap is-loading">
+    <div class="pull-new-chat" id="pull-new-chat" aria-hidden="true">
+      <svg viewBox="0 0 52 52" aria-hidden="true"><circle class="pull-ring-track" cx="26" cy="26" r="21"/><circle class="pull-ring-progress" cx="26" cy="26" r="21"/><path d="M26 17v18M18 27l8 8 8-8"/></svg>
+      <span data-i18n="pull.newChat">New chat</span>
+    </div>
+    <div class="chat-loading" id="chat-loading" aria-live="polite">
+      <span class="chat-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="20" cy="6"  r="3.2"/>
+          <circle cx="12" cy="12" r="2.8"/>
+          <circle cx="28" cy="12" r="2.8"/>
+          <circle cx="7"  cy="20" r="2.4"/>
+          <circle cx="33" cy="20" r="2.4"/>
+          <circle cx="20" cy="20" r="2.2"/>
+          <circle cx="20" cy="28" r="2"/>
+          <circle cx="20" cy="34" r="1.8"/>
+        </svg>
+      </span>
+      <strong data-i18n="loading.title">Loading your chat</strong>
+      <span data-i18n="loading.subtitle">Getting things ready</span>
+    </div>
+    <div class="chat-messages" id="chat-messages">
+      <div class="chat-empty" id="chat-empty">
+        <span class="chat-orbit" aria-hidden="true">
+          <span class="chat-orbit-scene">
+            <span class="chat-orbit-system" style="--angle: -18deg; --rx: 102px; --ry: 56px;">
+              <span class="chat-orbit-plane">
+                <span class="chat-orbit-mover" style="--dur: 30s; --phase: 0s; --size: 26px; offset-distance: 0%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .1s; --from-x: -128px; --from-y: 66px;"></span>
+                    </span>
+                  </span>
+                </span>
+                <span class="chat-orbit-mover" style="--dur: 30s; --phase: -8s; --size: 20px; offset-distance: 50%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .34s; --from-x: 104px; --from-y: -54px;"></span>
+                    </span>
+                  </span>
+                </span>
+              </span>
+            </span>
+            <span class="chat-orbit-system" style="--angle: 32deg; --rx: 90px; --ry: 48px;">
+              <span class="chat-orbit-plane">
+                <span class="chat-orbit-mover" style="--dur: 38s; --phase: -6s; --size: 22px; offset-distance: 16%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .2s; --from-x: -96px; --from-y: -78px;"></span>
+                    </span>
+                  </span>
+                </span>
+                <span class="chat-orbit-mover" style="--dur: 38s; --phase: -15s; --size: 18px; offset-distance: 66%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .52s; --from-x: 110px; --from-y: 62px;"></span>
+                    </span>
+                  </span>
+                </span>
+              </span>
+            </span>
+            <span class="chat-orbit-system" style="--angle: 82deg; --rx: 100px; --ry: 54px;">
+              <span class="chat-orbit-plane">
+                <span class="chat-orbit-mover" style="--dur: 34s; --phase: -8s; --size: 21px; offset-distance: 33%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .42s; --from-x: 92px; --from-y: 88px;"></span>
+                    </span>
+                  </span>
+                </span>
+                <span class="chat-orbit-mover" style="--dur: 34s; --phase: -17s; --size: 19px; offset-distance: 83%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .68s; --from-x: -108px; --from-y: -48px;"></span>
+                    </span>
+                  </span>
+                </span>
+              </span>
+            </span>
+            <span class="chat-orbit-system" style="--angle: 128deg; --rx: 76px; --ry: 40px;">
+              <span class="chat-orbit-plane">
+                <span class="chat-orbit-mover" style="--dur: 26s; --phase: -2s; --size: 19px; offset-distance: 12%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .3s; --from-x: 118px; --from-y: -70px;"></span>
+                    </span>
+                  </span>
+                </span>
+                <span class="chat-orbit-mover" style="--dur: 26s; --phase: -9s; --size: 16px; offset-distance: 62%;">
+                  <span class="chat-orbit-deflect">
+                    <span class="chat-orbit-depth">
+                      <span class="chat-orbit-dot" style="--in-delay: .8s; --from-x: -88px; --from-y: 84px;"></span>
+                    </span>
+                  </span>
+                </span>
+              </span>
+            </span>
+          </span>
+        </span>
+        <strong data-i18n="empty.title">Initium</strong>
+        <span data-i18n="empty.subtitle">Artificial General Intelligence</span>
+      </div>
+    </div>
+
+      </main>
+
+      <div class="chat-input-area" id="chat-input-area">
+        <!-- Band stack, top to bottom: caption, question dock, queue bar,
+             composer. positionScrollBtn() walks these in DOM order for the
+             topmost band that is actually up - the caption only counts while
+             .is-visible, so the pill drops into its slot once it fades.
+             Results stack under the caption, above the queue/composer seam. -->
+        <p class="chat-disclaimer" data-i18n="composer.disclaimer">AI can make mistakes.</p>
+        <div class="question-dock" id="question-dock"></div>
+
+        <div class="queue-bar" id="queue-bar" hidden>
+          <button class="queue-head" id="queue-toggle" type="button" aria-expanded="true" aria-controls="queue-list">
+            <span><span data-i18n="queue.queued">Queued</span> (<span id="queue-count">0</span>) — <span data-i18n="queue.waiting">waiting for reply</span></span>
+            <span class="queue-caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="queue-list" id="queue-list"></div>
+          <div class="queue-actions">
+            <button type="button" id="queue-edit" data-i18n="queue.edit">Edit</button>
+            <button type="button" id="queue-forget" data-i18n="queue.forget">Forget</button>
+          </div>
+        </div>
+
+        <form class="chat-form" id="chat-form">
+          <div class="chat-form-toolbar">
+            <div class="model-picker" id="model-picker">
+              <button type="button" class="model-picker-trigger" id="model-picker-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-actions-panel" aria-label="Open chat actions" title="Chat actions" data-i18n-aria-label="composer.actions" data-i18n-title="composer.actions">
+                <!-- stroke-width 2.2 in a 24 viewBox = 1.56px at the 17px the
+                     icon is drawn at, the same ink weight as the solid dots of
+                     the chat-send glyph next to it (1.5-2.7px). -->
+                <svg class="model-picker-plus" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+              </button>
+              <div class="model-picker-panel" id="model-picker-panel" role="listbox" hidden>
+                <div class="model-picker-group">
+                  <p class="model-picker-group-label">Cloud</p>
+                  <button class="model-picker-option is-selected" type="button" data-mode="cloud" role="option" aria-selected="true"><span class="model-picker-label">Initium Cloud</span></button>
+                </div>
+              </div>
+            </div>
+            <div class="model-picker computer-picker" id="computer-picker">
+              <div class="model-picker-panel" id="computer-picker-panel" role="listbox" hidden>
+                <button class="model-picker-option is-selected" type="button" data-computer-mode="none" role="option" aria-selected="true"><span class="model-picker-label">No computer</span></button>
+                <button class="model-picker-option" type="button" data-computer-mode="cloud" role="option" aria-selected="false"><span class="model-picker-label">Cloud computer</span></button>
+              </div>
+            </div>
+            <div class="chat-form-actions">
+              <button type="button" class="chat-mic" id="chat-mic" aria-label="Voice input" title="Voice input" data-i18n-aria-label="composer.voice" data-i18n-title="composer.voice" hidden>
+                <!-- stroke-width 2.2 in a 24 viewBox = 1.56px at the 17px the
+                     icon is drawn at, the same ink weight as the solid dots of
+                     the chat-send glyph next to it (1.5-2.7px). -->
+                <svg viewBox="0 0 24 24" fill="none">
+                  <rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2.2"/>
+                  <path d="M5 11a7 7 0 0014 0M12 18v3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                </svg>
+              </button>
+              <button type="submit" class="chat-send" aria-label="Send message" title="Send message" data-i18n-aria-label="composer.send" data-i18n-title="composer.send">
+                <svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="20" cy="6"  r="3.2"/>
+                  <circle cx="12" cy="12" r="2.8"/>
+                  <circle cx="28" cy="12" r="2.8"/>
+                  <circle cx="7"  cy="20" r="2.4"/>
+                  <circle cx="33" cy="20" r="2.4"/>
+                  <circle cx="20" cy="20" r="2.2"/>
+                  <circle cx="20" cy="28" r="2"/>
+                  <circle cx="20" cy="34" r="1.8"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="chat-form-top">
+            <textarea id="chat-input" rows="1" placeholder="Message Initium…" data-i18n-placeholder="composer.placeholder" autocomplete="off" aria-label="Message" data-i18n-aria-label="composer.messageLabel"></textarea>
+          </div>
+          <button type="button" class="chat-expand" id="chat-expand" aria-expanded="false" data-tooltip="Expand composer" data-i18n-title="composer.expand" data-i18n-tooltip="composer.expand">
+            <svg class="chat-expand-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4H20v5.5"/><path d="M20 4l-6.5 6.5"/><path d="M9.5 20H4v-5.5"/><path d="M4 20l6.5-6.5"/></svg>
+            <svg class="chat-expand-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 9.5h-5.5V4"/><path d="M14.5 9.5 20 4"/><path d="M4 14.5h5.5V20"/><path d="M9.5 14.5 4 20"/></svg>
+          </button>
+          <div class="chat-actions-panel" id="chat-actions-panel" role="menu" aria-label="Chat actions" hidden>
+            <div class="chat-actions-viewport">
+              <div class="chat-actions-track" id="chat-actions-track">
+                <button class="chat-action-card" id="chat-action-new" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                  <span class="chat-action-card-copy">
+                    <span class="chat-action-card-title" data-i18n="actions.newChat">New chat</span>
+                    <span class="chat-action-card-detail" data-i18n="actions.newChatDesc">Start a fresh chat</span>
+                  </span>
+                </button>
+                <button class="chat-action-card" id="chat-action-model" type="button" role="menuitem" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-picker-panel">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+                  <span class="chat-action-card-copy">
+                    <span class="chat-action-card-title" data-i18n="actions.selectModel">Select model</span>
+                    <span class="chat-action-card-detail chat-action-model-current" id="chat-action-model-label">Initium Cloud</span>
+                  </span>
+                </button>
+                <button class="chat-action-card" id="chat-action-rename" type="button" role="menuitem" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
+                  <span class="chat-action-card-copy">
+                    <span class="chat-action-card-title" data-i18n="actions.rename">Rename chat</span>
+                    <span class="chat-action-card-detail" id="chat-action-rename-detail" data-i18n="actions.openToRename">Open a chat to rename</span>
+                  </span>
+                </button>
+                <button class="chat-action-card" id="chat-action-delete" type="button" role="menuitem" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                  <span class="chat-action-card-copy">
+                    <span class="chat-action-card-title">Delete chat</span>
+                    <span class="chat-action-card-detail" id="chat-action-delete-detail">Open a chat to delete</span>
+                  </span>
+                </button>
+                <button class="chat-action-card" id="chat-action-settings" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h6M14 7h6M4 17h10M18 17h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
+                  <span class="chat-action-card-copy">
+                    <span class="chat-action-card-title">Open settings</span>
+                    <span class="chat-action-card-detail">Account preferences</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
+        <button class="scroll-bottom" id="scroll-bottom" type="button" hidden><span>Scroll to bottom</span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="confirm-modal-overlay" id="confirm-modal-overlay" hidden>
+    <div class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <h2 id="confirm-modal-title">Confirm</h2>
+      <div class="confirm-modal-message" id="confirm-modal-message"></div>
+      <div class="confirm-modal-actions">
+        <button class="btn btn-outline" id="confirm-modal-cancel" type="button">Cancel</button>
+        <button class="btn btn-outline confirm-modal-ok" id="confirm-modal-ok" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="account-notice-overlay" id="account-notice-overlay" hidden>
+    <div class="account-notice" role="dialog" aria-modal="true" aria-labelledby="account-notice-title" aria-describedby="account-notice-message">
+      <div class="account-notice-head">
+        <div class="account-notice-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 19 6v5.1c0 4.4-2.8 7.4-7 9.4-4.2-2-7-5-7-9.4V6l7-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.5 12.2 11.2 14l3.6-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h2 id="account-notice-title">Premium Ultra</h2>
+      </div>
+      <p id="account-notice-message">A higher account type is required to use Cloud computer.</p>
+      <div class="account-notice-actions">
+        <button class="btn btn-primary" id="account-notice-ok" type="button">Okay</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="settings-modal-overlay" id="settings-modal-overlay">
+    <div class="settings-modal" role="dialog" aria-labelledby="settings-modal-title">
+      <div class="settings-modal-head">
+        <h2 id="settings-modal-title" data-i18n="settings.title">Settings</h2>
+        <button class="settings-modal-close" id="settings-modal-close" type="button" aria-label="Close settings" title="Close settings" data-i18n-aria-label="settings.close" data-i18n-title="settings.close">
+          <svg viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="settings-identity">
+        <span class="settings-identity-avatar" id="settings-avatar">…</span>
+        <div class="settings-identity-text">
+          <p class="settings-identity-name" id="settings-username">Loading account</p>
+          <p class="settings-identity-label" id="settings-account-type">Standard basic</p>
+        </div>
+        <div class="settings-identity-photo">
+          <input id="profile-image-input" type="file" accept="image/png,image/jpeg,image/webp">
+          <div class="settings-profile-controls">
+            <button class="btn btn-outline" id="profile-image-upload" type="button">Upload photo</button>
+            <button class="btn btn-outline account-row-danger" id="profile-image-remove" type="button">Remove photo</button>
+          </div>
+          <span class="settings-profile-status" id="profile-image-status" aria-live="polite"></span>
+        </div>
+      </div>
+
+      <div class="settings-content" id="settings-content">
+        <aside class="settings-sidebar">
+          <label class="settings-search-wrap" for="settings-search">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <input id="settings-search" type="search" placeholder="Search settings" autocomplete="off">
+          </label>
+          <div class="settings-nav" role="navigation" aria-label="Settings categories">
+            <button type="button" class="settings-nav-item is-active" data-settings-target="general" data-i18n="nav.general">General</button>
+            <button type="button" class="settings-nav-item" data-settings-target="appearance" data-i18n="nav.appearance">Appearance</button>
+            <button type="button" class="settings-nav-item" data-settings-target="usage" data-i18n="nav.usage">Usage</button>
+            <button type="button" class="settings-nav-item" data-settings-target="status" data-i18n="nav.status">Service status</button>
+            <button type="button" class="settings-nav-item" data-settings-target="account" data-i18n="nav.account">Account</button>
+          </div>
+        </aside>
+
+        <div class="settings-main" id="settings-main">
+          <section class="settings-page-section" data-settings-section="general">
+            <h3 class="settings-section-title" data-i18n="nav.general">General</h3>
+            <div class="settings-modal-row">
+              <div class="settings-modal-row-text">
+                <h3 data-i18n="settings.language">Language</h3>
+                <p data-i18n="settings.languageDesc">Choose the language for the interface. Auto Detect falls back to English.</p>
+              </div>
+              <select class="settings-select" id="settings-language" aria-label="Language">
+                <option value="auto">Auto Detect</option>
+                <option value="en">English</option>
+                <option value="ro">Romanian</option>
+                <option value="hi">Hindi</option>
+              </select>
+            </div>
+          </section>
+
+          <section class="settings-page-section" data-settings-section="appearance" hidden>
+            <h3 class="settings-section-title" data-i18n="nav.appearance">Appearance</h3>
+            <div class="settings-modal-row">
+              <div class="settings-modal-row-text">
+                <h3 data-i18n="settings.theme">Theme</h3>
+                <p data-i18n="settings.themeDesc">Choose light or dark.</p>
+              </div>
+              <div class="theme-picker" id="theme-picker" role="group" aria-label="Theme">
+                <button class="theme-choice" type="button" data-theme-option="light" aria-pressed="true" data-i18n="settings.light">Light (Default)</button>
+                <button class="theme-choice" type="button" data-theme-option="dark" aria-pressed="false" data-i18n="settings.dark">Dark</button>
+              </div>
+            </div>
+            <div class="settings-modal-row">
+              <div class="settings-modal-row-text">
+                <h3 data-i18n="settings.style">Style</h3>
+                <p data-i18n="settings.styleDesc">Character treatment for your own messages.</p>
+              </div>
+              <div class="theme-picker" id="style-picker" role="group" aria-label="Style">
+                <button class="theme-choice" type="button" data-style-option="classic" aria-pressed="true" data-i18n="settings.classic">Classic (Default)</button>
+                <button class="theme-choice" type="button" data-style-option="minimal" aria-pressed="false" data-i18n="settings.minimal">Minimal</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-page-section" data-settings-section="usage" hidden>
+            <h3 class="settings-section-title" data-i18n="usage.title">Model usage</h3>
+            <p class="settings-section-copy" data-i18n="usage.desc">Estimated token totals from your conversations.</p>
+            <div class="settings-usage-wrap">
+              <table class="settings-usage-table">
+                <thead><tr><th data-i18n="usage.model">Model</th><th data-i18n="usage.input">Input tokens</th><th data-i18n="usage.output">Output tokens</th><th data-i18n="usage.total">Total</th></tr></thead>
+                <tbody id="settings-usage-body">
+                  <tr><th>Initium Cloud</th><td>—</td><td>—</td><td>Loading…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="settings-usage-updated" id="settings-usage-updated" aria-live="polite"></p>
+          </section>
+
+          <section class="settings-page-section" data-settings-section="status" hidden>
+            <h3 class="settings-section-title" data-i18n="status.title">Service status</h3>
+            <p class="settings-section-copy" data-i18n="status.desc">Live checks of the services this app depends on.</p>
+            <div class="settings-status" id="settings-status" aria-live="polite">
+              <div class="settings-status-banner state-loading" id="settings-status-banner">
+                <span class="settings-status-glyph" aria-hidden="true"></span>
+                <span class="settings-status-text">
+                  <span class="settings-status-title" data-i18n="status.overall">Overall status</span>
+                  <span class="settings-status-state" id="settings-status-banner-state">Checking…</span>
+                </span>
+              </div>
+              <div class="settings-status-rows" id="settings-status-rows" hidden>
+                <div class="settings-status-row" id="settings-status-row-database" data-state="loading">
+                  <span class="settings-status-glyph" aria-hidden="true"></span>
+                  <span class="settings-status-text">
+                    <span class="settings-status-title" data-i18n="status.database">Database</span>
+                    <span class="settings-status-state">Checking</span>
+                  </span>
+                </div>
+                <div class="settings-status-row" id="settings-status-row-model" data-state="loading">
+                  <span class="settings-status-glyph" aria-hidden="true"></span>
+                  <span class="settings-status-text">
+                    <span class="settings-status-title" data-i18n="status.model">Cloud model provider</span>
+                    <span class="settings-status-state">Checking</span>
+                  </span>
+                </div>
+              </div>
+              <div class="settings-status-foot">
+                <span id="settings-status-checked"></span>
+                <button class="btn btn-outline settings-status-refresh" id="settings-status-refresh" type="button" disabled data-i18n="status.checkAgain">Check again</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-page-section" data-settings-section="account" hidden>
+            <h3 class="settings-section-title" data-i18n="nav.account">Account</h3>
+            <div class="settings-modal-row">
+              <div class="settings-modal-row-text">
+                <h3 data-i18n="account.logout">Log out</h3>
+                <p data-i18n="account.logoutDesc">End your current session and return to the sign-in screen.</p>
+              </div>
+              <button class="btn btn-outline" id="settings-logout" type="button" title="Log out" data-i18n="account.logout">Log out</button>
+            </div>
+            <div class="settings-modal-row">
+              <div class="settings-modal-row-text">
+                <h3 data-i18n="account.deleteChats">Delete all chats</h3>
+                <p data-i18n="account.deleteChatsDesc">Remove every saved conversation from this account.</p>
+              </div>
+              <button class="btn btn-outline account-row-danger" id="settings-delete-all-chats" type="button" title="Delete all chats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span data-i18n="account.deleteChats">Delete all chats</span></button>
+            </div>
+            <div class="settings-modal-row">
+              <div class="settings-modal-row-text">
+                <h3 data-i18n="account.deleteAccount">Delete account</h3>
+                <p data-i18n="account.deleteAccountDesc">Permanently remove your account, every saved chat and your profile. This cannot be undone.</p>
+              </div>
+              <button class="btn btn-outline account-row-danger" id="settings-delete-account" type="button" title="Delete account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span data-i18n="account.deleteAccount">Delete account</span></button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- The details popup for one activity row. Every row in the activity menu
+       is a real decision - an answer, a generated title, a highlight pass,
+       follow-up suggestions or a retry - and clicking it opens this dialog
+       with the timestamps, token counts and the choice that was made. The
+       body is built by the activity script with text nodes, never with
+       innerHTML, because model output and user messages pass through it. -->
+  <div class="activity-detail-overlay" id="activity-detail" style="display: none" hidden>
+    <div class="activity-detail-card" role="dialog" aria-modal="true" aria-labelledby="activity-detail-title">
+      <div class="activity-detail-head">
+        <div class="activity-detail-heading">
+          <p class="activity-detail-kicker" id="activity-detail-kicker">Activity</p>
+          <h2 class="activity-detail-title" id="activity-detail-title">Details</h2>
+        </div>
+        <button class="activity-detail-close" id="activity-detail-close" type="button" aria-label="Close activity details">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="activity-detail-status-row">
+        <span class="activity-detail-status" id="activity-detail-status" data-status="success">Completed</span>
+        <span class="activity-detail-stamp" id="activity-detail-stamp"></span>
+      </div>
+      <div class="activity-detail-body" id="activity-detail-body"></div>
+    </div>
+  </div>
+
+  <div class="profile-crop-overlay" id="profile-crop-overlay" hidden>
+    <div class="profile-crop-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-crop-title">
+      <div class="profile-crop-head">
+        <div>
+          <h2 id="profile-crop-title">Adjust profile photo</h2>
+          <p>Drag to move the image. The circle shows what will be saved.</p>
+        </div>
+        <button class="settings-modal-close" id="profile-crop-close" type="button" aria-label="Discard photo adjustment">
+          <svg viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="profile-crop-canvas-wrap" id="profile-crop-drag-area">
+        <canvas id="profile-crop-canvas" width="512" height="512" aria-label="Circular profile photo preview"></canvas>
+      </div>
+      <div class="profile-crop-controls">
+        <label for="profile-crop-zoom">Zoom</label>
+        <input id="profile-crop-zoom" type="range" min="1" max="3" step="0.01" value="1">
+        <div class="profile-crop-rotate">
+          <button class="btn btn-outline" id="profile-crop-rotate-left" type="button" aria-label="Rotate left">↶</button>
+          <button class="btn btn-outline" id="profile-crop-rotate-right" type="button" aria-label="Rotate right">↷</button>
+        </div>
+      </div>
+      <div class="profile-crop-actions">
+        <button class="btn btn-outline" id="profile-crop-discard" type="button">Discard</button>
+        <button class="btn btn-primary" id="profile-crop-save" type="button">Save photo</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/scripts/syntax-highlight.js"></script>
+  <script src="/scripts/orbit-mark.js?v=20261128-14"></script>
+  <script src="/scripts/chat-app.js?v=20261128-25"></script>
+</body>
+</html>

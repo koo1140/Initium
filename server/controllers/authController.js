@@ -110,9 +110,21 @@ async function logout(req, res, next) {
   }
 }
 
-function me(req, res) {
+async function me(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Not authenticated.' });
-  res.json({ username: req.user.username, profileImage: req.user.profileImage || null, accountType: req.user.accountType || 'Standard basic' });
+  try {
+    const result = await db.execute({
+      sql: 'SELECT profile_image FROM users WHERE id = ?',
+      args: [req.user.id],
+    });
+    res.json({
+      username: req.user.username,
+      profileImage: (result.rows[0] && result.rows[0].profile_image) || null,
+      accountType: req.user.accountType || 'Standard basic',
+    });
+  } catch (error) {
+    next(error);
+  }
 }
 
 async function updateProfileImage(req, res, next) {

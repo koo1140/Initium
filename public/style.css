@@ -1,0 +1,537 @@
+html[data-theme="light"],
+html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
+
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  :root {
+    /* Neutral light surfaces are deliberately separated from white. */
+    --bg: #ECECEC;
+    --surface-raised: #F8F8F8;
+    --fg: #202020;
+    --fg-muted: #555555;
+    --nav-border: rgba(32,32,32,0.12);
+    --nav-link: #555555;
+    --btn-outline-border: rgba(32,32,32,0.16);
+    --btn-outline-border-strong: #707070;
+    --btn-outline-hover: rgba(32,32,32,0.06);
+    --outline-subtle: color-mix(in srgb, var(--fg) 12%, transparent);
+    /* ---------- Accent ----------
+       One orange, two tokens, chosen by what it sits on:
+         on an --on-accent fill   -> --accent       (buttons, badges)
+         directly on --bg         -> --accent-text  (links, icons, marks)
+       --accent is a FILL, never a colour you read on --bg: 3.1:1 there,
+       which is why --accent-text is a separate, darker value. Anything
+       orange that lands on --bg - including the decorative canvas fields and
+       the animated canvas fields use --accent-text; the wordmark has its own
+       theme-aware lift color. */
+    --accent: #FF5A1F;
+    --accent-hover: #F04E15;
+    --accent-text: #85491F;
+    --accent-text-hover: #63320F;
+    /* F1: colour that sits ON an accent fill. Picked from that fill's
+       luminance, so it does not flip with --fg. */
+    --on-accent: #FFFFFF;
+    /* How heavy a --accent-text mark is allowed to be. The hue never changes
+       with the theme; only the weight does, because --bg is ~15x brighter in
+       light than in dark and one alpha cannot read as "present" on both.
+       Both values land in the same ~2:1 decorative band - visible texture,
+       not content. */
+    --mark-alpha: 0.56;
+    --wordmark-lift: #D97706;
+    /* Footer wordmark dots at rest, deliberately short of --fg. */
+    --wordmark-rest: #111111;
+    --wordmark-fill: #141414;
+  }
+
+  html[data-theme="dark"] {
+    --bg: #141414;
+    --surface-raised: var(--bg);
+    --fg: #F3F1EC;
+    --outline-subtle: color-mix(in srgb, var(--fg) 10%, transparent);
+    /* lightened from #9A968C so muted text still clears 4.5:1 on the
+       lightened --chat-surface-hover (#333333) */
+    --fg-muted: #A5A199;
+    --nav-border: rgba(255,255,255,0.12);
+    --nav-link: #A5A199;
+    --btn-outline-border: rgba(255,255,255,0.18);
+    --btn-outline-border-strong: #828282;
+    --btn-outline-hover: rgba(255,255,255,0.08);
+    --accent: #FF5A1F;
+    --accent-hover: #FF7440;
+    --accent-text: #D99061;
+    --accent-text-hover: #F1B47F;
+    --on-accent: #FFFFFF;
+    --mark-alpha: 0.52;
+    --wordmark-lift: #E27F08;
+    --wordmark-rest: #6E6A60;
+    --wordmark-fill: #ECECEC;
+  }
+
+  /* ---------- Söhne ----------
+     A licensed typeface (Klim Type Foundry), so it is not on the CDN the
+     site loads its webfonts from: the browser is asked for the copy that
+     is installed on the machine and falls back to the site's own stack
+     when there is none. Nothing is fetched over the network, so a visitor
+     without the licence sees exactly what they saw before.
+
+     The commercial cuts are named after their weight in German - Leicht,
+     Kraeftig, Halbfett, Fett - and the file on disk is often spelled
+     without the umlaut, so both spellings are asked for. Drop the licensed
+     .woff2 files into /fonts and add the url() sources to these rules to
+     serve the face to everyone. */
+  /* The variable cut first: one face for the whole weight range, so the
+     weights really do land on the axis instead of being faked. */
+  @font-face {
+    font-family: 'Söhne';
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: local('Söhne Variable'), local('Söhne Var'), local('Söhne VF'), local('Soehne Variable');
+  }
+
+  @font-face {
+    font-family: 'Söhne';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: local('Söhne'), local('Söhne-Regular'), local('Soehne'), local('Söhne Buch');
+  }
+
+  @font-face {
+    font-family: 'Söhne';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: local('Söhne-Kräftig'), local('Söhne Kraeftig'), local('Söhne Medium'), local('Soehne-Kraeftig');
+  }
+
+  @font-face {
+    font-family: 'Söhne';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: local('Söhne-Halbfett'), local('Söhne Halbfett'), local('Söhne SemiBold'), local('Soehne-Halbfett');
+  }
+
+  @font-face {
+    font-family: 'Söhne';
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: local('Söhne-Fett'), local('Söhne Fett'), local('Söhne Bold'), local('Soehne-Fett');
+  }
+
+  body {
+    font-family: 'Mona Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: var(--fg);
+    background: var(--bg);
+    transition: background 0.25s ease, color 0.25s ease;
+  }
+
+  /* ---------- Buttons ---------- */
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    padding: 7px 24px;
+    border-radius: 24px;
+    font-size: 14.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    border: none;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: opacity 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  }
+
+  .btn-ghost {
+    background: transparent;
+    color: var(--fg);
+  }
+
+  .btn-ghost:hover {
+    opacity: 0.6;
+  }
+
+  .btn-outline {
+    background: transparent;
+    color: var(--fg);
+    border: 1px solid var(--outline-subtle);
+  }
+
+  .btn-outline:hover {
+    background: var(--btn-outline-hover);
+  }
+
+  .btn-primary {
+    background: var(--accent-text);
+    color: var(--bg);
+    padding-left: 20px;
+  }
+
+  .btn-primary:hover {
+    background: var(--accent-text-hover);
+    transform: none;
+  }
+
+  :where(a, button, input, [tabindex]):focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+  }
+
+  .btn-dot {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
+  /* ---------- Brand mark (shared, locked — do not vary per page) ---------- */
+
+  a.brand-mark {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    text-decoration: none !important;
+    /* Was an implicit 28px from its content. The logo art stays 22px - this
+       only grows the clickable area, and matches the 32px controls elsewhere. */
+    min-height: 32px !important;
+  }
+
+  a.brand-mark .brand-mark-dot {
+    width: 22px !important;
+    height: 22px !important;
+    flex-shrink: 0 !important;
+  }
+
+  a.brand-mark .brand-mark-dot circle {
+    fill: var(--fg) !important;
+  }
+
+  a.brand-mark .brand-mark-word {
+    font-family: "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
+    /* Was rgba(255,255,255,0.88), which rendered the wordmark white-on-white
+       in light - invisible on every non-chat page. Track --fg instead,
+       like the dot beside it does. */
+    color: var(--fg) !important;
+    opacity: 1 !important;
+    white-space: nowrap !important;
+  }
+
+  /* ---------- Site typography ----------
+     Opt-in, keyed off body.page-ui: every page carries that class EXCEPT
+     chat.html. Those pages run the platform UI stack at weight 300 with a
+     16/26 body measure; chat keeps the Mona Sans / Poppins stack declared
+     on body above, because its whole layout is tuned to a dense scale of
+     10-15px labels that 16/300/26 would push apart.
+
+     Running text - nav, buttons, paragraphs, FAQ answers, footer - moves to
+     16 / 300 / 26. Display headings keep the sizes their own page CSS gives
+     them and take only the family and the lighter weight, with their
+     proportional line-height left in place so their boxes do not collapse.
+
+     Specificity note: every page links this file BEFORE its own <style>
+     block, so a tie on specificity loses to the page. Each rule below
+     therefore carries two classes (.page-ui .page-class) to stay ahead of
+     the single-class page rules it overrides. */
+
+  .page-ui {
+    --ui-font: 'Mona Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --display-font: 'Bricolage Grotesque', 'Mona Sans', sans-serif;
+    --ui-size: 16px;
+    --ui-weight: 300;
+    --ui-leading: 26px;
+    font-family: var(--ui-font);
+    font-size: var(--ui-size);
+    font-weight: var(--ui-weight);
+    line-height: var(--ui-leading);
+    letter-spacing: normal;
+  }
+
+  /* One family across the page, including the buttons and form controls
+     that would otherwise fall back to the UA's own font. :where() holds
+     this at zero specificity, so a page's own size and weight rules still
+     win wherever it sets one. */
+  .page-ui :where(a, button, input, select, textarea, label, h1, h2, h3,
+                  h4, h5, p, span, li, small) {
+    font-family: var(--ui-font);
+    font-weight: var(--ui-weight);
+  }
+
+  .page-ui :where(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--display-font);
+  }
+
+  /* ---------- running text: 16 / 300 / 26 ---------- */
+
+  .page-ui .nav-links a,
+  .page-ui .nav-dropdown-trigger,
+  .page-ui .dropdown-links a,
+  .page-ui .dropdown-col-label,
+  .page-ui .btn,
+  .page-ui .tagline,
+  .page-ui .works-copy,
+  .page-ui .works-tagline,
+  .page-ui .works-btn,
+  .page-ui .faq-copy,
+  .page-ui .faq-answer p,
+  .page-ui .footer-copy,
+  .page-ui .footer-links a,
+  .page-ui .cookie-banner-text,
+  .page-ui .footer-settings,
+  /* 404 */
+  .page-ui .error-message,
+  /* privacy + terms */
+  .page-ui .legal-meta,
+  .page-ui .legal-section-body p,
+  /* brand */
+  .page-ui .brand-hero p,
+  .page-ui .brand-photo-caption,
+  .page-ui .wordmark-band-label,
+  .page-ui .type-label,
+  .page-ui .type-body-sample,
+  .page-ui .color-band-name,
+  .page-ui .guidelines-card,
+  /* login + register */
+  .page-ui .auth-sub,
+  .page-ui .auth-field label,
+  .page-ui .auth-field input,
+  .page-ui .auth-terms,
+  .page-ui .auth-error,
+  .page-ui .auth-footer,
+  .page-ui .auth-visual-copy p {
+    font-size: var(--ui-size);
+    font-weight: var(--ui-weight);
+    line-height: var(--ui-leading);
+    letter-spacing: normal;
+  }
+
+  /* Controls are 16px but keep a tighter leading: at 26px the pills would
+     grow by roughly 9px and lift the whole nav with them. */
+  .page-ui .btn,
+  .page-ui .auth-field input {
+    line-height: 1.2;
+  }
+
+  .auth-password-control {
+    position: relative;
+    width: 100%;
+  }
+
+  .auth-password-control input {
+    width: 100%;
+    padding-right: 68px;
+  }
+
+  .auth-password-toggle {
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  .auth-password-toggle:hover {
+    color: var(--fg);
+  }
+
+  .auth-password-toggle svg { display: block; width: 20px; height: 20px; }
+
+  .auth-submit { min-height: 46px; }
+
+  .auth-password-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+
+  /* ---------- headings: size kept, weight lightened ----------
+     Split by size. The display-scale headings (the legal and brand H1s, the
+     404 code, the wordmark band) can carry 300 - there is enough mass in the
+     size to hold it. Anything at section scale or below keeps 400, because a
+     19px heading at 300 reads as an accident rather than a choice. */
+
+  .page-ui .works-heading,
+  .page-ui .brand-hero h1,
+  .page-ui .legal-hero h1,
+  .page-ui .error-code,
+  .page-ui .mark-big,
+  .page-ui .type-display,
+  .page-ui .harness-word {
+    font-weight: 300;
+  }
+
+  .page-ui .faq-heading,
+  .page-ui .section-head h2,
+  .page-ui .color-band-label,
+  .page-ui .legal-section-body h2,
+  .page-ui .guidelines-card h3,
+  .page-ui .auth-card h1,
+  /* Sits on a photo, so it stays one step darker than the other
+     display-scale headings rather than thinning out over the image. */
+  .page-ui .auth-visual-copy h2 {
+    font-weight: 400;
+  }
+
+  .page-ui .hero-right h1 {
+    font-size: 24px;
+    font-weight: 300;
+  }
+
+  .page-ui .works-heading,
+  .page-ui .faq-heading,
+  .page-ui .brand-hero h1,
+  .page-ui .legal-hero h1,
+  .page-ui .auth-card h1,
+  .page-ui .harness-word {
+    font-family: 'Bricolage Grotesque', 'Mona Sans', sans-serif;
+  }
+
+  body.page-ui:not(.page-chat) a[href]:not(.btn):not(.brand-mark):not(.footer-links a):not(.nav-links a):not(.dropdown-links a):not(.download-btn):not(.works-btn) {
+    color: var(--accent-text);
+    transition: color 0.18s ease, opacity 0.18s ease;
+  }
+
+  body.page-ui:not(.page-chat) a[href]:not(.btn):not(.brand-mark):not(.footer-links a):not(.nav-links a):not(.dropdown-links a):not(.download-btn):not(.works-btn):hover {
+    color: var(--accent-text-hover);
+  }
+
+  body.page-ui:not(.page-chat) .mobile-menu-group a[href] {
+    color: var(--accent-text);
+  }
+
+  body.page-ui:not(.page-chat) .mobile-menu-group a[href]:hover {
+    color: var(--accent-text-hover);
+  }
+
+  .page-ui nav .nav-dropdown-trigger,
+  .page-ui nav .nav-links a { color: var(--nav-link); }
+
+  .page-ui nav .nav-dropdown-trigger:hover,
+  .page-ui nav .nav-links a:hover { color: var(--fg); }
+
+  .page-ui .btn-outline { padding-left: 20px; padding-right: 20px; }
+
+  .page-ui .btn,
+  .page-ui .faq-question,
+  .page-ui .nav-dropdown-trigger,
+  .page-ui .nav-links a,
+  .page-ui .mobile-menu-group a,
+  .page-ui .works-btn,
+  .page-ui .footer-cookie-open,
+  .page-ui .cookie-modal-close {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .page-ui .btn:active,
+  .page-ui .footer-cookie-open:active,
+  .page-ui .cookie-modal-close:active,
+  .page-ui .faq-question:active { transform: scale(0.98); }
+
+  .page-ui input:-webkit-autofill,
+  .page-ui input:-webkit-autofill:hover,
+  .page-ui input:-webkit-autofill:focus,
+  .page-ui textarea:-webkit-autofill,
+  .page-ui select:-webkit-autofill {
+    -webkit-text-fill-color: var(--fg) !important;
+    caret-color: var(--fg);
+    -webkit-box-shadow: 0 0 0 1000px var(--bg) inset !important;
+    box-shadow: 0 0 0 1000px var(--bg) inset !important;
+    transition: background-color 99999s ease-out 0s;
+  }
+
+  .cookie-modal {
+    border-color: var(--outline-subtle);
+    box-shadow: 0 20px 56px rgba(0,0,0,0.16);
+  }
+
+  .cookie-modal .cookie-row {
+    margin: 10px 0 0;
+    padding: 16px 18px;
+    align-items: center;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 14px;
+    background: var(--bg);
+  }
+
+  .cookie-modal .cookie-row:first-of-type { margin-top: 18px; }
+  .cookie-modal .cookie-row-text h3 { font-weight: 600; }
+  .cookie-modal-actions { justify-content: flex-end; }
+
+  /* The FAQ question is the heading of its own row, so it keeps one step
+     of weight above body copy; the mobile menu is display type at 24-28px
+     and reads the same way. */
+  .page-ui .faq-question,
+  .page-ui .mobile-menu > a,
+  .page-ui .mobile-menu-group a,
+  .page-ui .mobile-menu-heading {
+    font-weight: 400;
+  }
+
+  /* The Products / Us panels use the larger link size as their display
+     treatment, so it stays - only the weight comes down to match. */
+  .page-ui .dropdown-links.large a {
+    font-size: 20px;
+    font-weight: 300;
+  }
+
+  /* ---------- Page chat ----------
+     chat.html carries page-ui as well, so the app picks up the platform
+     stack everywhere the other pages do.
+
+     What it does NOT pick up is the weight and the leading. This page is a
+     100dvh, overflow:hidden app shell: a dense scale of 10-15px labels
+     sitting in fixed-height rows. 300 across all of it, at 26px leading,
+     costs legibility at those sizes and stretches the chrome - and a shell
+     that cannot scroll has nowhere to put the extra height. So the base is
+     held at 400 / normal and the 16/26 measure is spent on the one thing
+     here that is actually read as prose: the messages. */
+
+  body.page-ui.page-chat {
+    font-weight: 400;
+    line-height: normal;
+  }
+
+  .page-ui .chat-bubble,
+  .page-ui .chat-empty,
+  .page-ui .history-empty {
+    font-size: var(--ui-size);
+    font-weight: var(--ui-weight);
+    line-height: var(--ui-leading);
+  }
+
+  /* Markdown headings and table headers inside an assistant message keep
+     their em sizes; the 650 they were set at drops to 400 so they still
+     read as headings against 300 body copy. */
+  .page-ui .chat-bubble.bot .md-h1,
+  .page-ui .chat-bubble.bot .md-h2,
+  .page-ui .chat-bubble.bot .md-h3,
+  .page-ui .chat-bubble.bot .md-h4,
+  .page-ui .chat-bubble.bot .md-h5,
+  .page-ui .chat-bubble.bot .md-h6,
+  .page-ui .chat-bubble.bot .md-table th,
+  .page-ui .chat-loading strong {
+    font-weight: 400;
+  }

@@ -1,23 +1,5 @@
-const fs = require('fs');
-const path = require('path');
 const express = require('express');
 const { getCloudStatus, STATUS } = require('../services/healthStatus');
-
-const ROOT_DIR = path.join(__dirname, '..', '..');
-
-// Initium Local's runtime (WebLLM + WASM) is served from node_modules so
-// in-browser inference has no external dependency; a broken install simply
-// takes the local runtime's file serving down, not the server. The directory
-// can be overridden for tests via WEB_LLM_LIB_DIR; production keeps the
-// default path.
-function localRuntimeAvailable() {
-  const libDir = process.env.WEB_LLM_LIB_DIR || path.join(ROOT_DIR, 'node_modules', '@mlc-ai', 'web-llm', 'lib');
-  try {
-    return fs.existsSync(libDir);
-  } catch {
-    return false;
-  }
-}
 
 const router = express.Router();
 
@@ -48,7 +30,6 @@ router.get('/', async (req, res) => {
       // Derived from the checked state, not from configuration alone: a
       // configured-but-unreachable provider is not reported as operational.
       cloudChat: status.components.some((component) => component.id === 'model' && component.status === STATUS.OPERATIONAL),
-      localRuntime: localRuntimeAvailable(),
     },
     status,
   });

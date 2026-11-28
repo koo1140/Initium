@@ -1,0 +1,4972 @@
+:root {
+    --assistant-text-color: color-mix(in srgb, var(--fg) 92%, var(--accent));
+    /* ---------- The chat's typeface ----------
+       Söhne for the chat: the messages, the sidebar, the settings and the
+       popups that float over them. It is a licensed face, so it is asked
+       for on the machine it is installed on (see the @font-face rules in
+       style.css) and the site's own stack stands behind it - a visitor
+       without the licence sees Mona Sans, exactly as before. */
+    --chat-font: 'Söhne', 'Söhne-Regular', 'Mona Sans', 'Poppins', -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    /* ---------- Highlight (the ==...== passages) ----------
+       Deliberately NOT derived from --accent any more. The brand orange is
+       a saturated FILL, and a saturated fill behind running text vibrates
+       against the glyphs: the harder the passage is to read, the more the
+       mark competes with the words instead of helping them. The highlight
+       is now its own low-saturation yellow - closer to a highlighter on
+       paper than to the brand orange.
+       .md-hl paints that tint as a BAR UNDER the passage, not as a fill
+       behind the words: the passage stays on the plain surface and the
+       mark sits below it, so the text never has to be read through its
+       own background. ::selection reuses the tint at full strength, with
+       --fg as the selected text colour (near-black on the light tint,
+       near-white on the dark one). */
+    --highlight-color: #FFE39A;
+    --chat-main-surface: #D6D6D6;
+    --chat-surface: color-mix(in srgb, var(--bg) 94%, #000);
+    /* Light controls sit on a neutral gray page; hover and selection use
+       darker neutral steps instead of orange-tinted fills. */
+    --chat-surface-hover: color-mix(in srgb, var(--bg) 90%, #000);
+    --chat-surface-selected: color-mix(in srgb, var(--fg) 8%, var(--chat-sidebar-surface));
+    --chat-popover-surface: var(--chat-main-surface);
+    --chat-sidebar-surface: color-mix(in srgb, var(--fg) 8%, var(--bg));
+    /* Rows stay close to the rail at rest and deepen on hover. */
+    --chat-row-surface: color-mix(in srgb, var(--fg) 2%, var(--chat-sidebar-surface));
+    --chat-row-surface-hover: color-mix(in srgb, var(--fg) 5%, var(--chat-sidebar-surface));
+    --chat-account-surface: color-mix(in srgb, var(--fg) 3%, var(--chat-sidebar-surface));
+    --chat-account-surface-hover: color-mix(in srgb, var(--fg) 7%, var(--chat-sidebar-surface));
+    --chat-new-button-soft: color-mix(in srgb, var(--fg) 3%, var(--chat-sidebar-surface));
+    --chat-accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+    /* Idle fill for .chat-send once the composer has a draft. */
+    --chat-accent-strong: color-mix(in srgb, var(--accent) 46%, var(--bg));
+    /* Hover fill for .chat-send when the composer is EMPTY. Deliberately
+       dimmer than the draft hover fill below: hovering an empty composer is a
+       transient preview, having text is a stronger commitment, so the two
+       hover states must not read the same. Sits between transparent and the
+       46% draft tint, giving the four states a monotone ladder:
+       0% -> 30% -> 46% -> full accent. Icon stays var(--fg), which is
+       near-black on this light tint and near-white on the dark-theme
+       equivalent - ~12.6:1 and ~10.5:1 respectively. */
+    --chat-accent-hover-dim: color-mix(in srgb, var(--accent) 30%, var(--bg));
+    /* Hover fill for .chat-send when the composer HAS a draft. NOT a 56%-accent
+       tint any more: 46% -> 56% is a ~10% shift on a 32px circle and reads as
+       nothing, which is why hover looked dead once there was text. */
+    --chat-accent-strong-hover: var(--accent-hover);
+    /* Icon colour for .chat-send when it sits on the full accent fill (the
+       draft hover state only). Must NOT be var(--fg): that is near-black in
+       light theme but near-white in dark, where it lands at ~2.4:1 on the
+       accent hover fill #FF7440 and fails WCAG 1.4.11 (3:1 for non-text UI).
+       A fixed near-black clears it in both themes - ~5.0:1 on light #F04E15,
+       ~6.7:1 on dark #FF7440. Deliberately not --chat-on-accent, which is
+       the white-on-accent token for filled text buttons and is worse here. */
+    --chat-send-on-accent: #1A1815;
+    /* Composer and user bubbles sit one neutral step below the chat canvas. */
+    --chat-input-surface: color-mix(in srgb, var(--chat-main-surface) 94%, #000);
+    --chat-input-focus-surface: color-mix(in srgb, var(--fg) 5%, var(--chat-input-surface));
+    /* Raised chat surfaces share the theme's subtle outline token. */
+    --chat-new-button: color-mix(in srgb, var(--fg) 8%, var(--chat-sidebar-surface));
+    --chat-new-button-hover: color-mix(in srgb, var(--fg) 12%, var(--chat-sidebar-surface));
+    --chat-avatar-surface: color-mix(in srgb, var(--fg) 90%, var(--bg));
+    /* Dark enough to stay legible on the deeper light-theme surfaces. */
+    --chat-danger: #8F2923;
+    /* Positive actions read green so they do not look destructive. */
+    --chat-success: #1F7A4D;
+    --chat-danger-surface: color-mix(in srgb, var(--chat-danger) 16%, transparent);
+    /* Subtle row/column hover marks with a stronger mark at their crossing. */
+    --table-band-hover: color-mix(in srgb, var(--fg) 4%, transparent);
+    --table-cell-hover: color-mix(in srgb, var(--fg) 14%, transparent);
+    --chat-backdrop: rgba(0, 0, 0, .44);
+    /* F1: explicit per theme. Never var(--fg): --fg flips with the theme but
+       a label ON an accent fill must not. Value is chosen from the
+       luminance of --accent / --accent-hover. */
+    --chat-on-accent: #FFFFFF;
+    /* The user bubble shares the composer's theme-aware outline.
+       The accent-derived ring this replaced was a fixed colour, so it had
+       to be re-declared for each theme to stay put. One declaration here
+       now covers both.
+       CAVEAT: chat.html JS can still setProperty('--user-bubble-border-color')
+       with a colour a user picked before the picker was removed, and an
+       inline style beats every stylesheet rule - so that stored choice
+       still wins over the token below. */
+    --user-bubble-border-color: var(--outline-subtle);
+    --chat-shadow-menu: 0 10px 28px rgba(0, 0, 0, .16);
+    --chat-shadow-dialog: 0 24px 64px rgba(0, 0, 0, .28);
+    /* ---------- Sidebar footer geometry ----------
+       The footer is an OVERLAY pinned to the bottom of the sidebar, not the
+       last row of its flex column: it fades the scrolling history list out
+       under itself. These numbers are shared by the foot, its fade gradient
+       and the history list's bottom padding (so the last row can still
+       scroll clear of the buttons) - change one, the rest follow.
+
+       --chat-foot-row-h is the height of the foot's content row - the
+       account card. It is what the history list's bottom padding has to
+       clear, so it cannot be the same number as the pfp's height.
+
+       --chat-foot-avatar-h is the pfp's size, and --chat-foot-pad-b the
+       clear space UNDER the row: the foot is pinned to the bottom of the
+       sidebar, so padding the bottom pushes the row up off the edge and
+       makes the whole band taller. */
+    --chat-foot-fade-h: 36px;
+    --chat-foot-avatar-h: 36px;
+    --chat-foot-row-h: 56px;
+    --chat-foot-pad-b: 12px;
+  }
+
+  html[data-theme="dark"] {
+    --chat-main-surface: var(--bg);
+    /* The sidebar band: dark paints it with the page, as always. The row
+       and account tokens above mix over it, which lands them back on
+       --bg - i.e. exactly where this theme had them before the ladder. */
+    --chat-sidebar-surface: var(--bg);
+    --chat-popover-surface: var(--bg);
+    --chat-surface: color-mix(in srgb, var(--bg) 96%, #fff);
+    --chat-surface-selected: color-mix(in srgb, var(--accent) 11%, var(--bg));
+    --chat-new-button-soft: color-mix(in srgb, var(--accent) 14%, var(--chat-sidebar-surface));
+    --chat-new-button: color-mix(in srgb, var(--accent) 34%, var(--bg));
+    --chat-new-button-hover: color-mix(in srgb, var(--accent) 46%, var(--bg));
+    /* Tune the hovered cell separately from the lighter row/column bands. */
+    --table-cell-hover: color-mix(in srgb, var(--fg) 12%, transparent);
+    /* The dark card keeps the recipes the base rule wore before it was
+       re-anchored to the light theme's white lift: mixing toward --fg is a
+       RAISE here (fg is near-white on #141414), so dark cards still step up
+       from the charcoal by the same amounts they always did. */
+    --chat-input-surface: color-mix(in srgb, var(--bg) 94%, var(--fg));
+    --chat-input-focus-surface: color-mix(in srgb, var(--bg) 90%, var(--fg));
+    /* F6: was 90% (=#2B2B2B, only 1.31:1 off the #141414 menu background, so
+       hover was nearly invisible). 87% gives #333333 = 1.45:1. */
+    --chat-surface-hover: color-mix(in srgb, var(--bg) 87%, #fff);
+    /* The highlight yellow, pulled down into the dark theme's range: a
+       muted amber rather than a lit-up one, so light text on it keeps its
+       contrast instead of glowing. It is a per-theme value because the
+       tint itself changes - the bar under a ==highlighted== passage and
+       the selection fill both wear it. */
+    --highlight-color: #5A491C;
+    --chat-danger: #e5746b;
+    /* Dark counterpart of --chat-success: lifted for the #141414 modal
+       background - 9.1:1. */
+    --chat-success: #5FC98C;
+    --chat-on-accent: #FFFFFF;
+    --chat-backdrop: rgba(0, 0, 0, .66);
+    --chat-shadow-menu: 0 10px 28px rgba(0, 0, 0, .42);
+    --chat-shadow-dialog: 0 24px 64px rgba(0, 0, 0, .58);
+  }
+  /* The shared outline token follows the foreground color in each theme. */
+  html[data-theme="light"] {
+    --chat-on-accent: #FFFFFF;
+    --assistant-text-color: var(--fg);
+  }
+
+  /* ---------- Chat-specific navigation controls ---------- */
+  nav {
+    min-height: 0;
+  }
+  nav .nav-dot {
+    width: 16px;
+    height: 16px;
+  }
+  nav .nav-wordmark {
+    font-size: 13px;
+  }
+  nav .nav-links {
+    gap: 20px;
+  }
+  nav .nav-links a,
+  nav .nav-dropdown-trigger {
+    font-size: 13px;
+  }
+  nav .nav-dropdown-panel {
+    padding: 20px 24px;
+  }
+  nav .dropdown-links.large a {
+    font-size: 20px;
+  }
+  nav .btn {
+    padding: 8px 16px;
+    font-size: 13px;
+  }
+  /* ---------- Brand application (from brand.html) ----------
+     Brand colors: Accent #FF5A1F, Hover #F04E15, Light #F3F1EC,
+     Dark #0A0A0A, Muted #6B6A63. Poppins + dot-mark language. */
+  /* Selection wears the highlight yellow, not the brand orange. The old
+     fill was solid #FF5A1F with --bg text on it: white on that orange is
+     3.1:1, so the very text you were trying to copy was the hardest to
+     read. The yellow is the same family as the ==...== passage highlight,
+     at full strength, with --fg as the selected text colour - near-black
+     on the light tint, near-white on the dark one. */
+  ::selection {
+    background: var(--highlight-color);
+    color: var(--fg);
+  }
+
+  /* ---------- Very simple chat layout ---------- */
+  html {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+  }
+
+  body {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .chat-shell {
+    display: flex;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .chat-main {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: var(--chat-main-surface);
+  }
+
+  .chat-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    /* Let long replies and code breathe on a desktop while keeping a
+       comfortable reading measure inside each message bubble. */
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 32px 20px 48px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 16px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  /* The pill's outline uses the same theme-aware hairline as the composer.
+     The old --btn-outline-border-strong
+     was a hard #767676/#828282 ring; the pill already carries a shadow and a
+     surface of its own, so a seam is all it needs to read as raised.
+
+     ONE rule covers all three pills: the right-hand one, the mode pill and
+     the left-hand one all carry .chat-top-actions (the mode pill as
+     .chat-top-actions.chat-top-activity, the left one as
+     .chat-top-actions.chat-top-left), so they all take this outline from
+     here instead of each declaring its own. */
+  .chat-top-actions {
+    position: absolute;
+    z-index: 25;
+    top: 14px;
+    right: 18px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 999px;
+    background: var(--chat-top-control);
+    box-shadow: var(--chat-shadow-menu);
+    transition: background 0.15s ease;
+  }
+
+  .chat-corner-pill {
+    will-change: left, top, transform;
+    user-select: none;
+    transition: background 0.15s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+  }
+
+  .chat-main.is-settings-open .chat-corner-pill {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .chat-corner-pill {
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .chat-corner-pill.is-pill-dragging {
+    z-index: 900;
+    cursor: grabbing;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+  }
+
+  .chat-corner-pill.is-pill-snapping {
+    z-index: 900;
+  }
+
+  .chat-top-actions:has(.is-open) { z-index: 1000; }
+
+  /* Left-hand pill mirroring .chat-top-actions: holds the sidebar toggle
+     plus the current chat title. */
+  .chat-top-left {
+    left: 16px;
+    right: auto;
+    /* The pill never grows with the title. It stays a compact strip and a
+       long title scrolls inside it instead of stretching the pill across
+       the screen. The 420px used to keep only the right-hand pill clear; the
+       mode pill has since joined that side, so the title must also stop
+       before it.
+       170px = 16 (this pill's left offset) + ~112 (mode pill, at its widest
+       - the working state, "[loader] 128 Tasks" plus its padding) + 18
+       (its right offset) + 20 (gutter) - at 1024px that lands the title's
+       edge at 870 and the mode pill's at 890. */
+    max-width: min(420px, calc(100% - 170px));
+  }
+  .chat-top-left .chat-top-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    /* Match the right pill: a title inside the pill is a label, not
+       selectable text - keep the cursor uniform across both pills. */
+    cursor: default;
+    user-select: none;
+    padding: 0 8px 0 3px;
+    /* Static label: exactly one line that grows sideways as far as the
+       pill allows. A longer string is never shortened with an ellipsis -
+       it overflows this box, which then scrolls sideways (wheel, trackpad,
+       a touch swipe or by dragging the text) so the whole title stays
+       readable. The title never expands and has no hover or click state of
+       its own. */
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    /* Pan both ways: a touch swipe here scrolls the title sideways, and a
+       vertical one still scrolls the chat, the way the rest of the bar does. */
+    touch-action: pan-x pan-y;
+    /* Keep the page from scrolling along with the title. */
+    overscroll-behavior-x: contain;
+    /* Never "…": the text overflows and scrolls, it is not truncated. */
+    text-overflow: clip;
+    white-space: nowrap;
+  }
+  .chat-top-left .chat-top-title::-webkit-scrollbar { display: none; }
+  /* No chat loaded means no title at all: the label is not shown in some
+     placeholder form, it is left out. The box collapses with it, so the
+     pill does not carry an empty gap next to the sidebar toggle. */
+  .chat-top-left .chat-top-title:empty { display: none; }
+  /* A title that really overflows can be grabbed and dragged sideways. */
+  .chat-top-left .chat-top-title.is-scrollable { cursor: grab; }
+  .chat-top-left .chat-top-title.is-scrollable.is-dragging { cursor: grabbing; }
+
+  /* Keep the sidebar toggle visible inside the pill at all times. */
+  .chat-top-left .sidebar-toggle-mobile {
+    display: inline-flex;
+  }
+
+  .chat-top-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 27px;
+    height: 27px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    transition: background .16s ease, color .16s ease;
+  }
+
+  .chat-top-action:hover,
+  .chat-top-action[aria-expanded="true"] { background: var(--chat-surface-hover); color: var(--fg); }
+  .chat-top-action svg { width: 18px; height: 18px; }
+
+  /* Mode pill, the header's right-hand control. Same chrome as the left pill
+     by inheritance - surface, border, radius, shadow and the hover fill all
+     come from .chat-top-actions - so it reads as part of the row instead of
+     the one control shouting over it. Only the label is new: a 13px/600 word
+     where the sibling carries an 18px icon.
+
+     Mid-sized on purpose: 39px tall, the same box the sibling pill measures
+     (5px padding + 27px icon control + 2px border = 39), so the two sit on
+     one optical row. Taller and it outweighs the chat title; shorter and the
+     label stops breathing inside the pill.
+
+     Nothing to release here: the base .chat-top-actions already anchors it
+     top:14 / right:18. Dropping the old left:50% + translateX(-50%) pair -
+     and with it the offsets those rules needed - is the whole of the move to
+     the right. */
+  .chat-top-activity {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* The loader sits in front of the label while the assistant works, so
+       the pill needs a gap of its own to keep the two apart. */
+    gap: 7px;
+    height: 39px;
+    padding: 0 17px;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.12s ease;
+    /* The label is a button, not prose: a double click on it must not
+       paint a selection across the header. Same treatment as the title
+       inside the left pill. */
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* The loader (Lucide's loader-circle) only exists while the assistant is
+     working - the operation counter puts it on screen and takes it away
+     again the moment the last operation finishes. It is hidden with the
+     hidden attribute, which is also why the rule below exists: an SVG
+     element has no .hidden property, so the attribute is the only thing
+     that can hide it. */
+  .chat-top-activity-loader {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    color: var(--fg-muted);
+    animation: chat-top-activity-spin 0.9s linear infinite;
+  }
+
+  /* The check-check icon (Lucide) sits with the number of operations the
+     chat has had. The two travel together, so they are wrapped in a box
+     of their own with a gap of their own - the pill's own gap is for the
+     pieces of the label. */
+  .chat-top-activity-done {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .chat-top-activity-check {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    color: var(--fg-muted);
+  }
+
+  /* The count of finished operations. Tabular figures, so the number does
+     not shuffle sideways while it ticks up. */
+  .chat-top-activity-count {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The pill itself, the tasks label and the tally all hide with the
+     hidden attribute, and not by the browser's rule for it alone: toggles
+     and the label set display below, and that would beat the browser's
+     own [hidden] handling whenever it is meant to be gone. */
+  .chat-top-activity[hidden],
+  .chat-top-activity-loader[hidden],
+  .chat-top-activity-label[hidden],
+  .chat-top-activity-done[hidden] { display: none; }
+
+  @keyframes chat-top-activity-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  /* Reduced motion: the loader and the menu rows still show that work is
+     happening, they just stop spinning, and the menu appears and lets its
+     rows go without the drift. */
+  @media (prefers-reduced-motion: reduce) {
+    .chat-top-activity-loader { animation: none; }
+    .activity-spin { animation: none; }
+    .activity-menu { animation: none; }
+    .activity-item { transition: none; }
+  }
+
+  /* Exactly the sibling pill's hover: the surface darkens while the label
+     stays muted. */
+  .chat-top-activity:hover {
+    background: var(--chat-surface-hover);
+    color: var(--fg-muted);
+  }
+
+  .chat-top-activity:active {
+    transform: scale(0.97);
+  }
+
+  /* Same open-state fill the other header triggers carry (the model picker,
+     the history pills): a pill holding an open panel stays lit. */
+  .chat-top-activity[aria-expanded="true"] {
+    background: var(--chat-surface-hover);
+    color: var(--fg);
+  }
+
+  /* The floating activity menu the pill opens. It anchors itself to the
+     same box the pills use - directly under the mode pill - and floats
+     over the chat below like the model picker does on the other side of
+     the header. */
+  .activity-menu {
+    position: absolute;
+    top: 61px;
+    right: 18px;
+    z-index: 750;
+    width: 280px;
+    max-width: calc(100% - 24px);
+    max-height: 440px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 12px;
+    background: var(--chat-top-control);
+    box-shadow: var(--chat-shadow-menu);
+    white-space: nowrap;
+    scrollbar-width: thin;
+    /* The menu drifts in from under the pill rather than popping. Same
+       shape the meta menus use, at a length that does not get in the way. */
+    animation: activity-menu-in 0.16s ease;
+    transform-origin: top right;
+  }
+  @keyframes activity-menu-in {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .activity-section + .activity-section {
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--nav-border);
+  }
+
+  .activity-heading {
+    margin: 4px 10px 3px;
+    color: var(--fg-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .activity-list { display: grid; gap: 2px; }
+
+  /* One row per operation now running: a spinner and its name. A finished
+     job's row fades for a beat before the counter takes it away, so jobs
+     that finish one after another never make the menu stutter. */
+  .activity-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+    opacity: 1;
+    transition: opacity 0.3s ease;
+  }
+  .activity-item.is-ending { opacity: 0; }
+
+  .activity-item.is-history {
+    opacity: 0.72;
+    font-weight: 500;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  /* Every row opens a details popup. Running rows are clickable too, so the
+     user can see what has started and when; finished rows reveal the tokens,
+     the chosen title/passage/suggestions and any failure or retry. */
+  .activity-item.is-history:hover,
+  .activity-item.is-history:focus-visible,
+  .activity-item.is-active:hover,
+  .activity-item.is-active:focus-visible {
+    opacity: 1;
+    background: var(--chat-surface-hover);
+    outline: none;
+  }
+
+  .activity-item[data-status="failed"] .activity-check,
+  .activity-item[data-status="rejected"] .activity-check,
+  .activity-item[data-status="empty"] .activity-check,
+  .activity-item[data-status="skipped"] .activity-check { color: var(--fg-muted); }
+  .activity-item[data-status="failed"] .activity-check,
+  .activity-item[data-status="rejected"] .activity-check { color: var(--chat-danger); }
+  .activity-item[data-status="retried"] .activity-check,
+  .activity-item[data-status="requested"] .activity-check { color: var(--status-warn, var(--fg-muted)); }
+
+  .activity-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1 1 auto;
+  }
+
+  .activity-meta {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--fg-muted);
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .activity-time { font-weight: 500; opacity: 0.86; }
+
+  .activity-check {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    color: var(--status-ok, var(--fg-muted));
+  }
+
+  .activity-spin {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    color: var(--fg-muted);
+    animation: chat-top-activity-spin 0.9s linear infinite;
+  }
+
+  /* Nothing running: the menu says so instead of collapsing empty. */
+  .activity-empty {
+    padding: 9px 10px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg-muted);
+  }
+  .activity-empty[hidden] { display: none; }
+
+  /* ---------- Activity detail popup ----------
+     One row from the activity menu, opened. The card is a fixed overlay so
+     it is never clipped by the menu or the chat column; the body scrolls on
+     its own when a long answer or a marked-up reply is in it. */
+  .activity-detail-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(10, 10, 10, 0.42);
+    backdrop-filter: blur(2px);
+  }
+  .activity-detail-overlay[hidden] { display: none; }
+
+  .activity-detail-card {
+    width: min(580px, 100%);
+    max-height: min(80vh, 760px);
+    overflow: auto;
+    padding: 18px 20px 20px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 16px;
+    background: var(--chat-top-control);
+    box-shadow: var(--chat-shadow-menu);
+    color: var(--fg);
+    animation: activity-menu-in 0.16s ease;
+  }
+
+  .activity-detail-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .activity-detail-heading { min-width: 0; }
+  .activity-detail-kicker {
+    margin: 0 0 3px;
+    color: var(--fg-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .activity-detail-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 650;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .activity-detail-close {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+  .activity-detail-close:hover { background: var(--chat-surface-hover); color: var(--fg); }
+  .activity-detail-close svg { width: 13px; height: 13px; }
+
+  .activity-detail-status-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+  .activity-detail-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--chat-surface-hover);
+    color: var(--fg-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .activity-detail-status[data-status="success"] { color: var(--status-ok, var(--fg)); }
+  .activity-detail-status[data-status="question"] { color: var(--status-ok, var(--fg)); }
+  .activity-detail-status[data-status="failed"],
+  .activity-detail-status[data-status="rejected"] { color: var(--chat-danger); }
+  .activity-detail-status[data-status="retried"],
+  .activity-detail-status[data-status="requested"],
+  .activity-detail-status[data-status="empty"],
+  .activity-detail-status[data-status="skipped"] { color: var(--status-warn, var(--fg-muted)); }
+  .activity-detail-stamp {
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .activity-detail-body { margin-top: 16px; display: grid; gap: 14px; }
+  .activity-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .activity-detail-field {
+    min-width: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--fg) 3%, transparent);
+  }
+  .activity-detail-label {
+    display: block;
+    color: var(--fg-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .activity-detail-value {
+    display: block;
+    margin-top: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .activity-detail-section { min-width: 0; }
+  .activity-detail-section-title {
+    margin: 0 0 5px;
+    color: var(--fg-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .activity-detail-block {
+    margin: 0;
+    padding: 10px 12px;
+    max-height: 220px;
+    overflow: auto;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--fg) 3%, transparent);
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .activity-detail-list {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 5px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .activity-detail-list li { overflow-wrap: anywhere; }
+  .activity-detail-discard {
+    color: var(--fg-muted);
+    font-size: 11px;
+  }
+  .activity-detail-passage {
+    border-left: 3px solid var(--status-ok, var(--fg-muted));
+  }
+  .activity-detail-error {
+    color: var(--chat-danger);
+    border-color: color-mix(in srgb, var(--chat-danger) 35%, var(--outline-subtle));
+  }
+
+  @media (max-width: 560px) {
+    .activity-detail-overlay { padding: 12px; }
+    .activity-detail-card { max-height: calc(100vh - 24px); padding: 16px; }
+    .activity-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  /* Absolute (not fixed) so the pill is positioned by .chat-top, whose
+     min-height reserves room for it at every viewport. */
+  .chat-wrap.has-messages .chat-top-actions { position: absolute; top: 14px; right: 18px; }
+  .chat-wrap.has-messages .chat-top-left { position: absolute; top: 14px; left: 16px; }
+  @media (max-width: 860px) {
+    .chat-top { min-height: 64px; }
+    .chat-top-actions { top: 12px; right: 12px; }
+    .chat-wrap.has-messages .chat-top-actions { top: 12px; right: 12px; }
+    /* Keep .chat-top-left AFTER .chat-top-actions: the shared rule
+       re-applies right:12px, and without this override the left pill
+       would stretch edge-to-edge on mobile (left:12px + right:12px)
+       instead of hugging its content like the right pill. */
+    .chat-top-left { top: 12px; left: 12px; right: auto; }
+    .chat-wrap.has-messages .chat-top-left { top: 12px; left: 12px; }
+    /* The mode pill is at its widest while the assistant works ("128
+       Tasks" beside the tally), so on a narrow screen it is a little
+       smaller and the chat title keeps more of the row. */
+    .chat-top-activity { font-size: 12px; padding: 0 13px; }
+    /* The pills sit a step lower on a narrow screen, so the menu follows
+       them down and in from the edge. */
+    .activity-menu { top: 59px; right: 12px; }
+  }
+
+  .chat-wrap::-webkit-scrollbar {
+    display: none;
+  }
+
+  :root { --chat-top-control: var(--chat-input-surface); }
+  html[data-theme="dark"] { --chat-top-control: #242424; }
+  .pull-new-chat {
+    position: fixed;
+    z-index: 22;
+    bottom: calc(96px + env(safe-area-inset-bottom));
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    color: var(--fg-muted);
+    font-size: 11px;
+    opacity: 0;
+    transform: translateX(-50%) scale(.55);
+    transform-origin: center bottom;
+    pointer-events: none;
+    transition: opacity .08s linear, transform .08s linear;
+  }
+  .pull-new-chat svg { width: 52px; height: 52px; overflow: visible; }
+  .pull-new-chat circle { fill: none; stroke-width: 2.5; }
+  .pull-ring-track { stroke: var(--btn-outline-border); }
+  .pull-ring-progress { stroke: var(--accent); stroke-dasharray: 132; stroke-dashoffset: 132; transform: rotate(-90deg); transform-origin: 26px 26px; }
+  .pull-new-chat path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .pull-new-chat.is-armed { color: var(--accent); }
+
+  .chat-wrap.has-messages {
+    justify-content: flex-start;
+  }
+
+  .chat-input-area {
+    --chat-input-gutter: 20px;
+    /* Matches the composer's 26px corner radius so the queue bar welds into
+       a single slab (see .chat-form). */
+    --stack-radius: 26px;
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 0 var(--chat-input-gutter) 20px;
+    position: relative;
+    z-index: 20;
+    background: var(--chat-main-surface);
+    display: flex;
+    flex-direction: column;
+    /* Bands butt directly against each other; the seam is drawn as a hairline
+       by box-shadow rather than by a gap. See the stacked-input comment
+       above .scroll-bottom. */
+    gap: 0;
+  }
+
+  .chat-wrap.is-loading ~ .chat-input-area {
+    visibility: hidden;
+  }
+
+  .chat-messages {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    justify-content: center;
+  }
+
+  .chat-wrap.has-messages .chat-messages {
+    justify-content: flex-start;
+  }
+
+  .load-earlier-messages {
+    align-self: center;
+    min-height: 34px;
+    padding: 6px 16px;
+    border: 1px dashed var(--nav-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .load-earlier-messages:hover {
+    color: var(--fg);
+    background: var(--chat-surface-hover);
+  }
+
+  .load-earlier-messages[disabled] {
+    opacity: 0.55;
+    cursor: wait;
+  }
+
+  .chat-loading {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding-bottom: 90px;
+    background: var(--chat-main-surface);
+    color: var(--fg-muted);
+    font-size: 14px;
+  }
+
+  .chat-loading[hidden] {
+    display: none;
+  }
+
+
+  .chat-loading strong {
+    color: var(--fg);
+    font-size: 18px;
+    font-weight: 500;
+  }
+
+  .chat-empty {
+    text-align: center;
+    color: var(--fg-muted);
+    font-size: 15px;
+    line-height: 1.6;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 28px;
+    transition: opacity 0.28s ease, transform 0.28s ease;
+  }
+
+  .chat-empty.is-leaving {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+
+  /* Entering chat mode drops the composer in from the middle of the screen
+     down to its resting spot at the bottom, so the eye can follow it instead
+     of having it teleport. The composer lives at the end of the pinned
+     .chat-input-area, so no fixed offset is right at every viewport height -
+     enterChatMode() measures the travel either side of the .has-messages
+     toggle and hands it to settleForm(), which publishes it as --settle-shift.
+     Pure transform: nothing reflows and no scrollbar flickers mid-flight. */
+  @keyframes chat-form-settle {
+    from { transform: translateY(var(--settle-shift, 0px)); }
+    to   { transform: translateY(0); }
+  }
+
+  .chat-form.is-settling {
+    animation: chat-form-settle 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat-form.is-settling { animation: none; }
+  }
+
+  @keyframes chat-bubble-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .msg-user,
+  .bot-row {
+    animation: chat-bubble-in 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .chat-mark {
+    display: inline-flex;
+    margin-bottom: 16px;
+    opacity: 0.92;
+  }
+
+  .chat-mark svg {
+    width: 34px;
+    height: 34px;
+  }
+
+  .chat-mark circle {
+    fill: var(--fg);
+  }
+
+  /* ---------- Empty-state orbit mark ----------
+     Eight white spheres ride four inclined ellipses around a shared centre.
+     There is deliberately no ring, halo or accent: the spheres are the whole
+     mark, shaded with a highlight and a rim so they still read as solid
+     bodies on both themes instead of flat dots.
+
+     Each sphere is a billboard on its own offset-path ellipse - an offset
+     path keeps the sphere perfectly round, where squashing a lane would
+     flatten it into a disc. The depth wrapper shrinks and dims a sphere as
+     it crosses the far half of its lane, which is what sells the third
+     dimension. Every mover carries its own speed and phase, so the cluster
+     keeps re-forming instead of marching in lockstep.
+
+     The intro drops each sphere in from its own direction and fades it up on
+     a stagger. The delays live on the dots as inline custom properties
+     because resetChatView() rebuilds this markup from innerHTML - cloning it
+     restarts every animation for free.
+
+     The scene also answers the pointer: orbit-mark.js publishes --tilt-x /
+     --tilt-y for the 3D lean and --push-x / --push-y on each sphere for the
+     repulsion. CSS owns the easing, so leaving the icon settles back without
+     any JS tweening. */
+  .chat-orbit {
+    position: relative;
+    width: 240px;
+    height: 240px;
+    flex: none;
+    margin-bottom: 30px;
+    perspective: 800px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .chat-orbit-scene {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    transform:
+      rotateX(calc(var(--tilt-y, 0) * -16deg))
+      rotateY(calc(var(--tilt-x, 0) * 22deg));
+    transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.3, 1);
+    will-change: transform;
+  }
+
+  .chat-orbit-system,
+  .chat-orbit-plane {
+    position: absolute;
+    inset: 0;
+  }
+
+  .chat-orbit-plane {
+    transform: rotate(var(--angle));
+  }
+
+  .chat-orbit-mover {
+    position: absolute;
+    inset: 0;
+    offset-path: ellipse(var(--rx) var(--ry) at 50% 50%);
+    offset-rotate: 0deg;
+    animation: chat-orbit-travel var(--dur) linear infinite;
+    animation-delay: var(--phase);
+  }
+
+  @keyframes chat-orbit-travel {
+    from { offset-distance: 0%; }
+    to   { offset-distance: 100%; }
+  }
+
+  /* Cursor repulsion lives on its own wrapper so the push (translate) never
+     fights the depth scale or the intro's translate/scale. CSS eases the
+     move; the script only publishes the target distances. */
+  .chat-orbit-deflect {
+    position: absolute;
+    inset: 0;
+    transform: translate3d(var(--push-x, 0px), var(--push-y, 0px), 0);
+    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.3, 1);
+    will-change: transform;
+  }
+
+  /* The click burst is JS physics: each depth wrapper gets an inline
+     `translate` (separate from the depth's transform scale), so the spheres
+     carry real inertia outward, decelerate naturally and are pulled back by a
+     damped spring with a little overshoot. There are deliberately no CSS
+     keyframes here - a fixed curve has to reverse velocity at the peak, which
+     is what made the old burst feel mechanical. */
+
+  /* Depth pass, kept on its own wrapper so it multiplies with the intro's
+     translate/scale instead of fighting it for the same properties. The
+     negative animation-delay shared with the mover keeps size and position
+     in step. */
+  .chat-orbit-depth {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--size);
+    height: var(--size);
+    margin-left: calc(var(--size) * -0.5);
+    margin-top: calc(var(--size) * -0.5);
+    animation: chat-orbit-depth var(--dur) linear infinite;
+    animation-delay: var(--phase);
+  }
+
+  @keyframes chat-orbit-depth {
+    0%,
+    100% { transform: scale(0.84); opacity: 0.72; }
+    25%  { transform: scale(1.14); opacity: 1; }
+    50%  { transform: scale(0.9); opacity: 0.8; }
+    75%  { transform: scale(0.76); opacity: 0.6; }
+  }
+
+  .chat-orbit-dot {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    /* White body, brighter top-left, rim shading bottom-right: no tint and
+       no halo - the sphere is defined by light and shadow alone. */
+    background:
+      radial-gradient(circle at 33% 27%,
+        #fff 0 20%,
+        #f7f7f7 48%,
+        #d8d8d8 82%,
+        #b9b9b9 100%);
+    box-shadow:
+      inset -2px -3px 5px rgba(0, 0, 0, 0.12),
+      inset 2px 2px 4px rgba(255, 255, 255, 0.9),
+      0 4px 9px rgba(0, 0, 0, 0.16);
+    opacity: 0;
+    animation: chat-orbit-in var(--in-duration, 2.1s) cubic-bezier(0.16, 0.84, 0.28, 1) var(--in-delay, 0s) both;
+  }
+
+  @keyframes chat-orbit-in {
+    0% {
+      opacity: 0;
+      translate: var(--from-x, -30px) var(--from-y, 22px);
+      scale: 0.3;
+    }
+    55% { opacity: 0.7; }
+    100% {
+      opacity: 1;
+      translate: 0 0;
+      scale: 1;
+    }
+  }
+
+  /* Without motion the orbit still reads as a still of the system: the
+     inline offset-distance on each mover spreads the dots along their orbits
+     and the intro never hides them. Pointer response is disabled too, so the
+     mark cannot lean or shove under the cursor. */
+  @media (prefers-reduced-motion: reduce) {
+    .chat-orbit-mover,
+    .chat-orbit-depth,
+    .chat-orbit-dot {
+      animation: none;
+    }
+
+    .chat-orbit-dot {
+      opacity: 1;
+    }
+
+    .chat-orbit-scene,
+    .chat-orbit-deflect {
+      transform: none;
+      transition: none;
+    }
+  }
+
+  .chat-empty strong {
+    display: block;
+    color: color-mix(in srgb, var(--fg-muted) 50%, var(--fg));
+    font-size: clamp(1.15rem, 2.4vw, 1.5rem);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    margin-bottom: 6px;
+  }
+
+  .chat-bubble {
+    max-width: 100%;
+    padding: 10px 14px;
+    border-radius: 16px;
+    font-size: 14.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  :root {
+    --user-bubble-border-style: solid;
+    --user-bubble-border-width: 1.5px;
+    /* The frame colour itself is NOT declared here: it lives with the other
+       chat tokens further up (--outline-subtle, the same calculated hairline
+       the composer wears) so there is exactly one place that owns it. */
+    /* Padding is set per-style from JS, NOT derived from the border width.
+       border-style:none collapses the used border-width to 0, so Minimal has
+       to hand its 1.5px over to the padding to keep the two bubbles the same
+       size. Both padding tokens are always set together with the border pair. */
+    --user-bubble-pad-block: 10px;
+    --user-bubble-pad-inline: 14px;
+  }
+
+  .chat-bubble.user {
+    padding: var(--user-bubble-pad-block) var(--user-bubble-pad-inline);
+    /* Same CALCULATED fill as the composer: --chat-input-surface is --bg at
+       94% mixed with --fg, so it tracks the theme by itself. The old fill was
+       a 12% wash of the bubble's own border colour, which made the fill
+       depend on the frame - one accent-derived ring tinted the inside too.
+       Now the frame is a neutral hairline and the fill is a neutral slab,
+       so the bubble reads as the same raised surface as the composer. */
+    background: var(--user-bubble-bg, var(--chat-input-surface));
+    color: var(--fg);
+    border: var(--user-bubble-border-width) var(--user-bubble-border-style) var(--user-bubble-border-color);
+  }
+
+  .chat-bubble.bot {
+    background: transparent;
+    color: var(--assistant-text-color);
+    border: none;
+    padding: 2px 0;
+    max-width: 100%;
+  }
+
+  .chat-bubble.bot .md-h1,
+  .chat-bubble.bot .md-h2,
+  .chat-bubble.bot .md-h3,
+  .chat-bubble.bot .md-h4,
+  .chat-bubble.bot .md-h5,
+  .chat-bubble.bot .md-h6 {
+    margin: 14px 0 6px;
+    font-weight: 650;
+    line-height: 1.3;
+  }
+
+  .chat-bubble.bot .md-h1:first-child,
+  .chat-bubble.bot .md-h2:first-child,
+  .chat-bubble.bot .md-h3:first-child,
+  .chat-bubble.bot .md-h4:first-child,
+  .chat-bubble.bot .md-h5:first-child,
+  .chat-bubble.bot .md-h6:first-child {
+    margin-top: 0;
+  }
+
+  .chat-bubble.bot .md-h1 { font-size: 1.25em; }
+  .chat-bubble.bot .md-h2 { font-size: 1.15em; }
+  .chat-bubble.bot .md-h3 { font-size: 1.05em; }
+  .chat-bubble.bot .md-h4 { font-size: 1em; }
+  .chat-bubble.bot .md-h5 { font-size: 0.95em; }
+  .chat-bubble.bot .md-h6 { font-size: 0.9em; }
+
+  /* width:100% makes the rule span the bubble whatever its width; the
+     border colour is --fg-muted because --btn-outline-border only reaches
+     1.38:1 against the page background, which is not a visible rule. */
+  .chat-bubble.bot .md-hr {
+    margin: 14px 0;
+    width: 100%;
+    border: 0;
+    border-top: 1px solid var(--fg-muted);
+  }
+
+  .chat-bubble.bot .md-blockquote {
+    margin: 8px 0;
+    padding: 2px 0 2px 12px;
+    border-left: 3px solid var(--btn-outline-border);
+    color: var(--fg-muted);
+  }
+
+  .chat-bubble.bot .md-blockquote p { margin: 4px 0; }
+  .chat-bubble.bot .md-blockquote p:first-child { margin-top: 0; }
+  .chat-bubble.bot .md-blockquote p:last-child { margin-bottom: 0; }
+
+  .chat-bubble.bot .md-list {
+    margin: 6px 0;
+    padding-left: 22px;
+  }
+
+  .chat-bubble.bot .md-list li {
+    margin: 2px 0;
+  }
+
+  .chat-bubble.bot .md-table-frame {
+    margin: 10px 0;
+    border: 1px solid var(--btn-outline-border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  /* The bar above a table: the label and the copy button live here, so
+     neither sits on top of the table's own cells. */
+  .chat-bubble.bot .md-table-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 6px 3px 12px;
+    border-bottom: 1px solid var(--btn-outline-border);
+  }
+
+  .chat-bubble.bot .md-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .chat-bubble.bot .md-table {
+    /* The table is as wide as its content needs - so every column is
+       sized by what is IN it and not by a share of the bubble - but it
+       is never narrower than the bubble, so a small table fills the
+       space it has instead of floating in it as a narrow card.
+       A table whose content is wider than the bubble keeps its width
+       and scrolls in the wrapper: the columns are never squeezed until
+       the words break apart down the side. */
+    width: max-content;
+    min-width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92em;
+  }
+
+  .chat-bubble.bot .md-table th,
+  .chat-bubble.bot .md-table td {
+    padding: 8px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--btn-outline-border);
+    white-space: normal;
+    /* A cell of prose still wraps. Without a cap, one long sentence would
+       make the whole table as wide as the sentence and the reader would
+       have to scroll sideways to read it. */
+    max-width: 40ch;
+  }
+
+  .chat-bubble.bot .md-table th {
+    background: var(--btn-outline-hover);
+    font-weight: 650;
+    color: var(--fg);
+  }
+
+  /* The rule between the columns: the same hairline the rows are
+     separated by, so the table reads as a grid and not as a list of
+     columns that happen to sit next to each other. */
+  .chat-bubble.bot .md-table th + th,
+  .chat-bubble.bot .md-table td + td {
+    border-left: 1px solid var(--btn-outline-border);
+  }
+
+  .chat-bubble.bot .md-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  /* ---------- Hovering a table ----------
+     Pointing at a cell marks three things: the COLUMN it is in, the ROW
+     it is in, and the CELL itself. The column and the row are the same
+     kind of mark - a whisper of the text colour, a band rather than a
+     rule, so the two cross like a crosshair - and the cell where they
+     meet is twice as strong.
+     The column is the part CSS cannot do alone: "the same column in
+     every other row" is not something a selector can say, so the script
+     walks the rows on hover and marks the cells.
+     The tints are painted as a gradient on top of whatever the cell
+     already has, so the header keeps its own fill under them. */
+  .chat-bubble.bot .md-table td.is-col-hovered,
+  .chat-bubble.bot .md-table th.is-col-hovered,
+  .chat-bubble.bot .md-table tr.is-row-hovered td,
+  .chat-bubble.bot .md-table tr.is-row-hovered th {
+    background-image: linear-gradient(var(--table-band-hover), var(--table-band-hover));
+  }
+
+  /* The cell's rule carries a `tr` for a reason: without it the row's
+     `tr.is-row-hovered td` outranks `td.is-cell-hovered`, and the cell
+     under the pointer ends up wearing the quiet band like every other
+     cell in the row - the one mark that should stand out would be the
+     only one that did not. */
+  .chat-bubble.bot .md-table tr td.is-cell-hovered,
+  .chat-bubble.bot .md-table tr th.is-cell-hovered {
+    background-image: linear-gradient(var(--table-cell-hover), var(--table-cell-hover));
+  }
+
+  .chat-bubble.bot .md-inline-code {
+    background: var(--btn-outline-hover);
+    border: 1px solid var(--btn-outline-border);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 0.9em;
+  }
+
+  /* The frame wraps a code block: the bar above it carries the language
+     and the copy button, so neither ends up inside the <pre> (which would
+     put them in the copied text) or on top of the first line of code. */
+  .chat-bubble.bot .md-code-frame {
+    margin: 8px 0;
+    border: 1px solid var(--btn-outline-border);
+    border-radius: 10px;
+    background: var(--btn-outline-hover);
+    overflow: hidden;
+  }
+
+  .chat-bubble.bot .md-code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 7px 5px 14px;
+    border-bottom: 1px solid var(--btn-outline-border);
+  }
+
+  /* The label in the bar above a block: the language of a code block, or
+     "Table" above a table. */
+  .chat-bubble.bot .md-lang {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    user-select: none;
+  }
+
+  .chat-bubble.bot .md-code-block {
+    padding: 12px 14px;
+    overflow-x: auto;
+  }
+
+  /* ---------- The copy button ----------
+     One button, used on the code blocks and on the tables. It is a plain
+     ghost button: quiet until it is pointed at. */
+  .chat-bubble.bot .md-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    /* The button is a control, not text: selecting "Copy" out of a
+       reply is never what anyone means to do. */
+    user-select: none;
+    -webkit-user-select: none;
+    transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .chat-bubble.bot .md-copy:hover {
+    color: var(--fg);
+    background: var(--chat-surface-hover);
+    border-color: var(--btn-outline-border);
+  }
+
+  .chat-bubble.bot .md-copy:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .chat-bubble.bot .md-copy svg {
+    flex: none;
+  }
+
+  /* ---------- Themed scrollbars ----------
+     A code block and a table both scroll sideways when their content is
+     wider than the bubble. The window's own scrollbar is hidden on this
+     site, so an unstyled bar inside a code block is the ONLY scrollbar
+     on the screen - it should look like it belongs to the page. The
+     thumb is the text colour held back, and it deepens under the
+     pointer. */
+  @media (min-width: 861px) {
+    /* Firefox has no ::-webkit-scrollbar, so it gets the standard
+       properties instead - and only where the legacy rules cannot
+       reach. Set together, the standard properties would win in Chrome
+       and put the system's own scrollbar back, arrows and all. */
+    @supports not selector(::-webkit-scrollbar) {
+      .chat-bubble.bot .md-code-block,
+      .chat-bubble.bot .md-table-wrap {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--fg) 28%, transparent) transparent;
+      }
+    }
+
+    .chat-bubble.bot .md-code-block::-webkit-scrollbar,
+    .chat-bubble.bot .md-table-wrap::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+
+    .chat-bubble.bot .md-code-block::-webkit-scrollbar-track,
+    .chat-bubble.bot .md-table-wrap::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .chat-bubble.bot .md-code-block::-webkit-scrollbar-thumb,
+    .chat-bubble.bot .md-table-wrap::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--fg) 24%, transparent);
+      border: 2px solid transparent;
+      border-radius: 6px;
+      background-clip: content-box;
+    }
+
+    .chat-bubble.bot .md-code-block::-webkit-scrollbar-thumb:hover,
+    .chat-bubble.bot .md-table-wrap::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--fg) 40%, transparent);
+      background-clip: content-box;
+    }
+
+    /* The arrow buttons at the ends of the bar are the system's, not
+       the page's: they are hidden so the bar is only the thumb. */
+    .chat-bubble.bot .md-code-block::-webkit-scrollbar-button,
+    .chat-bubble.bot .md-table-wrap::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+
+    .chat-bubble.bot .md-code-block::-webkit-scrollbar-corner,
+    .chat-bubble.bot .md-table-wrap::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+  }
+
+  .chat-bubble.bot .md-code-block code {
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 0.88em;
+    line-height: 1.5;
+    white-space: pre;
+  }
+
+  /* ---------- Syntax highlighting ----------
+     The token colours come out of the theme's own palette: the accent for
+     the words that give the code its shape (keywords, tags, selectors),
+     the deeper accent for the NAMES (properties, types, function calls),
+     the success green for strings, the danger red for numbers and
+     literals, and the muted grey for comments and punctuation. Nothing
+     here invents a colour the rest of the site does not already use, so
+     the code reads as part of the page instead of a foreign widget
+     dropped into it. Every one of them clears 4.5:1 against the code
+     surface in both themes - and no token is left as bold white text,
+     which reads as emphasis rather than as a colour. */
+  .chat-bubble.bot .hl-keyword,
+  .chat-bubble.bot .hl-tag,
+  .chat-bubble.bot .hl-selector { color: var(--accent-text); }
+  .chat-bubble.bot .hl-attr,
+  .chat-bubble.bot .hl-type,
+  .chat-bubble.bot .hl-function { color: var(--accent-text-hover); }
+  .chat-bubble.bot .hl-string { color: var(--chat-success); }
+  .chat-bubble.bot .hl-number,
+  .chat-bubble.bot .hl-literal,
+  .chat-bubble.bot .hl-meta { color: var(--chat-danger); }
+  .chat-bubble.bot .hl-comment { color: var(--fg-muted); font-style: italic; }
+  .chat-bubble.bot .hl-variable { color: var(--fg); }
+  .chat-bubble.bot .hl-operator,
+  .chat-bubble.bot .hl-punctuation { color: var(--fg-muted); }
+  .chat-bubble.bot .hl-added { color: var(--chat-success); }
+  .chat-bubble.bot .hl-removed { color: var(--chat-danger); }
+
+  /* ---------- Söhne for the chat ----------
+     The typeface is set on the containers rather than on every control,
+     so a new popup inherits it by being inside one of them: the sidebar
+     and the message column live in the shell, and the dialogs and the
+     floating panels - which hang off the body - are named one by one. */
+  .chat-shell,
+  .settings-modal,
+  .confirm-modal,
+  .account-notice,
+  .msg-meta-menu,
+  .model-picker-panel,
+  .chat-tooltip { font-family: var(--chat-font); }
+
+.chat-bubble.bot a {
+      color: var(--accent-text);
+      text-decoration: underline;
+      text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    }
+
+  .chat-bubble.bot a:hover {
+    text-decoration-color: var(--accent);
+  }
+
+  .chat-bubble.bot .md-hl {
+    display: inline;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+    /* The mark is a BAR UNDER the passage now, not a fill behind the
+       words. A tinted fill behind running text fights the glyphs: the
+       harder the passage is to read, the more the background works
+       against the words instead of for them. Here the words stay on the
+       plain surface and the mark sits below them.
+       It is painted as a background gradient rather than a border, because
+       a border on an inline box does not survive a line break - with
+       box-decoration-break: clone the gradient is painted on every line
+       fragment, so a passage that wraps gets a bar under each line
+       instead of one bar and a gap.
+       The gradient is drawn 10px wider than the text (background-size:
+       calc(100% + 10px) against a -5px offset), so the bar reads as a
+       mark drawn under the passage and not as an underline that stops
+       exactly at the last letter, and it is dropped 3px below the text
+       box so it clears the descenders instead of cutting through them. */
+    background-image: linear-gradient(to top, var(--highlight-color) 0 6px, transparent 6px);
+    background-repeat: no-repeat;
+    background-size: calc(100% + 10px) 100%;
+    background-position: -5px calc(100% + 3px);
+    color: inherit;
+    border-radius: 0;
+    padding: 0 2px;
+    font: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    text-decoration: none;
+    pointer-events: none;
+  }
+
+  .chat-bubble.bot .md-img {
+    max-width: 100%;
+    height: auto;
+    vertical-align: middle;
+    border-radius: 10px;
+  }
+
+  .question-dock {
+    flex-shrink: 0;
+    display: none;
+  }
+
+  .question-dock.is-active {
+    display: block;
+  }
+
+  /* The question card is a welded band too, the same language as the queue
+     bar: shared surface, shared hairline, square bottom edge so the band below
+     (queue bar or composer) draws the seam, and the stack radius only on top
+     since the dock is the topmost band whenever it is up. No margin: the
+     bands butt directly against each other. */
+  .question-card {
+    width: 100%;
+    border: 1px solid var(--outline-subtle);
+    border-bottom: 0;
+    border-top-left-radius: var(--stack-radius, 26px);
+    border-top-right-radius: var(--stack-radius, 26px);
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    background: var(--chat-input-surface);
+    padding: 14px 12px 12px;
+    outline: none;
+    transition: background 0.18s ease;
+  }
+
+  .question-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .question-text {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--fg);
+    line-height: 1.4;
+  }
+
+  .question-step {
+    flex-shrink: 0;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    margin-top: 2px;
+    margin-right: 4px;
+  }
+
+  .question-close {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+
+  .question-close:hover {
+    background: var(--btn-outline-hover);
+    color: var(--fg);
+  }
+
+  .question-close svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .question-list {
+    display: flex;
+    flex-direction: column;
+    /* Same CALCULATED hairline as the composer: --outline-subtle. */
+    border: 1px solid var(--outline-subtle);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+
+  .question-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border: none;
+    border-bottom: 1px solid var(--outline-subtle);
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .question-row:last-child {
+    border-bottom: none;
+  }
+
+  .question-row.is-selected {
+    background: var(--btn-outline-hover);
+  }
+
+  .question-row-num {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--btn-outline-hover);
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .question-row.is-selected .question-row-num {
+    background: var(--accent);
+    color: var(--bg);
+  }
+
+  .question-row-num svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  .question-row-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .question-row-hint {
+    flex-shrink: 0;
+    display: inline-flex;
+    opacity: 0;
+    color: var(--fg-muted);
+    transition: opacity 0.1s ease;
+  }
+
+  .question-row.is-selected .question-row-hint {
+    opacity: 1;
+  }
+
+  .question-row-hint svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .question-option-check {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--btn-outline-border-strong);
+    border-radius: 4px;
+    background: var(--bg);
+  }
+
+  .question-row.is-selected .question-option-check {
+    border-color: var(--accent);
+    background: var(--accent);
+    box-shadow: inset 0 0 0 3px var(--bg);
+  }
+
+  .question-info-btn {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    /* The glyph inside carries the control, so the ring around it is a
+       seam, not the hit-area marker: --outline-subtle. */
+    border: 1px solid var(--outline-subtle);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .question-info-btn:hover {
+    color: var(--fg);
+    border-color: var(--accent);
+  }
+
+  .question-info-panel {
+    padding: 8px 12px 10px 42px;
+    border-bottom: 1px solid var(--outline-subtle);
+    color: var(--fg-muted);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .question-answer-input {
+    width: 100%;
+    min-height: 54px;
+    margin-top: 10px;
+    padding: 9px 10px;
+    /* Same CALCULATED hairline as the composer: --outline-subtle. */
+    border: 1px solid var(--outline-subtle);
+    border-radius: 9px;
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    resize: vertical;
+  }
+
+  .question-answer-input::placeholder {
+    color: var(--fg-muted);
+  }
+
+  .question-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .question-nav-group {
+    display: flex;
+    gap: 8px;
+  }
+
+  .question-nav button {
+    min-height: 30px;
+    padding: 5px 10px;
+    /* Same CALCULATED hairline as the composer: --outline-subtle. */
+    border: 1px solid var(--outline-subtle);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .question-nav button:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+
+  .question-nav button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  .question-nav .question-next {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  .question-row-custom {
+    cursor: text;
+  }
+
+  .question-row-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: 13.5px;
+  }
+
+  .question-row-input::placeholder {
+    color: var(--fg-muted);
+  }
+
+  .question-skip-btn {
+    flex-shrink: 0;
+    border: none;
+    background: var(--btn-outline-hover);
+    color: var(--fg-muted);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+
+  .question-skip-btn:hover {
+    color: var(--fg);
+  }
+
+  .question-foot {
+    margin-top: 10px;
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+
+  .question-foot kbd {
+    font: inherit;
+    background: var(--btn-outline-hover);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+
+  .msg-user {
+    align-self: flex-end;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    max-width: 75%;
+  }
+
+  .bot-row {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    align-self: flex-start;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  /* align-items:stretch (not flex-start) so block-level markdown children
+     (.md-hr, .md-pre, tables) span the column instead of shrink-wrapping to
+     their own content - a flex-start parent reduced an <hr> to a ~33px stub.
+     Children that must stay content-sized opt back in below. */
+  .bot-content {
+    flex: 1;
+    min-width: 0;
+    max-width: 78%;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bot-content > .msg-meta,
+  .bot-content > .chat-mark {
+    align-self: flex-start;
+    max-width: 100%;
+  }
+
+  .bot-logo {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    margin-top: 2px;
+  }
+
+  .bot-logo circle {
+    fill: var(--fg);
+  }
+
+  .msg-meta {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 6px;
+    font-size: 11.5px;
+    line-height: 1;
+    color: var(--fg-muted);
+  }
+
+  .msg-user .msg-meta {
+    justify-content: flex-end;
+  }
+
+  .meta-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-size: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .meta-btn:hover {
+    color: var(--fg);
+    opacity: 1;
+    text-decoration: underline;
+  }
+
+  .msg-meta-menu-wrap { position: relative; display: inline-flex; }
+  .msg-meta-menu-toggle {
+    width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 50%; padding: 0; color: var(--fg-muted); background: transparent; cursor: pointer;
+  }
+  .msg-meta-menu-toggle:hover,
+  .msg-meta-menu-wrap.is-open .msg-meta-menu-toggle { color: var(--fg); background: var(--chat-surface-hover); }
+  .msg-meta-menu-toggle svg { width: 16px; height: 16px; }
+  /* Optical alignment. The toggle is a 32px round hit area holding a 16px glyph,
+     so it carries 8px of dead padding on each side. Flush with the message edge
+     that padding lands INSIDE the bubble silhouette, and the glyph reads as
+     indented: 8px past the bot text's left edge, and 7.5px past the user text's
+     right edge (text inset is 14px padding + 1.5px border = 15.5px). Pulling the
+     button out by exactly half its width moves that dead space to the outside
+     and lands the glyph edge on the message edge.
+     Margin, not transform: the dropdown is position:fixed and JS anchors it off
+     getBoundingClientRect(), which reflects either - but the margin also shrinks
+     the .msg-meta box by 8px, so the row stops reserving that width inside the
+     column. The 8px overhang stays inside .chat-wrap's 20px side padding (bot)
+     and inside the 10px logo gap (bot), so it cannot trigger a scrollbar. */
+  .bot-content > .msg-meta .msg-meta-menu-wrap { margin-left: -8px; }
+  .msg-user .msg-meta .msg-meta-menu-wrap { margin-right: -8px; }
+
+  /* ---------- Desktop: the options button waits for the pointer ----------
+     On a pointer-driven screen the three-dot button has no business
+     sitting under every message all day, so it stays out of the way until
+     the pointer comes near the message it belongs to.
+
+     It shows up when the pointer is over the message OR over the band
+     around it - the empty column above the message, below it and beside
+     it - so the pointer can travel to a button that sits outside the
+     message (under it, in the gutter) without the button vanishing on the
+     way. The bands are worked out in the script (search for "hover bands"
+     below); they TILE the column, so a band always ends where the next
+     message's band starts.
+
+     opacity, not display: the button keeps its place in the meta row, so
+     revealing it never nudges the layout. pointer-events: none while it
+     is invisible, so the hidden button cannot be clicked by accident.
+
+     The phone keeps the button permanently: there is no pointer to hover
+     with, so the affordance has to be there. That is why this block is
+     desktop-only - the base rules above stay the phone's rules. */
+  @media (min-width: 861px) {
+    .msg-meta-menu-toggle {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.14s ease;
+    }
+
+    /* The hovered band, the open menu (the button has to stay visible
+       while it holds the menu open), and keyboard focus (a tab stop the
+       reader cannot see is worse than no tab stop at all). */
+    .bot-row.is-hovered .msg-meta-menu-toggle,
+    .msg-user.is-hovered .msg-meta-menu-toggle,
+    .msg-meta-menu-wrap.is-open .msg-meta-menu-toggle,
+    .msg-meta-menu-toggle:focus {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+  .msg-meta-menu {
+    position: fixed; left: 0; top: 0; z-index: 1000; min-width: 150px;
+    display: none; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--outline-subtle);
+    border-radius: 13px; background: var(--chat-popover-surface); box-shadow: var(--chat-shadow-menu);
+  }
+  .msg-meta-menu-wrap.is-open .msg-meta-menu { display: flex; }
+  .msg-time { padding: 5px 10px 7px; color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
+  .msg-meta-menu .meta-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border-radius: 7px; text-align: left; }
+  .msg-meta-menu .meta-btn:hover { background: var(--chat-surface-hover); text-decoration: none; }
+
+  .chat-tooltip {
+    position: fixed;
+    /* Above every menu and overlay in the app (.history-item-menu is 1100,
+     .msg-meta-menu and .chat-top-actions menus are 1000): tooltips shown on
+     those menus' own items must paint on top of the menu, not behind it. */
+    z-index: 1200;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 6px 9px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 8px;
+    color: var(--fg);
+    background: color-mix(in srgb, var(--bg) 98%, var(--fg));
+    box-shadow: var(--chat-shadow-menu);
+    font-size: 11.5px;
+    line-height: 1.35;
+    text-align: center;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(3px);
+    transition: opacity .12s ease, transform .12s ease, visibility .12s;
+  }
+
+  .chat-tooltip.is-visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+  }
+
+  .followup-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 2px 0 0 32px;
+    align-self: flex-start;
+  }
+
+  .followup-chip {
+    border: 1px solid var(--btn-outline-border-strong);
+    background: transparent;
+    color: var(--fg);
+    border-radius: 999px;
+    padding: 8px 14px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+
+.followup-chip:hover {
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
+  .tool-trace {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 2px 0 10px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+  }
+
+  .tool-trace[hidden] {
+    display: none;
+  }
+
+  .tool-step {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    /* Outlined only while open - .tool-step:not([open]) below neutralises the
+       colour but keeps the 1px width, so expanding never reflows the card. */
+    border: 1px solid var(--outline-subtle);
+    border-radius: 9px;
+    background: var(--chat-surface-hover);
+    overflow: visible;
+  }
+
+  .tool-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .tool-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .tool-summary-chevron {
+    margin-left: auto;
+    flex-shrink: 0;
+    display: inline-flex;
+    color: var(--fg-muted);
+    transition: transform 0.15s ease;
+  }
+
+  .tool-summary-chevron svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .tool-step[open] .tool-summary-chevron {
+    transform: rotate(180deg);
+  }
+
+  .tool-details {
+    margin: 0;
+    padding: 10px 12px 12px;
+    border-top: 1px solid color-mix(in srgb, var(--btn-outline-border) 55%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .tool-details-section-label {
+    font-size: 10.5px;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-muted);
+    margin-bottom: 4px;
+  }
+
+  .tool-details-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .tool-details-field {
+    display: flex;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .tool-details-field-key {
+    flex-shrink: 0;
+    color: var(--fg-muted);
+  }
+
+  .tool-details-field-value {
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+
+  .tool-details-prose {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--fg);
+  }
+
+  .tool-details-meta {
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+
+  .tool-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+    opacity: 0.35;
+  }
+
+  .tool-step.is-active .tool-dot {
+    opacity: 0.7;
+  }
+
+  .tool-step.is-done .tool-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    background: transparent;
+    opacity: 1;
+  }
+
+  .tool-step.is-done .tool-dot::after {
+    content: "✓";
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .tool-step:not([open]) {
+    border-color: transparent;
+    background: transparent;
+    overflow: visible;
+  }
+
+  .tool-step:not([open]) .tool-summary {
+    padding: 2px 0;
+    color: var(--fg-muted);
+  }
+
+  .tool-step:not([open]) .tool-summary-chevron {
+    opacity: 0.7;
+  }
+
+  .thinking-indicator {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    color: var(--fg-muted);
+  }
+
+  .thinking-dots {
+    letter-spacing: 0;
+  }
+
+  /* One layout for every state. The composer used to switch from a single row
+     (.chat-form-toolbar flex:0 0 auto ~311px beside a flex:1 textarea) to a
+     two-row column the moment you typed (.has-draft), which grew the toolbar
+     to the full 698px and opened a 393px hole in the middle of it.
+     Instead: always a single row that is allowed to WRAP. At 390x844 the
+     311px toolbar no longer fits beside the textarea's 220px flex-basis, so it
+     drops onto its own line and the textarea gets the full 330px - the input
+     can never be crushed to 9.4px again, and empty and typed look identical. */
+  .chat-form {
+    position: relative;
+    z-index: 20;
+    width: 100%;
+    align-self: stretch;
+    display: flex;
+    flex-direction: row;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    /* No top margin: the .chat-disclaimer caption sits directly above the
+       composer and owns the separation (its 8px margin-bottom). The old 18px
+       margin used to stack on that caption and left a 28px hole. The queue
+       weld below already nudges margin-top to 0 as well, and the
+       .chat-wrap:not(.has-messages) centering rule keeps harmlessly doing
+       the same. */
+    margin: 0;
+    /* The 1px was always reserved (as transparent) so focus/surface changes
+       never reflowed the composer - now it carries the shared hairline. */
+    border: 1px solid var(--outline-subtle);
+    /* 26px, ChatGPT-style: on the ~48px empty row the browser clamps it to
+       exactly half the height, so the short state reads as a full pill, and
+       once the composer grows (draft, expanded) the same value renders as 26px
+       corners on the tall rounded rectangle. One value covers both shapes. */
+    border-radius: 26px;
+    /* Symmetric side padding (12px / 12px). The left inset used to be 14px
+       while the right one was 12px, which pushed the model's "+" glyph 2px
+       further from the left border than chat-send's glyph sits from the right
+       one (22.5px vs 20.5px). With both sides equal the two end controls
+       read as the same distance from their edge. */
+    padding: 8px 12px;
+    background: var(--chat-input-surface);
+    box-shadow: none;
+    transition: background 0.18s ease;
+  }
+
+  .chat-form:focus-within {
+    background: var(--chat-input-focus-surface);
+  }
+
+  /* A tool turn is an atomic assistant action. Lock the composer while it
+     runs so a second draft cannot look ready to send when it will be queued
+     behind the in-flight action. */
+  .chat-form.is-tool-running {
+    opacity: .62;
+  }
+
+  .chat-form.is-tool-running textarea,
+  .chat-form.is-tool-running button {
+    cursor: wait;
+  }
+
+  /* Caption above the composer, ChatGPT-style. Lives BEFORE the queue/composer
+     bands, first child of .chat-input-area, so nothing breaks the queue
+     welded seam. It is the topmost band of the input cluster WHILE IT IS UP,
+     and positionScrollBtn() anchors the scroll pill to it then.
+
+     It doubles as an end-of-scroll affordance: hidden while you're reading
+     back through history, and it only settles in once the pane rests exactly
+     at the bottom (updateDisclaimer() toggles .is-visible). Space is ALWAYS
+     reserved — opacity/visibility don't reflow — so the composer never
+     shifts as the state flips mid-scroll. But the pill is only ever visible
+     once you HAVE scrolled away (isAtBottom's 120px tolerance), which is
+     exactly when the caption is hidden, so positionScrollBtn() skips a faded
+     caption and lets the pill drop down into the slot it vacated. */
+  .chat-disclaimer {
+    margin: 0 0 8px;
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    /* Hidden state: invisible but still in the layout flow. */
+    opacity: 0;
+    transform: translateY(3px);
+    visibility: hidden;
+    /* One shared clock for the fade, the 3px rise, and visibility's discrete
+       step: visibility flips at the END when hiding (hidden at the finish
+       line, no dead text mid-fade) and instantly when showing (fade plays on
+       a fully visible element). */
+    transition: opacity 0.28s ease, transform 0.28s ease, visibility 0.28s;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .chat-disclaimer.is-visible {
+    opacity: 0.75;
+    transform: translateY(0);
+    visibility: visible;
+  }
+
+  /* No conversation loaded = nothing to disclaim. The empty state is the
+     hero, not a transcript, so the caption is forced down for as long as
+     .chat-wrap is without .has-messages - it only ever appears over a real
+     conversation. The band keeps its slot in the flow (only opacity and
+     visibility change), so the composer never shifts when the first message
+     arrives. This rule outranks .chat-disclaimer.is-visible, so the caption
+     stays down even if the script left the class on. */
+  .chat-wrap:not(.has-messages) ~ .chat-input-area .chat-disclaimer {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  /* Reduced motion: the caption still appears/disappears, just without the
+     lift — fade-only, matching how settleForm() and the rest of this file
+     gate scrolled-anchored motion. */
+  @media (prefers-reduced-motion: reduce) {
+    .chat-disclaimer {
+      transform: none;
+    }
+
+    .chat-disclaimer.is-visible {
+      transform: none;
+    }
+  }
+
+  /* flex-basis 220px + min-width:0 -> shares the row when the toolbar fits,
+     otherwise wraps to a full-width line of its own. */
+  .chat-form-top {
+    order: 1;
+    display: flex;
+    flex: 1 1 220px;
+    min-width: 0;
+    width: auto;
+  }
+
+  /* min-height 32 (was 20) so a one-line draft is exactly the height of the
+     toolbar beside it and the row still reads as a single 32px control.
+     padding 6px 0 keeps the placeholder optically centred in that 32px. */
+  .chat-form textarea {
+    flex: 1;
+    min-width: 0;
+    min-height: 32px;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: 14.5px;
+    line-height: 1.2;
+    resize: none;
+    overflow-y: auto;
+    max-height: 140px;
+    padding: 6px 0;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  /* Content-sized and right-aligned, so there is no dead space in the middle
+     of the row. flex-wrap:wrap lets the controls themselves break onto a
+     second line rather than overflow a very narrow composer. */
+  .chat-form-toolbar {
+    order: 2;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    padding-top: 0;
+    border-top: none;
+    visibility: visible;
+    height: auto;
+    overflow: visible;
+  }
+
+  /* has-draft no longer changes the composer layout - the wrap rule above is
+     the same in both states - it only tints .chat-send (see below). */
+
+  .chat-form-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .chat-form textarea::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chat-form textarea::placeholder {
+    color: var(--fg-muted);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .model-picker {
+    position: relative;
+    flex-shrink: 0;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* The trigger is a plain "+" icon button - same 32x32 footprint as the
+     .chat-mic / .chat-send buttons beside it on the same toolbar row. It no
+     longer carries the model name, so it needs no ellipsis handling; the
+     active model is only readable from the panel (selected row check mark)
+     or the button tooltip. */
+  .model-picker-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 32px;
+    height: 32px;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    transition: color 0.15s ease;
+  }
+
+  /* Same ellipsis treatment for the computer picker's label span. */
+  #computer-picker-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .model-picker-trigger:hover {
+    color: var(--fg);
+  }
+
+  .model-picker-trigger:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+
+  .model-picker-plus {
+    flex-shrink: 0;
+    width: 17px;
+    height: 17px;
+    color: var(--fg-muted);
+  }
+
+  .chat-actions-panel {
+    position: absolute;
+    bottom: calc(100% + 14px);
+    left: 50%;
+    z-index: 50;
+    width: min(620px, calc(100vw - 24px));
+    padding: 0;
+    background: transparent;
+    transform: translateX(-50%);
+  }
+
+  .chat-actions-panel[hidden] {
+    display: none;
+  }
+
+  .chat-actions-viewport {
+    width: 100%;
+    height: 246px;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+  }
+
+  .chat-actions-viewport.is-dragging {
+    cursor: grabbing;
+  }
+
+  .chat-actions-track {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+
+  .chat-action-card {
+    --card-accent: var(--accent-text);
+    position: absolute;
+    top: 18px;
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    width: 144px;
+    height: 198px;
+    padding: 16px 15px 15px;
+    overflow: hidden;
+    border: 1px solid var(--nav-border);
+    border-radius: 20px;
+    background:
+      radial-gradient(120% 60% at 50% 0%, color-mix(in srgb, var(--card-accent) 14%, transparent), transparent 62%),
+      var(--chat-popover-surface);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .22);
+    color: var(--fg);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    opacity: 1;
+    transform-origin: 50% 65%;
+    transition:
+      transform 480ms cubic-bezier(.22, 1, .36, 1),
+      opacity 480ms cubic-bezier(.22, 1, .36, 1),
+      border-color 250ms ease,
+      box-shadow 250ms ease;
+    will-change: transform, opacity;
+  }
+
+  .chat-action-card::before {
+    position: absolute;
+    top: 0;
+    left: 14px;
+    right: 14px;
+    height: 2px;
+    border-radius: 0 0 4px 4px;
+    background: var(--card-accent);
+    opacity: .68;
+    content: "";
+    pointer-events: none;
+  }
+
+  #chat-action-new { --card-accent: #f59e0b; }
+  #chat-action-model { --card-accent: #14b8a6; }
+  #chat-action-rename { --card-accent: #818cf8; }
+  #chat-action-delete { --card-accent: #fb7185; }
+  #chat-action-settings { --card-accent: #a78bfa; }
+
+  .chat-action-card:disabled {
+    cursor: not-allowed;
+    filter: saturate(.35);
+  }
+
+  .chat-action-card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+  }
+
+  .chat-actions-viewport:not(.is-dragging) .chat-action-card:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--card-accent) 55%, var(--nav-border));
+    box-shadow: 0 18px 40px rgba(0, 0, 0, .3);
+  }
+
+  .chat-action-card.is-current {
+    border-color: color-mix(in srgb, var(--card-accent) 38%, var(--nav-border));
+  }
+
+  .chat-action-card svg {
+    position: relative;
+    z-index: 1;
+    width: 40px;
+    height: 40px;
+    padding: 9px;
+    border: 1px solid color-mix(in srgb, var(--card-accent) 34%, transparent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--card-accent) 13%, transparent);
+    color: var(--card-accent);
+    box-sizing: border-box;
+  }
+
+  .chat-action-card-copy {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .chat-action-card-title,
+  .chat-action-card-detail {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-action-card-title {
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.25;
+  }
+
+  .chat-action-card-detail {
+    color: var(--fg-muted);
+    font-size: 10.5px;
+    line-height: 1.4;
+  }
+
+  .chat-action-model-current {
+    width: fit-content;
+    max-width: 100%;
+    padding: 3px 8px;
+    border: 1px solid color-mix(in srgb, var(--card-accent) 30%, var(--nav-border));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--card-accent) 10%, transparent);
+    color: var(--card-accent);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat-action-card {
+      transition-duration: 1ms;
+    }
+  }
+
+  .model-picker-panel {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 0;
+    width: 220px;
+    max-height: min(320px, calc(100vh - 24px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--chat-popover-surface);
+    border: 1px solid var(--outline-subtle);
+    border-radius: 13px;
+    box-shadow: var(--chat-shadow-menu);
+    padding: 5px;
+    z-index: 50;
+  }
+
+  .computer-picker .model-picker-panel { left: auto; right: 0; width: 160px; }
+
+  .model-picker-panel[hidden] {
+    display: none;
+  }
+
+  .model-picker-group + .model-picker-group {
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+
+  .model-picker-group-label {
+    margin: 2px 6px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--fg-muted);
+  }
+
+  .model-picker-option {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 7px;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    /* The row must never push the panel wider than it is, so it keeps its
+       own overflow hidden and lets its children shrink. The truncation
+       itself lives on .model-picker-label - see the note there. */
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* The label is an element of its own, not the bare text of the button.
+     An ellipsis needs a box to live in: the text of a button is an
+     anonymous flex item, and an anonymous item never shows one - a long
+     model name was simply cut off at the edge of the row.
+     font: inherit keeps the label on the row's own typeface - the site
+     styles every span on a page with the light site face, which would
+     otherwise thin the model name out. */
+  .model-picker-label {
+    font: inherit;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .model-picker-option:hover {
+    background: var(--chat-surface-hover);
+  }
+
+  .model-picker-option.is-selected {
+    background: var(--chat-accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  .chat-mic {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .chat-mic[hidden] {
+    display: none;
+  }
+
+  .chat-mic:hover {
+    background: var(--btn-outline-hover);
+    color: var(--fg);
+  }
+
+  .chat-mic.is-recording {
+    background: var(--chat-danger-surface);
+    color: var(--chat-danger);
+  }
+
+  .chat-mic svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .chat-send {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* `color` is in the transition list on purpose: the icon changes colour in
+       every hover state, so without it the icon would snap while the
+       background is still animating. */
+    transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+  }
+
+  /* Four colour states, in increasing commitment:
+       1. empty, idle    -> transparent (zero colour)
+       2. empty, hover   -> --chat-accent-hover-dim      (muted tint)
+       3. draft, idle    -> --chat-accent-strong         (46% tint)
+       4. draft, hover   -> --chat-accent-strong-hover   (full accent)
+     The two hover rules must stay separate - they intentionally render
+     differently. And `.chat-send:hover` (0,2,0) can never beat
+     `.chat-form.has-draft .chat-send` (0,3,0), so state 4 needs its own
+     `:hover` selector at 0,4,0 rather than sharing the bare one. Keep all of
+     this here: a second bare `.chat-send:hover` further down the sheet cannot
+     out-specify state 4, it only shadows state 2. */
+  .chat-send:hover {
+    background: var(--chat-accent-hover-dim);
+    color: var(--fg);
+    transform: none;
+  }
+
+  .chat-form.has-draft .chat-send:hover {
+    background: var(--chat-accent-strong-hover);
+    color: var(--chat-send-on-accent);
+    transform: none;
+  }
+
+  .chat-form.has-draft .chat-send {
+    background: var(--chat-accent-strong);
+    color: var(--fg);
+  }
+
+  /* Empty composer stays a compact single row (textarea + controls inline).
+     As soon as there is a draft it becomes two rows: textarea on top,
+     controls underneath at full width. This is the original intent - the JS
+     toggles `has-draft` from autosizeInput().
+     flex-basis must be reset, otherwise `flex: 1 1 220px` would apply its
+     220px to HEIGHT inside a column flex container and balloon the textarea. */
+  .chat-form.has-draft {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .chat-form.has-draft .chat-form-top {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .chat-form.has-draft .chat-form-toolbar {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  /* ---- Empty pill: ChatGPT-style single row ----------------------------
+     The toolbar normally wraps the model picker and the mic/send cluster as
+     one flex item, which puts every control on the right of the row. In the
+     empty state the controls split around the textarea instead: picker on
+     the far left (where ChatGPT's "+" sits), textarea centre, mic/send far
+     right. display:contents empties the toolbar's own box so its children
+     become flex items of .chat-form directly and can be ordered across the
+     row; has-draft/expanded/mobile fall back to the toolbar wrapping both
+     groups on its own row below the textarea. */
+  @media (min-width: 861px) {
+    .chat-form:not(.has-draft):not(.is-expanded) .chat-form-toolbar { display: contents; }
+    .chat-form:not(.has-draft):not(.is-expanded) .model-picker { order: 1; }
+    .chat-form:not(.has-draft):not(.is-expanded) .chat-form-top { order: 2; }
+    .chat-form:not(.has-draft):not(.is-expanded) .chat-form-actions { order: 3; }
+    /* The computer picker is panel-only here (no trigger); hiding it avoids
+       two 8px flex gaps around an invisible zero-width item. */
+    .chat-form:not(.has-draft):not(.is-expanded) .computer-picker { display: none; }
+  }
+
+  /* ---- Expanded composer (expand / collapse button) ---------------------
+     .chat-expand floats top-right inside the composer, ChatGPT-style: hidden
+     on the empty pill, shown once there is a draft, and toggling grows the
+     composer into a tall rounded rectangle with the textarea filling it.
+     Placed after the .has-draft rules so the expanded states win any
+     same-specificity tie for .chat-form-top / .chat-form-toolbar. */
+  .chat-form.is-expanded {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    height: min(58vh, 540px);
+  }
+
+  .chat-form.is-expanded .chat-form-top {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .chat-form.is-expanded .chat-form-toolbar {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  /* autosizeInput() drives the textarea height inline; only !important can
+      beat an inline style, and only while expanded. */
+  .chat-form.is-expanded textarea {
+    height: auto !important;
+    max-height: none;
+    flex: 1 1 auto;
+  }
+
+  .chat-expand {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    z-index: 3;
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    /* Invisible (and inert) while the composer is an empty pill so it does
+       not overlay the placeholder; fades in as soon as there is a draft or
+       the composer is expanded. */
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.9);
+    transition: opacity 0.14s ease, transform 0.14s ease, background 0.15s ease, color 0.15s ease;
+  }
+
+  .chat-form.has-draft .chat-expand,
+  .chat-form.is-expanded .chat-expand {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .chat-expand:hover {
+    background: var(--chat-surface-hover);
+    color: var(--fg);
+  }
+
+  .chat-expand svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .chat-expand .chat-expand-close { display: none; }
+  .chat-form.is-expanded .chat-expand .chat-expand-open { display: none; }
+  .chat-form.is-expanded .chat-expand .chat-expand-close { display: block; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat-expand { transition: none; }
+  }
+
+  .chat-send svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .chat-send circle {
+    fill: currentColor;
+  }
+
+  /* Weld to the composer below: square bottom, no bottom border, and the
+     composer's surface so the two read as one slab. Same outline token, minus
+     the bottom edge - the composer's own top border sits exactly on this seam,
+     so the pair gets one continuous outline plus a hairline between the bands. */
+  .queue-bar {
+    position: relative;
+    z-index: 19;
+    background: var(--chat-input-surface);
+    border: 1px solid var(--outline-subtle);
+    border-bottom: 0;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: background 0.18s ease;
+  }
+
+  .queue-bar[hidden] {
+    display: none;
+  }
+
+  .queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    cursor: pointer;
+  }
+
+  .queue-caret {
+    transition: transform 0.15s ease;
+  }
+
+  .queue-bar.is-collapsed .queue-caret {
+    transform: rotate(-90deg);
+  }
+
+  .queue-bar.is-collapsed .queue-list,
+  .queue-bar.is-collapsed .queue-actions {
+    display: none;
+  }
+
+  .queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .queue-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .queue-item {
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+    border-top: 1px solid var(--btn-outline-border);
+    padding-top: 6px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .queue-item:first-child {
+    border-top: none;
+    padding-top: 0;
+  }
+
+  .queue-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .queue-actions button {
+    flex: 1;
+    border-radius: 999px;
+    padding: 7px 12px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    background: transparent;
+    color: var(--fg);
+    border: 1px solid var(--btn-outline-border-strong);
+  }
+
+.queue-actions button:hover {
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
+  /* ---------- History sidebar ---------- */
+  .chat-sidebar {
+    flex-shrink: 0;
+    width: 248px;
+    flex-basis: 248px;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 16px 8px 14px 12px;
+    /* Same CALCULATED hairline as the composer: --outline-subtle, one
+       declaration that follows the theme because --fg flips with it. The
+       old --nav-border was a fixed rgba (6% black / 10% white) that had to
+       be re-declared per theme to stay visible. */
+    border-right: 1px solid var(--outline-subtle);
+    background: var(--chat-sidebar-surface);
+    overflow: hidden;
+    /* Containing block for the absolutely positioned footer overlay
+       (the mobile drawer below switches this to `fixed`, which is a
+       containing block too). */
+    position: relative;
+    transition: width 0.25s ease, flex-basis 0.25s ease, padding 0.25s ease, border-width 0.25s ease;
+    /* Nothing in the sidebar is prose. The wordmark, the conversation
+       titles, the section label, the "Chat" button label and the avatar
+       initial are all controls or labels, and a double click on any of them
+       would otherwise paint a selection block across the column. Same
+       treatment the top-bar pills already get. */
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* A text field is the one thing in here a user may have to select inside
+     (a rename box, a search), so selection comes back for form controls. */
+  .chat-sidebar input,
+  .chat-sidebar textarea {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .chat-sidebar.is-collapsed {
+    width: 0;
+    flex-basis: 0;
+    padding-left: 0;
+    padding-right: 0;
+    border-right-width: 0;
+  }
+
+  /* ---------- The head, 30% smaller ----------
+     The wordmark and the dot art shrink by the same factor, so the lockup
+     keeps its proportions and simply takes up less of the column. The
+     collapse button, when it is there, shrinks with them. */
+  .chat-sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 8px 18px 4px;
+  }
+
+  .chat-brand-mount {
+    display: flex;
+    align-items: center;
+  }
+
+  /* align-items:center only centres boxes. The wordmark's glyph centre (cap
+     top to the p/y descenders) sits below its line-box centre, while the dot
+     art and the collapse icon are already on their box centre. Lift the word
+     by the tuned delta so the whole lockup reads as one line with
+     .sidebar-toggle. */
+  .chat-brand-mount a.brand-mark {
+    min-height: 22px !important;
+    gap: 6px !important;
+  }
+
+  .chat-brand-mount a.brand-mark .brand-mark-word {
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    color: var(--fg) !important;
+    letter-spacing: -0.02em !important;
+    transform: translateY(-1.5px);
+  }
+
+  .chat-brand-mount a.brand-mark .brand-mark-dot {
+    width: 17px !important;
+    height: 17px !important;
+  }
+
+  .sidebar-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .sidebar-toggle:hover {
+    background: var(--chat-surface-hover);
+    color: var(--fg);
+  }
+
+  .sidebar-toggle svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .sidebar-toggle-arrow {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform .2s ease;
+  }
+
+  .sidebar-toggle.is-collapsed .sidebar-toggle-arrow { transform: scaleX(-1); }
+  .sidebar-toggle-mobile.is-collapsed .sidebar-toggle-arrow { transform: scaleX(-1); }
+
+  .sidebar-toggle-mobile {
+    display: none;
+  }
+
+  /* Desktop: the collapse button lives inside the sidebar, so it slides
+     away with it. Reuse the top-bar button as the reopen control. */
+  .chat-sidebar.is-collapsed ~ .chat-main .sidebar-toggle-mobile {
+    display: inline-flex;
+  }
+
+  .history-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    /* The bottom padding is the footer's whole height (fade band + the row's
+       own height + its bottom padding), so the last conversation can always
+       be scrolled up clear of the buttons instead of hiding under them.
+       The side padding is gone: the rows now run the full width of the
+       column, so they line up with the Utilities row and the account card. */
+    padding: 0 0 calc(var(--chat-foot-fade-h) + var(--chat-foot-row-h) + var(--chat-foot-pad-b));
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .history-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .history-empty {
+    padding: 12px 10px;
+    font-size: 13.5px;
+    color: var(--fg-muted);
+  }
+
+  .history-load-more {
+    width: 100%;
+    min-height: 34px;
+    margin-top: 6px;
+    padding: 6px 10px;
+    border: 1px dashed var(--nav-border);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .history-load-more:hover {
+    color: var(--fg);
+    background: var(--chat-surface-hover);
+  }
+
+  .history-load-more[disabled] {
+    opacity: 0.55;
+    cursor: wait;
+  }
+
+  /* The conversation row and the new-chat row are the same shape and the
+     same height - 35px. The title's line box is 19px of that, so the rows
+     are snug but the text still has its own leading. */
+  .history-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 35px;
+    flex-shrink: 0;
+    padding: 3px 10px;
+    /* 8px, the same corner the app gives its other controls of this size
+       (the menu rows, the model picker) - 12px read as a pill on a row
+       this short. */
+    border-radius: 8px;
+    border: none;
+    /* A whisper of a fill, so the list reads as a stack of rows instead of
+       as loose text on a flat panel - see --chat-row-surface. */
+    background: var(--chat-row-surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .history-item-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg);
+  }
+
+  .history-section-label {
+    margin: 0;
+    /* The 18px on top is the gap between the Utilities section above and
+       this one; the Utilities label overrides it, since it has nothing
+       above it but the head. */
+    padding: 18px 10px 4px;
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .history-item:hover {
+    background: var(--chat-row-surface-hover);
+  }
+
+  .history-item.is-active {
+    background: var(--chat-surface-selected);
+    color: var(--fg);
+    font-weight: 500;
+  }
+
+  .history-item-rename,
+  .history-item-delete,
+  .history-item-menu-toggle {
+    flex-shrink: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    margin-left: 2px;
+  }
+
+  .history-item-menu-toggle {
+    display: inline-flex;
+    width: 25px;
+    height: 25px;
+    margin-left: 0;
+    border-radius: 7px;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .history-item-menu-toggle svg { width: 15px; height: 15px; }
+  .history-item-menu-toggle:hover { background: var(--chat-surface-hover); color: var(--fg); }
+  .history-item-menu-toggle[aria-expanded="true"] { background: var(--chat-surface-hover); color: var(--fg); }
+  .history-item-menu {
+    position: fixed;
+    z-index: 1100;
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    width: min(260px, calc(100vw - 24px));
+    max-height: min(320px, calc(100vh - 24px));
+    overflow-y: auto;
+    padding: 8px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 13px;
+    background: var(--chat-popover-surface);
+    box-shadow: var(--chat-shadow-menu);
+    /* The popup is opened FROM the sidebar, so it inherits the sidebar's
+       no-selection rule - it is a stack of button labels, not copyable
+       prose. */
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .history-item-menu.is-open { display: flex; }
+  .history-item-menu-title { overflow: hidden; padding: 7px 10px 2px; color: var(--fg); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  /* The two timestamps of a chat: when it was created, and when it was last
+     used. The last line keeps the gap that separates the block from the
+     buttons below it. */
+  .history-item-menu-date { padding: 0 10px 2px; color: var(--fg-muted); font-size: 11px; }
+  .history-item-menu-date.is-last { padding-bottom: 8px; }
+  .history-item-menu button { display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: auto; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--fg); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
+  .history-item-menu button:hover { background: var(--chat-surface-hover); }
+  .history-item-menu button:disabled { color: var(--fg-muted); cursor: default; }
+  .history-item-menu button:disabled:hover { background: transparent; }
+  .history-item-menu button.is-danger { color: var(--chat-danger); }
+  .history-item-menu button svg { width: 15px; height: 15px; flex-shrink: 0; color: var(--fg-muted); }
+  .history-item-menu button.is-danger svg { color: var(--chat-danger); }
+  .history-item { padding-right: 8px; }
+
+  .history-item:hover .history-item-rename,
+  .history-item:hover .history-item-delete {
+    display: inline-flex;
+  }
+
+  .history-item-rename:hover {
+    background: var(--btn-outline-border);
+    color: var(--fg);
+  }
+
+.history-item-delete:hover {
+      background: var(--chat-accent-soft);
+      color: var(--accent-text);
+    }
+
+  .history-item.is-actions-open .history-item-rename,
+  .history-item.is-actions-open .history-item-delete { display: inline-flex; }
+
+  .history-item-rename svg,
+  .history-item-delete svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* The footer is an overlay pinned to the bottom of the sidebar, not the
+     last row of its flex column: it sits ON TOP of the scrolling history
+     list and fades it out, so the tail rows dissolve into the buttons
+     instead of being sliced off by them.
+
+     The gradient runs from fully transparent at the top of the band to solid
+     --bg by the time the buttons start, so the foot has no visible edge of
+     its own - only the buttons floating on a fading field.
+
+     On the desktop the account control IS the footer: the whole band is
+     one wide row - pfp on the left, name and account type beside it - in
+     the shape of the settings identity card, so the bottom of the column
+     ends with a card instead of a lone circle in the corner. The phone
+     narrows it back down to a plain circle (see the media query).
+
+     Sizing note: an absolutely positioned child is placed against the
+     PADDING BOX, so the foot spans the sidebar's own 12px/8px padding too;
+     the 12px/8px padding here puts the account card exactly on the
+     conversation rows' column, so all three of the column's blocks - the
+     Utilities row, the conversations and this card - share one edge. */
+  .chat-sidebar-foot {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: var(--chat-foot-fade-h) 8px var(--chat-foot-pad-b) 12px;
+    background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--bg) 0%, transparent) 0,
+      color-mix(in srgb, var(--chat-sidebar-surface) 45%, transparent) calc(var(--chat-foot-fade-h) / 2),
+      var(--chat-sidebar-surface) var(--chat-foot-fade-h)
+    );
+  }
+
+  /* ---------- The new-chat control ----------
+     One button, one shape: a row in the Utilities section at the top of
+     the column, on every screen size. It used to have a second, pill
+     shaped copy in the footer - the pill read as a different kind of
+     control from the rows around it, so it is gone. */
+  .new-chat-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    /* The same 35px as a conversation row: the new-chat control is one of
+       the rows in the column, not a special one. */
+    min-height: 35px;
+    padding: 3px 10px;
+    border-radius: 8px;
+    border: none;
+    color: var(--fg);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    cursor: pointer;
+    box-shadow: none;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+  }
+
+  /* The resting fill is a low dose of the accent, so the row sits with the
+     other rows instead of shouting over them; the hover steps that dose up
+     (on the desktop the resting fill is dropped altogether - see the flat
+     rows block below). The label keeps --fg in every state: the hover fill
+     is a pale tint, and white text on it would not read. */
+  .new-chat-btn--util {
+    background: var(--chat-new-button-soft);
+  }
+
+  .new-chat-btn--util:hover {
+    background: var(--chat-new-button);
+  }
+
+  .new-chat-btn--util:active {
+    background: var(--chat-new-button-hover);
+    transform: scale(0.97);
+  }
+
+  .new-chat-btn svg {
+    width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+  }
+
+  /* ---------- Desktop: flat sidebar rows ----------
+     On a pointer-driven screen the sidebar rows read better flat: the
+     new-chat row and the conversation rows carry no fill at rest, the
+     surface only shows up under the pointer, and the row's options
+     button waits for the hover too instead of sitting on every single
+     row all day.
+
+     The phone keeps the filled rows and the always-there button: there
+     is no pointer to hover with, so both affordances have to be
+     permanent there. That is why this block is desktop-only - the base
+     rules above stay the phone's rules. */
+  @media (min-width: 861px) {
+    .new-chat-btn--util {
+      background: transparent;
+    }
+
+    .history-item {
+      background: transparent;
+    }
+
+    /* The options button is invisible until the row is pointed at, but
+       it must stay visible for as long as it holds the open menu, and
+       for keyboard users it appears as soon as the row takes focus -
+       otherwise there would be a tab stop with nothing on screen. */
+    .history-item-menu-toggle {
+      display: none;
+    }
+
+    .history-item:hover .history-item-menu-toggle,
+    .history-item:focus-within .history-item-menu-toggle,
+    .history-item-menu-toggle[aria-expanded="true"] {
+      display: inline-flex;
+    }
+  }
+
+  .new-chat-label {
+    font-weight: 600;
+  }
+
+  /* ---------- Utilities section ----------
+     A fixed block above the scrolling history list, so the new-chat row
+     stays put while the conversations scroll under it. The row itself
+     wears a history item's shape - full width, the row's radius and
+     padding, icon and label lined up on the left - so it reads as the
+     first entry of the column instead of a pill floating above it. */
+  .chat-sidebar-utils {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+
+  .chat-sidebar-utils .history-section-label {
+    padding: 0 10px 4px;
+  }
+
+  /* ---------- The account control ----------
+     It covers the whole foot: one wide row, pfp on the left, the name and
+     the account type stacked beside it, in the shape of the settings
+     identity card - and in the same surface the conversation rows use, so
+     the column ends with one more row rather than with a different kind
+     of card. */
+  .sidebar-account-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    width: 100%;
+    min-height: var(--chat-foot-row-h);
+    flex-shrink: 0;
+    padding: 10px;
+    border-radius: 8px;
+    border: none;
+    background: var(--chat-account-surface);
+    color: var(--fg);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.12s ease;
+  }
+
+  .sidebar-account-btn:hover {
+    background: var(--chat-account-surface-hover);
+  }
+
+  .sidebar-account-btn .account-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--chat-foot-avatar-h);
+    height: var(--chat-foot-avatar-h);
+    flex-shrink: 0;
+    border: none;
+    border-radius: 50%;
+    color: var(--bg);
+    font-size: 13px;
+    font-weight: 600;
+    background: var(--chat-avatar-surface);
+    background-position: center;
+    background-size: cover;
+  }
+
+  .account-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .account-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .account-type {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .account-panel-up {
+    top: auto;
+    bottom: calc(100% + 8px);
+    left: 0;
+    right: auto;
+    min-width: 232px;
+    padding: 8px;
+  }
+
+  .account-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 8px 12px;
+  }
+
+  .account-panel-avatar {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--fg);
+    color: var(--bg);
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .account-panel-head-text {
+    min-width: 0;
+  }
+
+  .account-panel-head-text .account-panel-name {
+    margin: 0 0 1px;
+  }
+
+  .account-panel-sub {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .account-row.is-button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .account-row.is-button svg {
+    flex-shrink: 0;
+    width: 15px;
+    height: 15px;
+    color: var(--fg-muted);
+  }
+
+  #settings-logout {
+    color: var(--fg);
+    border-color: var(--outline-subtle);
+    background: transparent;
+  }
+
+  #settings-logout:hover {
+    color: var(--fg);
+    border-color: var(--outline-subtle);
+    background: var(--btn-outline-hover);
+  }
+
+  #settings-delete-all-chats,
+  .account-row-danger {
+    color: var(--chat-danger);
+    border-color: var(--outline-subtle);
+    background: transparent;
+  }
+
+  #settings-delete-all-chats:hover,
+  .account-row-danger:hover {
+    color: var(--chat-danger);
+    border-color: var(--outline-subtle);
+    background: var(--btn-outline-hover);
+  }
+
+  .account-row-danger svg,
+  .account-row-danger:hover svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    color: var(--chat-danger);
+  }
+
+  /* ---------- Chat top bar ---------- */
+  /* The actions pill is out of flow (position:absolute), so the header has to
+     reserve its height or it spills over the first message. It used to be
+     12px tall (padding 12px 16px 0) while the pill below measured 98x52 at
+     top:14 - a 54px overflow that covered message content at 1024x768.
+     position:relative makes .chat-top-actions anchor here instead of to
+     .chat-main / the viewport, so the pill can never drift out of the header. */
+  .chat-top {
+    flex-shrink: 0;
+    position: relative;
+    padding: 12px 16px 0;
+    min-height: 66px;
+  }
+
+  .chat-top:empty {
+    display: block;
+  }
+
+  /* ---------- Empty state: the hero and the composer centre together -----
+     The composer used to be a child of .chat-wrap, so the `:not(.has-messages)
+     .chat-form` rule here could centre it under the hero. It now lives at the
+     end of the pinned .chat-input-area and that selector matches nothing: with
+     no messages the hero floated alone at mid-screen while the composer sat on
+     the floor 250px below it. .chat-wrap stops claiming the leftover column
+     height (nothing to scroll yet) and the two blocks take matching auto
+     margins, which centres the pair in the space BELOW the header - centring
+     .chat-main instead would drag the top bar off the top edge with it. That
+     mid-screen slot is also what gives .is-settling somewhere to travel from. */
+  .chat-wrap:not(.has-messages) {
+    justify-content: center;
+    flex: 0 1 auto;
+    margin-top: auto;
+    /* Content-sized and centred now, so the scroll gutter's padding just
+       pads the stack unevenly. The hero's own 28px margin sets the gap. */
+    padding: 0 20px;
+    /* There is nothing to scroll before the first message, and the orbit
+       mark's click burst deliberately travels past the hero. Clipping here
+       would crop the burst to the text block's own height, so let it out
+       into .chat-main, which still bounds it at the window edges. */
+    overflow: visible;
+  }
+
+  .chat-wrap:not(.has-messages) .chat-messages { flex: 0 0 auto; }
+
+  /* The floor padding and the form's top margin exist to clear the
+     conversation sitting above them; centred, there is nothing to clear. The
+     margin-bottom is the other half of the pair's centring. */
+  .chat-wrap:not(.has-messages) ~ .chat-input-area {
+    padding-bottom: 0;
+    margin-bottom: auto;
+  }
+
+  .chat-wrap:not(.has-messages) ~ .chat-input-area .chat-form { margin-top: 0; }
+
+.chat-clear:hover {
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
+  /* ---- Stacked input group -------------------------------------------
+     The composer is the base slab and the queue bar welds onto it as a flush
+     band: one shared surface, square seam, radius carried only by the
+     topmost band so the pair reads as a single rounded slab rather than two
+     floating cards. The 1px seam between them is the composer's top border.
+
+     The scroll pill floats just above whatever is topmost. --scroll-bottom-gap
+     is the clearance under it and --scroll-bottom-offset is the measured
+     distance from the bottom of .chat-input-area up to that topmost band;
+     positionScrollBtn() keeps the offset current and the literal here is only
+     the pre-script fallback. The faded caption does not count: while it is
+     hidden the pill drops onto the next band and takes the caption's slot. */
+  .scroll-bottom {
+    --scroll-bottom-offset: 140px;
+    --scroll-bottom-gap: 8px;
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(var(--scroll-bottom-offset) + var(--scroll-bottom-gap));
+    /* No transition on `bottom`: the offset is a live measurement, and an
+       animated bottom made every recalculation read as the pill wandering.
+       It should just stay where the measurement puts it. */
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 7px 13px 7px 15px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 18px;
+    background: var(--chat-input-surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.14), 0 4px 12px rgba(0,0,0,0.10);
+  }
+
+  /* A flex item with an explicit box, so the chevron lands dead centre and
+     on the text baseline. The old text glyph rode the font baseline and
+     sat ~5px low inside the circle. */
+  .scroll-bottom svg {
+    display: block;
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+
+  /* Queue bar as a band: square bottom welds to the composer, rounded top.
+     No -1px top shadow any more: it would stack on top of the band's own 1px
+     top border as a 2px double line. The composer's top border is the seam. */
+  .queue-bar:not([hidden]) {
+    border-top-left-radius: var(--stack-radius);
+    border-top-right-radius: var(--stack-radius);
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  /* The question dock, when up, is the topmost band and owns the rounded top
+     edge; the queue bar under it passes the seam through with square corners.
+     Its own square bottom edge (.question-card) leaves the queue's top border
+     as the single hairline between the two. */
+  .chat-input-area:has(.question-dock.is-active) .queue-bar:not([hidden]) {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+
+  /* Focus lightens the whole slab in one step: the composer swaps to the
+     focus surface on :focus-within, so every welded band follows it and the
+     seams never show two different surfaces. Question-dock interaction does
+     not match: the dock is not inside the form. */
+  .chat-input-area:has(.chat-form:focus-within) .queue-bar,
+  .chat-input-area:has(.chat-form:focus-within) .question-card {
+    background: var(--chat-input-focus-surface);
+  }
+
+  /* What sits on the composer squares off its top corners and welds flush;
+     left alone it keeps the full pill shape and its usual breathing room
+     above the conversation. */
+  .chat-input-area:has(.queue-bar:not([hidden])) .chat-form,
+  .chat-input-area:has(.question-dock.is-active) .chat-form {
+    margin-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+
+  .scroll-bottom[hidden] {
+    display: none;
+  }
+
+  /* ---------- Overlay shield ----------
+     While an overlay is open (the mobile drawer, the chat options popup, the
+     rename/delete dialog, the settings panel) this transparent sheet covers
+     the page and every layer below the top one. A tap on the dim area is
+     therefore swallowed by the overlay instead of reaching the chat behind
+     it. The z-index is set from the top layer (one step below it), so the
+     layer itself stays clickable while everything underneath is not. */
+  .overlay-shield {
+    position: fixed;
+    inset: 0;
+    z-index: 99;
+    display: none;
+    background: transparent;
+  }
+
+  .overlay-shield.is-visible {
+    display: block;
+  }
+
+  @media (max-width: 860px) {
+    #fullscreen-setting-row { display: none; }
+
+    /* ---------- Empty state: composer pinned to the floor on phones -------
+       Desktop centres the hero and the composer as a PAIR (see the
+       .chat-wrap:not(.has-messages) auto-margin block above), which reads
+       fine on a tall screen but buries the input halfway up a phone. Here the
+       hero keeps the centring and the composer stops participating in it: the
+       wrapper takes the whole leftover column and centres the greeting inside
+       itself, while .chat-input-area drops its bottom auto-margin and gets its
+       normal floor padding back so it welds to the bottom of the viewport.
+
+       Side effect: both states now put the composer on the same line, so
+       enterChatMode()'s FLIP measures ~0 travel and settleForm() bails on its
+       `shift > 0` guard - no settle animation on mobile, which is what we
+       want anyway since there is nowhere to travel from. */
+    .chat-wrap:not(.has-messages) {
+      flex: 1 1 auto;
+      margin-top: 0;
+    }
+
+    .chat-wrap {
+      max-width: none;
+      padding-inline: 12px;
+    }
+
+    .chat-input-area {
+      --chat-input-gutter: 12px;
+    }
+
+    .chat-wrap:not(.has-messages) ~ .chat-input-area {
+      margin-bottom: 0;
+      padding-bottom: 20px;
+    }
+
+    .chat-form {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+    }
+
+    /* flex:0 0 auto resets the basis - in a column container `flex-basis`
+       is a HEIGHT, so the inherited `flex:1 1 220px` from the row layout
+       above would otherwise give the input a 220px tall box on every phone.
+       Same reset .chat-form.has-draft already does, so empty and typed
+       composers match. */
+    .chat-form .chat-form-top,
+    .chat-form .chat-form-toolbar {
+      width: 100%;
+      flex: 0 0 auto;
+    }
+
+    .chat-form .chat-form-toolbar {
+      justify-content: space-between;
+    }
+
+    /* The mobile drawer takes over the whole page edge to edge instead of
+       covering a partial column: a phone has no width to spare beside a
+       280px sheet. */
+    .chat-sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 100;
+      width: 100%;
+      background: var(--chat-sidebar-surface);
+      border-right: 0;
+      transform: translateX(-100%);
+      transition: transform 0.25s ease;
+      margin-left: 0;
+      /* Native scrolling stays vertical only (the history list); horizontal
+         drags belong to the swipe-to-close gesture in the script below. */
+      touch-action: pan-y;
+    }
+
+    .chat-sidebar.is-open {
+      transform: translateX(0);
+    }
+
+    /* ---------- The sidebar on a phone ----------
+       The drawer is edge to edge and takes over the whole page, but the
+       column INSIDE it is the desktop's column: the brand, then the
+       Utilities section with the new-chat row, then the conversations,
+       then the account card at the foot. The phone used to have its own
+       pill-shaped new-chat button down in the footer - a different kind
+       of control sitting under the list, which read as a mistake rather
+       than as a variation - so the row is all there is now.
+
+       The only phone-specific value left is the fade: the list has to
+       dissolve into the account card over a longer run on a screen this
+       tall. */
+    :root {
+      --chat-foot-fade-h: 56px;
+    }
+
+    /* The dimming of the chat underneath lives on its own fixed layer
+       instead of a 100vw box-shadow glued to the drawer - a shadow would
+       travel sideways with the drawer during a closing swipe, while this
+       one just fades with the drag's progress. */
+    .chat-sidebar-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 99;
+      background: var(--chat-backdrop);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+
+    .chat-sidebar-backdrop.is-visible {
+      opacity: 1;
+    }
+
+    /* While a swipe has the drawer, transitions are suspended so the drawer
+       tracks the finger exactly; restoring them on release lets it fly out
+       or snap back from wherever the finger left it. */
+    .chat-sidebar.is-dragging,
+    .chat-sidebar-backdrop.is-dragging {
+      transition: none;
+    }
+
+    .sidebar-toggle:not(.sidebar-toggle-mobile) {
+      display: none;
+    }
+
+    .sidebar-toggle-mobile {
+      display: inline-flex;
+    }
+
+    .history-item.is-actions-open {
+      position: relative;
+      z-index: 5;
+      overflow: visible;
+      background: var(--chat-surface-hover);
+    }
+
+    .history-item.is-actions-open .history-item-rename,
+    .history-item.is-actions-open .history-item-delete {
+      position: absolute;
+      top: calc(100% + 4px);
+      width: 32px;
+      height: 32px;
+      border: 1px solid var(--outline-subtle);
+      border-radius: 9px;
+      background: var(--chat-surface);
+      box-shadow: var(--chat-shadow-menu);
+    }
+
+    .history-item.is-actions-open .history-item-rename { right: 44px; }
+    .history-item.is-actions-open .history-item-delete { right: 8px; }
+  }
+
+  /* ---------- Settings dialog ---------- */
+  .settings-modal-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 600;
+    display: flex;
+    align-items: stretch;
+    justify-content: stretch;
+    padding: 0;
+    background: var(--chat-main-surface);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.22s ease, visibility 0.22s;
+  }
+
+  .settings-modal-overlay.is-visible {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  .settings-modal {
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    background: var(--chat-main-surface);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 24px clamp(18px, 4vw, 42px) 40px;
+    transform: translateY(10px);
+    transition: transform 0.24s cubic-bezier(.22, 1, .36, 1);
+  }
+
+  .settings-modal::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings-modal-overlay.is-visible .settings-modal {
+    transform: translateY(0);
+  }
+
+  .settings-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .settings-modal {
+    color: var(--fg);
+  }
+
+  .settings-modal-head h2 {
+    font-size: 1.2rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+  }
+
+  .settings-modal-close {
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .settings-modal-close:hover {
+    background: var(--btn-outline-hover);
+    color: var(--fg);
+  }
+
+  .settings-modal-close svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .settings-identity {
+    margin-top: 20px;
+    padding: 18px;
+    border-radius: 16px;
+    background: var(--btn-outline-hover);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .settings-identity-avatar {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--fg);
+    color: var(--bg);
+    font-size: 14px;
+    font-weight: 650;
+    overflow: hidden;
+    background-size: cover;
+    background-position: center;
+  }
+
+  .settings-identity-text {
+    min-width: 0;
+  }
+
+  .settings-identity-name {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settings-identity-label {
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--fg-muted);
+    font-weight: 400;
+  }
+  .settings-identity-photo {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .settings-identity-photo input { display: none; }
+
+  .settings-profile-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+  .settings-profile-status { color: var(--fg-muted); font-size: 12px; text-align: right; }
+
+  .settings-modal-row {
+    padding: 12px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    min-height: 56px;
+  }
+
+  /* Padding rather than margin: the first section title is the first child
+     here, so its top margin would collapse into .settings-content's and the
+     two would merge instead of adding up. 76px matches the gap between the
+     Appearance rows and Dangerous zone: 64px title margin + 12px row padding. */
+  .settings-content {
+    min-width: 0;
+    padding-top: 76px;
+  }
+
+  .settings-section-title {
+    margin: 0 0 8px;
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 650;
+    text-transform: uppercase;
+  }
+
+  /* With the row rules gone, spacing alone carries the grouping, so the margin
+     below the Appearance rows is generous enough to read as a new section. */
+  .settings-section-title--danger {
+    margin-top: 64px;
+  }
+
+  .theme-picker {
+    display: flex;
+    flex-shrink: 0;
+    gap: 4px;
+    padding: 4px;
+    /* Same CALCULATED hairline as the composer: --outline-subtle. The old
+       --btn-outline-border-strong ring made the picker the loudest thing in
+       the dialog, louder than the section it belongs to. */
+    border: 1px solid var(--outline-subtle);
+    border-radius: 10px;
+    background: var(--btn-outline-hover);
+  }
+
+  /* Theme and Style are both label-only now - the circular preview swatches
+     are gone - so the buttons carry their own padding instead of being sized
+     against a preview element. */
+  .theme-choice {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 5px 14px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .theme-choice[aria-pressed="true"] {
+    /* The selected chip lifts from the picker's tinted rail without becoming
+       a white tile in the light theme. */
+    border-color: var(--outline-subtle);
+    background: var(--chat-main-surface);
+    color: var(--fg);
+  }
+
+  .settings-section { padding: 0; border: 0; border-radius: 0; background: transparent; }
+  .settings-section-title { color: var(--fg-muted); }
+  .settings-modal-row-text p { color: var(--fg-muted); }
+  .model-picker-panel, .computer-picker .model-picker-panel { background: var(--chat-popover-surface); border-color: var(--outline-subtle); color: var(--fg); box-shadow: var(--chat-shadow-menu); }
+  /* Every outline inside the settings dialog and popups uses the same
+     theme-aware hairline as the composer. The shared .btn-outline in style.css
+     still draws the heavy 3:1 ring; the buttons that live inside these
+     surfaces re-declare it here, so the whole dialog and every popup are
+     cut from one piece of cloth. The label inside the button still carries
+     the control, and the hover fill is what marks it. */
+  .settings-modal .btn-outline,
+  .confirm-modal .btn-outline,
+  .account-notice .btn-outline { border-color: var(--outline-subtle); }
+  html[data-theme="light"] .settings-modal .btn-outline,
+  html[data-theme="light"] .settings-modal #settings-logout,
+  html[data-theme="light"] .settings-modal #settings-delete-all-chats {
+    background-color: color-mix(in srgb, var(--fg) 8%, var(--chat-popover-surface));
+  }
+  html[data-theme="light"] .settings-modal .btn-outline:hover,
+  html[data-theme="light"] .settings-modal #settings-logout:hover,
+  html[data-theme="light"] .settings-modal #settings-delete-all-chats:hover {
+    background-color: color-mix(in srgb, var(--fg) 12%, var(--chat-popover-surface));
+  }
+  .model-picker-option:hover { background: var(--chat-surface-hover); }
+  .chat-send svg { fill: currentColor; }
+  .btn-primary { color: var(--chat-on-accent); }
+  .menu-surface, .model-picker-panel, .msg-meta-menu, .history-item-menu { background-color: var(--chat-popover-surface); }
+  .model-picker-option, .history-item-menu button, .msg-meta-menu .meta-btn { min-height: 36px; padding: 7px 10px; border-radius: 8px; color: var(--fg); font-size: 13px; }
+  .settings-identity-avatar { background-color: var(--fg); color: var(--bg); }
+
+  .settings-modal-row-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .settings-modal-row-text h3 {
+    font-size: 0.95rem;
+    font-weight: 500;
+    margin: 0 0 3px;
+    line-height: 1.3;
+    color: var(--fg);
+  }
+
+  .settings-modal-row-text p {
+    color: var(--fg-muted);
+    font-size: 0.85rem;
+    line-height: 1.45;
+    max-width: 38ch;
+    margin: 0;
+    font-weight: 400;
+  }
+
+  .settings-modal-actions {
+    margin-top: 0;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .settings-modal-row .settings-modal-actions {
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+
+  @media (max-width: 600px) {
+    /* ---------- Settings is a PAGE on a phone ----------
+       On a desktop the settings is a dialog floating over the chat. A phone
+       has no room for that, so the sheet takes the whole viewport edge to
+       edge (the same treatment the mobile drawer gets): the chat behind it
+       is completely covered, the dimmed backdrop is gone, and the settings
+       reads as a page of its own. */
+    .settings-modal-overlay {
+      align-items: stretch;
+      justify-content: stretch;
+      padding: 0;
+      background: var(--bg);
+    }
+
+    .settings-modal {
+      width: 100%;
+      max-width: none;
+      height: auto;
+      max-height: none;
+      min-height: 0;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      transform: none;
+      /* The page scrolls inside the sheet, so the chat behind it must not
+         take over the gesture once the sheet reaches its end. */
+      overscroll-behavior: contain;
+    }
+
+    /* The desktop rule scales the dialog in when it opens; a full page
+       does not slide, it is simply there. */
+    .settings-modal-overlay.is-visible .settings-modal {
+      transform: none;
+    }
+
+    /* Sticky header: the title and the close button stay put while the
+       page scrolls under them. */
+    .settings-modal-head {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      padding: calc(12px + env(safe-area-inset-top)) 18px 12px;
+      background: var(--bg);
+    }
+
+    /* The identity card is inset from the edges like the rows below it. */
+    .settings-identity {
+      margin: 16px 18px 0;
+      padding: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* The photo actions sit below the identity line with a plain gap, no
+       separator rule: on a phone the card is one column and the line read
+       as a stray divider. */
+    .settings-identity-photo {
+      margin-left: 0;
+      width: 100%;
+      align-items: stretch;
+      padding-top: 10px;
+      border-top: 0;
+    }
+
+    .settings-profile-controls,
+    .settings-profile-status { justify-content: flex-start; text-align: left; }
+
+    /* One long scroll: the sheet itself is the scroll container and the
+       content simply flows under the sticky header. */
+    .settings-content {
+      padding: 28px 18px calc(24px + env(safe-area-inset-bottom));
+      overflow: visible;
+    }
+  }
+
+  .confirm-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: var(--chat-backdrop);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.2s ease, visibility 0.2s;
+  }
+
+  .confirm-modal-overlay.is-visible {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  .confirm-modal {
+    width: min(100%, 380px);
+    padding: 22px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 18px;
+    background: var(--chat-popover-surface);
+    box-shadow: var(--chat-shadow-dialog);
+  }
+
+  .confirm-modal h2 {
+    color: var(--fg);
+    font-size: 1.1rem;
+    font-weight: 700;
+  }
+
+  .confirm-modal-message {
+    margin-top: 10px;
+    color: var(--fg-muted);
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+
+  /* The rename-chat text input. It used to borrow .outline-style-select for
+     its styling, which went away with the settings outline picker. */
+  .confirm-input {
+    width: 100%;
+    margin-top: 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    /* Same CALCULATED hairline as the composer: --outline-subtle. */
+    border: 1px solid var(--outline-subtle);
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+  }
+
+  /* The field is deliberately inert: no hover tint, no focus ring and no
+     selection highlight. It is the only input in the popup and it is focused
+     the moment the popup opens, so any of those states would only ever be
+     noise around the text. The Cancel/Save buttons keep their own focus
+     ring, so keyboard users still get a focus indicator. */
+  .confirm-input:hover,
+  .confirm-input:focus,
+  .confirm-input:focus-visible {
+    border-color: var(--outline-subtle);
+    background: var(--bg);
+    outline: none;
+  }
+
+  /* Text selected inside the field paints nothing. The dialog still selects
+     the current title on open so that typing replaces it, it just does not
+     flash a highlight. */
+  .confirm-input::selection,
+  .confirm-input::-moz-selection {
+    background: transparent;
+    color: inherit;
+  }
+
+  .confirm-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  /* The Cancel button in the confirm popup follows the same white-text
+     treatment as the Settings danger buttons. The OK button no longer uses
+     the filled .btn-primary variant: it always carries the outline
+     treatment, so the Rename dialog (pencil icon, "Save") and the Delete
+     dialog (trash icon, "Delete") are the same button apart from the glyph
+     and the colour - green for the positive action, red for the destructive
+     one. */
+  #confirm-modal-cancel {
+    color: var(--fg);
+  }
+
+  /* Positive variant of the popup's OK button (the pencil on the Rename
+     chat Save button). Same outline shape as .account-row-danger, but
+     green, so a save never reads as a delete. */
+  .confirm-modal-ok {
+    color: var(--chat-success);
+    border-color: var(--outline-subtle);
+    background: transparent;
+  }
+
+  .confirm-modal-ok:hover {
+    color: var(--chat-success);
+    border-color: var(--outline-subtle);
+    background: var(--btn-outline-hover);
+  }
+
+  .confirm-modal-ok svg,
+  .confirm-modal-ok:hover svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    color: var(--chat-success);
+  }
+
+  /* Icons inside the popup's OK button (the pencil on the Rename-chat Save
+     button) match the 15px treatment of the trash icon in the danger
+     .account-row-danger buttons. No colour override: currentColor follows
+     the button text. */
+  #confirm-modal-ok svg,
+  #confirm-modal-ok:hover svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+
+  .account-notice-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 750;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: var(--chat-backdrop);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.2s ease, visibility 0.2s;
+  }
+
+  .account-notice-overlay.is-visible { opacity: 1; visibility: visible; }
+
+  .account-notice {
+    width: min(100%, 390px);
+    padding: 26px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 20px;
+    background: var(--chat-popover-surface);
+    color: var(--fg);
+    box-shadow: var(--chat-shadow-dialog);
+    transform: translateY(10px) scale(0.98);
+    transition: transform 0.2s ease;
+  }
+
+  .account-notice-overlay.is-visible .account-notice { transform: translateY(0) scale(1); }
+
+  .account-notice-icon {
+    flex: 0 0 46px;
+    width: 46px;
+    height: 46px;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    /* Same CALCULATED hairline as the composer: --outline-subtle. */
+    border: 1px solid var(--outline-subtle);
+    border-radius: 15px;
+    background: var(--chat-surface-hover);
+    color: var(--fg);
+  }
+
+  .account-notice-head { display: flex; align-items: center; gap: 14px; }
+  .account-notice-icon svg { width: 23px; height: 23px; }
+  .account-notice h2 { font-size: 1.15rem; font-weight: 650; letter-spacing: -0.02em; }
+  .account-notice p { margin-top: 9px; color: var(--fg-muted); font-size: 0.92rem; line-height: 1.55; }
+  .account-notice-actions { display: flex; justify-content: center; margin-top: 22px; }
+  .account-notice-actions .btn { min-width: 160px; }
+
+  /* ---------- Model picker: ChatGPT trigger pill + GitLab-style popup -----
+     Idle trigger = transparent; hover/open = the soft pill fill from
+     image 4. The popup keeps every existing option and label untouched - it
+     only gains the image 5 presentation: roomier rounded rows with a left
+     gutter that carries a check mark on the selected model.
+     Declared at the end of the sheet on purpose: the same properties are
+     re-declared for these classes earlier (the group rule that also styles
+     .msg-meta-menu etc.), and this block must win those ties. */
+  .model-picker-trigger {
+    padding: 0;
+    border-radius: 50%;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .model-picker-trigger:hover {
+    background: var(--chat-surface-hover);
+    color: var(--fg);
+  }
+
+  .model-picker.is-open .model-picker-trigger {
+    background: var(--chat-surface-hover);
+    color: var(--fg);
+  }
+
+  .model-picker-panel {
+    border-radius: 14px;
+    padding: 6px;
+  }
+
+  .model-picker-group-label {
+    margin: 3px 10px 4px;
+  }
+
+  .model-picker-option {
+    gap: 10px;
+    min-height: 40px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    /* GitLab-style rows: the selected model reads through the check mark in
+       the left gutter and a heavier label, not an accent wash. */
+  }
+
+  /* The check mark is the row's FIRST flex item, and every row has one:
+     the rows that are not selected carry an empty 16px box in its place.
+     The mark therefore holds its own space in the flow and can never land
+     on the label, whatever padding the row ends up with. It used to be a
+     floating box that only the selected row had, and the label's left
+     padding was the only thing keeping the two apart - one padding rule
+     away from the mark sitting on the text. */
+  .model-picker-option::before {
+    content: "";
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+  }
+
+  .model-picker-option.is-selected {
+    background: transparent;
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .model-picker-option.is-selected::before {
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4.5 12.5l4.8 4.8L20 6.6' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+    mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4.5 12.5l4.8 4.8L20 6.6' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  }
+
+  /* Declared after .is-selected on purpose: hovering the selected row still
+      gets the standard hover fill. */
+  .model-picker-option:hover {
+    background: var(--chat-surface-hover);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .model-picker-trigger { transition: none; }
+  }
+
+  /* Settings is a workspace page at every viewport size. */
+  .settings-modal-overlay {
+    align-items: stretch;
+    justify-content: stretch;
+    padding: 0;
+    background: var(--bg);
+  }
+
+  .settings-modal {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--bg);
+    box-shadow: none;
+    transform: translateY(8px);
+    transition: transform 0.2s ease;
+  }
+
+  .settings-modal-overlay.is-visible .settings-modal { transform: none; }
+
+  .settings-modal-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding: 14px clamp(20px, 5vw, 64px);
+    border-bottom: 1px solid var(--nav-border);
+    background: var(--bg);
+  }
+
+  .settings-identity {
+    width: min(100% - 48px, 1120px);
+    margin: 24px auto 0;
+    border: 1px solid var(--nav-border);
+    background: var(--surface-raised);
+  }
+
+  .settings-content {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(28px, 5vw, 64px);
+    width: min(100% - 48px, 1120px);
+    margin: 0 auto;
+    padding: 32px 0 72px;
+  }
+
+  .settings-sidebar { position: sticky; top: 78px; min-width: 0; }
+  .settings-search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 40px;
+    padding: 0 11px;
+    border: 1px solid var(--nav-border);
+    border-radius: 10px;
+    background: var(--surface-raised);
+    color: var(--fg-muted);
+  }
+  .settings-search-wrap svg { flex: none; width: 17px; height: 17px; }
+  .settings-search-wrap input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    color: var(--fg);
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+  }
+  .settings-search-wrap input::placeholder { color: var(--fg-muted); }
+  .settings-nav { display: grid; gap: 4px; margin-top: 18px; }
+  .settings-nav-item {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+    transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+  }
+  .settings-nav-item:hover { color: var(--fg); background: var(--btn-outline-hover); }
+  .settings-nav-item.is-active { color: var(--fg); border-color: var(--nav-border); background: var(--surface-raised); }
+  .settings-main { min-width: 0; }
+  .settings-page-section { padding: 20px 22px; border: 1px solid var(--nav-border); border-radius: 16px; background: var(--surface-raised); }
+  .settings-page-section + .settings-page-section { margin-top: 16px; }
+  .settings-page-section[hidden] { display: none; }
+  .settings-page-section .settings-section-title { margin-bottom: 12px; color: var(--fg); font-size: 1.05rem; font-weight: 600; text-transform: none; letter-spacing: -0.01em; }
+  .settings-page-section .settings-modal-row { border-top: 1px solid var(--nav-border); }
+  .settings-page-section .settings-modal-row:first-of-type { border-top: 0; }
+  .settings-section-copy { margin: 0 0 16px; color: var(--fg-muted); font-size: 13px; line-height: 1.5; }
+  .settings-select {
+    min-width: 170px;
+    min-height: 38px;
+    padding: 7px 32px 7px 11px;
+    border: 1px solid var(--nav-border);
+    border-radius: 9px;
+    color: var(--fg);
+    background: var(--bg);
+    font: inherit;
+    font-size: 13px;
+  }
+  .settings-usage-wrap { overflow-x: auto; }
+  .settings-usage-table { width: 100%; min-width: 500px; border-collapse: collapse; font-size: 13px; }
+  .settings-usage-table th,
+  .settings-usage-table td { padding: 11px 14px 11px 0; border-bottom: 1px solid var(--nav-border); text-align: left; vertical-align: top; color: var(--fg-muted); line-height: 1.5; }
+  .settings-usage-table th { color: var(--fg); font-weight: 600; white-space: nowrap; }
+  .settings-usage-table thead th { color: var(--fg-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .settings-usage-table tbody tr:last-child th,
+  .settings-usage-table tbody tr:last-child td { border-bottom: 0; }
+  .settings-usage-updated { min-height: 18px; margin-top: 10px; color: var(--fg-muted); font-size: 11px; }
+
+  /* Service status, adapted from the Simplicity status page. The words
+     carry the meaning; colour only repeats them, and every state keeps
+     contrast in both themes. */
+  .settings-status { --status-ok: #1E7B34; --status-warn: #8A5300; --status-bad: #B3261E; display: grid; gap: 10px; }
+  html[data-theme="dark"] .settings-status { --status-ok: #7FD998; --status-warn: #E8B45A; --status-bad: #FF8A80; }
+  .settings-status-banner,
+  .settings-status-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--nav-border);
+    border-radius: 12px;
+    background: var(--bg);
+  }
+  .settings-status-glyph {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--fg-muted);
+  }
+  .settings-status-glyph svg { width: 15px; height: 15px; }
+  .settings-status-text { display: grid; gap: 1px; min-width: 0; }
+  .settings-status-title { color: var(--fg); font-size: 13px; font-weight: 600; }
+  .settings-status-state { color: var(--fg-muted); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+  .settings-status-banner.state-operational .settings-status-glyph,
+  .settings-status-row[data-state="operational"] .settings-status-glyph,
+  .settings-status-banner.state-operational .settings-status-state,
+  .settings-status-row[data-state="operational"] .settings-status-state { color: var(--status-ok); }
+  .settings-status-banner.state-degraded .settings-status-glyph,
+  .settings-status-row[data-state="degraded"] .settings-status-glyph,
+  .settings-status-banner.state-degraded .settings-status-state,
+  .settings-status-row[data-state="degraded"] .settings-status-state { color: var(--status-warn); }
+  .settings-status-banner.state-not_operational .settings-status-glyph,
+  .settings-status-row[data-state="not_operational"] .settings-status-glyph,
+  .settings-status-banner.state-not_operational .settings-status-state,
+  .settings-status-row[data-state="not_operational"] .settings-status-state { color: var(--status-bad); }
+  .settings-status-banner.state-loading .settings-status-glyph,
+  .settings-status-row[data-state="loading"] .settings-status-glyph { border-style: dotted; }
+  .settings-status-rows { display: grid; gap: 8px; }
+  .settings-status-rows[hidden] { display: none; }
+  .settings-status-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 2px; color: var(--fg-muted); font-size: 11px; }
+  .settings-status-refresh { min-height: 34px; padding: 6px 14px; font-size: 12px; }
+  .settings-status-refresh[disabled] { opacity: 0.55; cursor: wait; }
+
+  @media (max-width: 700px) {
+    .settings-modal-head { padding: calc(12px + env(safe-area-inset-top)) 18px 12px; }
+    .settings-identity { width: calc(100% - 36px); margin-top: 16px; }
+    .settings-content { display: block; width: 100%; padding: 20px 18px calc(28px + env(safe-area-inset-bottom)); }
+    .settings-sidebar { position: static; margin-bottom: 20px; }
+    .settings-nav { display: flex; overflow-x: auto; gap: 6px; margin-top: 10px; padding-bottom: 3px; }
+    .settings-nav-item { width: auto; min-width: max-content; min-height: 36px; text-align: center; }
+    .settings-page-section { padding: 16px; }
+    .settings-modal-row { align-items: flex-start; flex-wrap: wrap; }
+    .settings-modal-row .settings-modal-actions,
+    .settings-modal-row > .btn,
+    .settings-modal-row > .theme-picker,
+    .settings-modal-row > .settings-select { margin-left: 0; }
+  }
+
+  .profile-crop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 720;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: var(--chat-backdrop);
+  }
+  .profile-crop-overlay[hidden] { display: none; }
+  .profile-crop-dialog { width: min(100%, 480px); padding: 22px; border: 1px solid var(--outline-subtle); border-radius: 20px; background: var(--chat-popover-surface); box-shadow: var(--chat-shadow-dialog); }
+  .profile-crop-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .profile-crop-head h2 { font-size: 1.1rem; font-weight: 600; }
+  .profile-crop-head p { margin-top: 5px; color: var(--fg-muted); font-size: 12.5px; line-height: 1.45; }
+  .profile-crop-canvas-wrap { display: grid; place-items: center; margin: 20px auto; width: min(100%, 300px); aspect-ratio: 1; cursor: grab; touch-action: none; }
+  .profile-crop-canvas-wrap.is-dragging { cursor: grabbing; }
+  .profile-crop-canvas-wrap canvas { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--btn-outline-hover); box-shadow: 0 0 0 1px var(--nav-border), 0 0 0 8px var(--bg); touch-action: none; }
+  .profile-crop-controls { display: grid; grid-template-columns: auto minmax(80px, 1fr) auto; align-items: center; gap: 12px; color: var(--fg-muted); font-size: 13px; }
+  .profile-crop-controls input { width: 100%; accent-color: var(--accent); }
+  .profile-crop-rotate { display: flex; gap: 6px; }
+  .profile-crop-rotate .btn { min-width: 38px; padding: 7px 10px; font-size: 20px; line-height: 1; }
+  .profile-crop-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+  @media (max-width: 480px) {
+    .profile-crop-dialog { padding: 18px; }
+    .profile-crop-canvas-wrap { width: min(72vw, 300px); }
+  }
+
+  .chat-input-area.is-asking .chat-form,
+  .chat-input-area:has(.question-dock.is-active) .chat-form { display: none; }
+
+  .tool-details-fields { display: block; overflow-x: auto; border: 1px solid var(--nav-border); border-radius: 10px; }
+  .tool-details-table { width: 100%; min-width: 320px; border-collapse: collapse; font-size: 12px; }
+  .tool-details-table th,
+  .tool-details-table td { padding: 8px 12px; border-bottom: 1px solid var(--nav-border); text-align: left; vertical-align: top; color: var(--fg-muted); line-height: 1.5; }
+  .tool-details-table th { color: var(--fg); font-weight: 600; white-space: nowrap; }
+  .tool-details-table tr:last-child td { border-bottom: 0; }
+
+  .chat-bubble.bot .md-table-frame { border-color: var(--nav-border); border-radius: 12px; }
+  .chat-bubble.bot .md-table-head { border-bottom-color: var(--nav-border); }
+  .chat-bubble.bot .md-table th,
+  .chat-bubble.bot .md-table td { padding: 9px 14px 9px 0; border-bottom-color: var(--nav-border); }
+  .chat-bubble.bot .md-table th { background: transparent; }
+  .chat-bubble.bot .md-table th + th,
+  .chat-bubble.bot .md-table td + td { border-left: 0; }
+
+  /* The corner pills are animated by the pointer/spring loop, not by CSS.
+     A transform transition on either pill makes one follow the pointer
+     late and the other immediately, which is what made the two feel like
+     they were running at different speeds. */
+  .chat-corner-pill {
+    transition: background 0.15s ease, box-shadow 0.18s ease, opacity 0.18s ease !important;
+  }
+
+  .chat-corner-pill.is-pill-dragging,
+  .chat-corner-pill.is-pill-snapping {
+    transition: none !important;
+  }

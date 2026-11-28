@@ -1,5 +1,6 @@
 const path = require('path');
 const express = require('express');
+const compression = require('compression');
 const cookieParser = require('cookie-parser');
 const { securityHeaders, enforceHttps } = require('./middleware/security');
 const { attachSession } = require('./middleware/session');
@@ -7,9 +8,21 @@ const pageGuard = require('./middleware/pageGuard');
 const authRoutes = require('./routes/auth');
 const chatRoutes = require('./routes/chat');
 const healthRoutes = require('./routes/health');
-const modelCacheRoutes = require('./routes/modelCache');
 
-const ROOT_DIR = path.join(__dirname, '..');
+// Only this directory is ever exposed to the network. Keeping the public
+// site in its own folder means the database, backend source, .env and
+// node_modules are not merely blocklisted from the static handler — they are
+// outside the tree it can reach at all.
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+
+// Session state is only needed by the API and by the pages the page guard
+// inspects. Static assets (CSS, JS, images, fonts) skip the session lookup
+// entirely, so a stylesheet request never touches the database.
+const SESSION_PAGE = /^\/(?:chat(?:\.html|\/.*)?|login(?:\.html)?|register(?:\.html)?)\/?$/;
+
+function needsSession(req) {
+  return req.path.startsWith('/api/') || SESSION_PAGE.test(req.path);
+}
 
 function createApp() {
   const app = express();
@@ -21,14 +34,17 @@ function createApp() {
   app.disable('x-powered-by');
   app.use(enforceHttps);
   app.use(securityHeaders);
+  app.use(compression());
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
-  app.use(attachSession);
+  app.use((req, res, next) => {
+    if (!needsSession(req)) return next();
+    return attachSession(req, res, next);
+  });
 
   app.use('/api/auth', authRoutes);
   app.use('/api/chat', chatRoutes);
   app.use('/api/health', healthRoutes);
-  app.use('/api/model-cache', modelCacheRoutes);
 
   app.use(pageGuard);
 
@@ -37,26 +53,31 @@ function createApp() {
   // conversation. Must come before express.static since there's no file
   // at that literal path.
   app.get('/chat/:id', (req, res) => {
-    res.sendFile(path.join(ROOT_DIR, 'chat.html'));
+    res.sendFile(path.join(PUBLIC_DIR, 'chat.html'));
   });
 
-  // Self-hosted WebLLM runtime for Initium Local — served from
-  // node_modules rather than a CDN so in-browser inference has no external
-  // runtime dependency. Only ever fetched when a user actually opens the
-  // model catalog or sends a message in Local mode (lazy dynamic import on
-  // the client), so this costs nothing for Cloud-only users.
-  app.use('/vendor/web-llm', express.static(path.join(ROOT_DIR, 'node_modules', '@mlc-ai', 'web-llm', 'lib')));
-
-  // The static site is served from the project root, but local account data,
-  // backend source and installed packages must never be public assets.
-  app.use((req, res, next) => {
-    if (/^\/(?:data|server|node_modules)(?:\/|$)/i.test(req.path)) {
-      return res.sendStatus(404);
-    }
-    next();
-  });
-
-  app.use(express.static(ROOT_DIR, { extensions: ['html'] }));
+  app.use(express.static(PUBLIC_DIR, {
+    extensions: ['html'],
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.html')) {
+        // Pages are the entry point to a session-aware app; never let a
+        // stale shell hide a deploy.
+        res.setHeader('Cache-Control', 'no-cache');
+        return;
+      }
+      if (/[\\/](?:scripts|styles)[\\/]/.test(filePath) || filePath.endsWith('.css')) {
+        // Revalidate on every load. These files carry the UI fixes, and a
+        // one-hour stale copy of chat-app.js makes the app look broken even
+        // after the server has been updated. ETag/Last-Modified still make
+        // the revalidation cheap (304 when unchanged).
+        res.setHeader('Cache-Control', 'no-cache');
+        return;
+      }
+      if (/[\\/]images[\\/]/.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
+    },
+  }));
 
   app.use((err, req, res, next) => {
     console.error(err);
