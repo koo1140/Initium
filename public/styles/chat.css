@@ -512,6 +512,7 @@
     max-width: calc(100% - 24px);
     max-height: 440px;
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     padding: 6px;
     border: 1px solid var(--outline-subtle);
@@ -519,7 +520,6 @@
     background: var(--chat-top-control);
     box-shadow: var(--chat-shadow-menu);
     white-space: nowrap;
-    scrollbar-width: thin;
     /* The menu drifts in from under the pill rather than popping. Same
        shape the meta menus use, at a length that does not get in the way. */
     animation: activity-menu-in 0.16s ease;
@@ -546,6 +546,14 @@
   }
 
   .activity-list { display: grid; gap: 2px; }
+
+  /* A quiet break between work sessions. It is only inserted by the script
+     when two neighbouring tasks are more than half an hour apart. */
+  .activity-separator {
+    height: 1px;
+    margin: 6px 10px;
+    background: var(--nav-border);
+  }
 
   /* One row per operation now running: a spinner and its name. A finished
      job's row fades for a beat before the counter takes it away, so jobs
@@ -814,6 +822,19 @@
     color: var(--chat-danger);
     border-color: color-mix(in srgb, var(--chat-danger) 35%, var(--outline-subtle));
   }
+
+  /* The activity surfaces still scroll with the wheel, keyboard and touch,
+     but their scrollbars stay out of sight like the rest of the app's
+     menus; a bar appearing over the list was distracting from the rows. */
+  .activity-menu,
+  .activity-detail-card,
+  .activity-detail-block {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .activity-menu::-webkit-scrollbar,
+  .activity-detail-card::-webkit-scrollbar,
+  .activity-detail-block::-webkit-scrollbar { display: none; }
 
   @media (max-width: 560px) {
     .activity-detail-overlay { padding: 12px; }
@@ -1592,7 +1613,6 @@
   .settings-modal,
   .confirm-modal,
   .account-notice,
-  .msg-meta-menu,
   .model-picker-panel,
   .chat-tooltip { font-family: var(--chat-font); }
 
@@ -2015,98 +2035,74 @@
     justify-content: flex-end;
   }
 
+  .msg-time {
+    padding: 0 2px;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Time and the message actions sit directly under the message. Copy and
+     retry are plain inline buttons - there is no options menu to open. */
   .meta-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: -3px 0;
+    padding: 3px 6px;
+    border: 0;
+    border-radius: 6px;
     background: none;
-    border: none;
-    padding: 0;
+    color: inherit;
     font: inherit;
     font-size: inherit;
-    color: inherit;
+    line-height: 1;
     cursor: pointer;
   }
 
+  .meta-btn svg { flex-shrink: 0; }
+
   .meta-btn:hover {
     color: var(--fg);
-    opacity: 1;
-    text-decoration: underline;
+    background: var(--chat-surface-hover);
+    text-decoration: none;
   }
 
-  .msg-meta-menu-wrap { position: relative; display: inline-flex; }
-  .msg-meta-menu-toggle {
-    width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
-    border: 0; border-radius: 50%; padding: 0; color: var(--fg-muted); background: transparent; cursor: pointer;
+  .meta-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
-  .msg-meta-menu-toggle:hover,
-  .msg-meta-menu-wrap.is-open .msg-meta-menu-toggle { color: var(--fg); background: var(--chat-surface-hover); }
-  .msg-meta-menu-toggle svg { width: 16px; height: 16px; }
-  /* Optical alignment. The toggle is a 32px round hit area holding a 16px glyph,
-     so it carries 8px of dead padding on each side. Flush with the message edge
-     that padding lands INSIDE the bubble silhouette, and the glyph reads as
-     indented: 8px past the bot text's left edge, and 7.5px past the user text's
-     right edge (text inset is 14px padding + 1.5px border = 15.5px). Pulling the
-     button out by exactly half its width moves that dead space to the outside
-     and lands the glyph edge on the message edge.
-     Margin, not transform: the dropdown is position:fixed and JS anchors it off
-     getBoundingClientRect(), which reflects either - but the margin also shrinks
-     the .msg-meta box by 8px, so the row stops reserving that width inside the
-     column. The 8px overhang stays inside .chat-wrap's 20px side padding (bot)
-     and inside the 10px logo gap (bot), so it cannot trigger a scrollbar. */
-  .bot-content > .msg-meta .msg-meta-menu-wrap { margin-left: -8px; }
-  .msg-user .msg-meta .msg-meta-menu-wrap { margin-right: -8px; }
 
-  /* ---------- Desktop: the options button waits for the pointer ----------
-     On a pointer-driven screen the three-dot button has no business
-     sitting under every message all day, so it stays out of the way until
-     the pointer comes near the message it belongs to.
+  /* ---------- Desktop: the meta row waits for the pointer ----------
+     Time, copy and retry stay out of the way until the pointer enters the
+     message's hover band (see "hover bands" in the script). opacity, not
+     display: the row keeps its place, so revealing it never nudges the
+     layout. pointer-events: none keeps the invisible controls from being
+     clicked by accident, while :focus-within still reveals them for the
+     keyboard.
 
-     It shows up when the pointer is over the message OR over the band
-     around it - the empty column above the message, below it and beside
-     it - so the pointer can travel to a button that sits outside the
-     message (under it, in the gutter) without the button vanishing on the
-     way. The bands are worked out in the script (search for "hover bands"
-     below); they TILE the column, so a band always ends where the next
-     message's band starts.
-
-     opacity, not display: the button keeps its place in the meta row, so
-     revealing it never nudges the layout. pointer-events: none while it
-     is invisible, so the hidden button cannot be clicked by accident.
-
-     The phone keeps the button permanently: there is no pointer to hover
-     with, so the affordance has to be there. That is why this block is
-     desktop-only - the base rules above stay the phone's rules. */
-  @media (min-width: 861px) {
-    .msg-meta-menu-toggle {
+     The phone keeps the row permanently: there is no pointer to hover
+     with. That is why this block is hover-capable-devices-only. */
+  @media (hover: hover) and (pointer: fine) {
+    .msg-meta {
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.14s ease;
     }
 
-    /* The hovered band, the open menu (the button has to stay visible
-       while it holds the menu open), and keyboard focus (a tab stop the
-       reader cannot see is worse than no tab stop at all). */
-    .bot-row.is-hovered .msg-meta-menu-toggle,
-    .msg-user.is-hovered .msg-meta-menu-toggle,
-    .msg-meta-menu-wrap.is-open .msg-meta-menu-toggle,
-    .msg-meta-menu-toggle:focus {
+    .bot-row.is-hovered .msg-meta,
+    .msg-user.is-hovered .msg-meta,
+    .msg-meta:focus-within {
       opacity: 1;
       pointer-events: auto;
     }
   }
-  .msg-meta-menu {
-    position: fixed; left: 0; top: 0; z-index: 1000; min-width: 150px;
-    display: none; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--outline-subtle);
-    border-radius: 13px; background: var(--chat-popover-surface); box-shadow: var(--chat-shadow-menu);
-  }
-  .msg-meta-menu-wrap.is-open .msg-meta-menu { display: flex; }
-  .msg-time { padding: 5px 10px 7px; color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
-  .msg-meta-menu .meta-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border-radius: 7px; text-align: left; }
-  .msg-meta-menu .meta-btn:hover { background: var(--chat-surface-hover); text-decoration: none; }
 
   .chat-tooltip {
     position: fixed;
     /* Above every menu and overlay in the app (.history-item-menu is 1100,
-     .msg-meta-menu and .chat-top-actions menus are 1000): tooltips shown on
-     those menus' own items must paint on top of the menu, not behind it. */
+     .chat-top-actions menus are 1000): tooltips shown on those menus' own
+     items must paint on top of the menu, not behind it. */
     z-index: 1200;
     max-width: min(280px, calc(100vw - 16px));
     padding: 6px 9px;
@@ -4350,8 +4346,8 @@
   .model-picker-option:hover { background: var(--chat-surface-hover); }
   .chat-send svg { fill: currentColor; }
   .btn-primary { color: var(--chat-on-accent); }
-  .menu-surface, .model-picker-panel, .msg-meta-menu, .history-item-menu { background-color: var(--chat-popover-surface); }
-  .model-picker-option, .history-item-menu button, .msg-meta-menu .meta-btn { min-height: 36px; padding: 7px 10px; border-radius: 8px; color: var(--fg); font-size: 13px; }
+  .menu-surface, .model-picker-panel, .history-item-menu { background-color: var(--chat-popover-surface); }
+  .model-picker-option, .history-item-menu button { min-height: 36px; padding: 7px 10px; border-radius: 8px; color: var(--fg); font-size: 13px; }
   .settings-identity-avatar { background-color: var(--fg); color: var(--bg); }
 
   .settings-modal-row-text {
@@ -4656,7 +4652,7 @@
      gutter that carries a check mark on the selected model.
      Declared at the end of the sheet on purpose: the same properties are
      re-declared for these classes earlier (the group rule that also styles
-     .msg-meta-menu etc.), and this block must win those ties. */
+     .history-item-menu etc.), and this block must win those ties. */
   .model-picker-trigger {
     padding: 0;
     border-radius: 50%;

@@ -1085,7 +1085,6 @@
           grid.appendChild(field);
         }
 
-        addGridField(translate('activity.detail.started'), record.startedAt ? opsFormatStamp(record.startedAt) : '—');
         addGridField(translate('activity.detail.finished'), record.finishedAt ? opsFormatStamp(record.finishedAt) : (status === 'running' ? translate('activity.value.running') : '—'));
         if (record.finishedAt || record.startedAt) {
           addGridField(translate('activity.detail.duration'), opsFormatDuration(record.durationMs));
@@ -1166,6 +1165,9 @@
         activityDetail.removeAttribute('hidden');
         activityDetail.style.display = 'flex';
         if (activityDetailClose) activityDetailClose.focus();
+        // Moving focus into the dialog would otherwise pop the close
+        // button's tooltip the moment the popup appears.
+        hideChatTooltip();
       }
 
       var lastActivityFocus = null;
@@ -1174,6 +1176,7 @@
         activityDetail.setAttribute('hidden', '');
         activityDetail.style.display = 'none';
         if (lastActivityFocus && lastActivityFocus.isConnected) lastActivityFocus.focus();
+        hideChatTooltip();
         lastActivityFocus = null;
       }
 
@@ -1253,7 +1256,20 @@
 
         if (activityHistoryList) {
           activityHistoryList.textContent = '';
+          var previousStartedAt = null;
           history.slice(0, opsHistoryLimit).forEach(function (entry) {
+            var startedAt = opsAsDate(entry.startedAt);
+            // Work sessions: when two neighbouring tasks start more than
+            // half an hour apart, a rule marks the break, so a long list
+            // reads as groups of related work rather than one run-on block.
+            if (previousStartedAt && startedAt &&
+                Math.abs(previousStartedAt.getTime() - startedAt.getTime()) > 30 * 60 * 1000) {
+              var separator = document.createElement('div');
+              separator.className = 'activity-separator';
+              separator.setAttribute('role', 'separator');
+              activityHistoryList.appendChild(separator);
+            }
+            previousStartedAt = startedAt;
             var row = document.createElement('button');
             row.type = 'button';
             row.className = 'activity-item is-history';
@@ -1542,7 +1558,9 @@
       // what toggles, a click that lands on it is left alone by the
       // outside-click check below: the first click opens, a second on the
       // pill closes. Anything else clicked on the page closes it, and so
-      // does Escape.
+      // does Escape. The details popup is part of the activity surface:
+      // clicking in it (including its close button) must not also take the
+      // menu away behind it.
       if (activityToggle) {
         activityToggle.addEventListener('click', function () {
           setOpsMenuOpen(!opsMenuOpen);
@@ -1552,7 +1570,8 @@
         if (!opsMenuOpen) return;
         var insideMenu = activityMenu && activityMenu.contains(event.target);
         var insidePill = activityToggle && activityToggle.contains(event.target);
-        if (!insideMenu && !insidePill) setOpsMenuOpen(false);
+        var insideDetail = activityDetail && activityDetail.contains(event.target);
+        if (!insideMenu && !insidePill && !insideDetail) setOpsMenuOpen(false);
       });
       document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && opsMenuOpen) setOpsMenuOpen(false);
@@ -2904,7 +2923,7 @@
         div.className = 'chat-bubble bot';
         div.innerHTML = renderMarkdown(msg.content);
         content.appendChild(div);
-        content.appendChild(makeMeta(msg.content, formatTime(parseServerDate(msg.createdAt)), false, null, true));
+        content.appendChild(makeMeta(msg.content, formatTime(parseServerDate(msg.createdAt)), true));
         row.appendChild(logo);
         row.appendChild(content);
         messages.appendChild(row);
@@ -4729,99 +4748,67 @@
           .join('');
       }
 
-      function makeMeta(text, time, showRetry, onRetry, stripHighlights) {
+      var META_COPY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="5" y="3" width="8" height="10" rx="1.5" stroke="currentColor"/><path d="M3 10V2.8A.8.8 0 0 1 3.8 2H10" stroke="currentColor"/></svg>';
+      var META_RETRY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M13 7a5 5 0 0 0-8.8-2L3 6M3 3v3h3M3 9a5 5 0 0 0 8.8 2L13 10m0 3v-3h-3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+      function makeMetaButton(extraClass, label, icon, onClick) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'meta-btn ' + extraClass;
+        btn.setAttribute('aria-label', label);
+        btn.innerHTML = icon + '<span>' + label + '</span>';
+        btn.addEventListener('click', onClick);
+        return btn;
+      }
+
+      // Time, copy and (on the latest reply) retry are laid out directly
+      // under the message - there is no options menu to open.
+      function makeMeta(text, time, stripHighlights) {
         var meta = document.createElement('div');
         meta.className = 'msg-meta';
-        var menuWrap = document.createElement('div');
-        menuWrap.className = 'msg-meta-menu-wrap';
-        var toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'msg-meta-menu-toggle';
-        toggle.setAttribute('aria-label', 'Message options');
-        toggle.setAttribute('data-tooltip', 'Message options');
-        toggle.setAttribute('aria-expanded', 'false');
-        toggle.setAttribute('aria-haspopup', 'menu');
-        toggle.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
-        var menu = document.createElement('div');
-        menu.className = 'msg-meta-menu';
-        menu.setAttribute('role', 'menu');
         var timeEl = document.createElement('span');
         timeEl.className = 'msg-time';
         timeEl.textContent = time;
-        menu.appendChild(timeEl);
-        var copyBtn = document.createElement('button');
-        copyBtn.type = 'button';
-        copyBtn.className = 'meta-btn';
-        copyBtn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><rect x="5" y="3" width="8" height="10" rx="1.5" stroke="currentColor"/><path d="M3 10V2.8A.8.8 0 0 1 3.8 2H10" stroke="currentColor"/></svg><span>' + translate('chat.copy') + '</span>';
-        copyBtn.setAttribute('data-label', translate('chat.copy'));
-        copyBtn.setAttribute('aria-label', translate('chat.copy'));
-        copyBtn.addEventListener('click', function () {
+        meta.appendChild(timeEl);
+        var copyBtn = makeMetaButton('meta-copy', translate('chat.copy'), META_COPY_ICON, function () {
           copyText(stripHighlights ? stripHighlightMarkers(text) : text, copyBtn);
         });
-        menu.appendChild(copyBtn);
-        if (showRetry) {
-          var retryBtn = document.createElement('button');
-          retryBtn.type = 'button';
-          retryBtn.className = 'meta-btn meta-retry';
-          retryBtn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M13 7a5 5 0 0 0-8.8-2L3 6M3 3v3h3M3 9a5 5 0 0 0 8.8 2L13 10m0 3v-3h-3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>' + translate('chat.retry') + '</span>';
-          retryBtn.setAttribute('aria-label', translate('chat.retry'));
-          retryBtn.addEventListener('click', onRetry);
-          menu.appendChild(retryBtn);
-        }
-        toggle.addEventListener('click', function (event) {
-          event.stopPropagation();
-          var opening = !menuWrap.classList.contains('is-open');
-          document.querySelectorAll('.msg-meta-menu-wrap.is-open').forEach(function (openMenu) {
-            openMenu.classList.remove('is-open');
-            openMenu.querySelector('.msg-meta-menu-toggle').setAttribute('aria-expanded', 'false');
-          });
-          menuWrap.classList.toggle('is-open', opening);
-          toggle.setAttribute('aria-expanded', String(opening));
-          if (opening) {
-            var rect = toggle.getBoundingClientRect();
-            var menuWidth = menu.offsetWidth;
-            var menuHeight = menu.offsetHeight;
-            var viewportWidth = document.documentElement.clientWidth;
-            var viewportHeight = window.innerHeight;
-            var left = Math.max(8, Math.min(viewportWidth - menuWidth - 8, rect.right - menuWidth));
-            var top = rect.bottom + 5;
-            if (top + menuHeight > viewportHeight - 8) top = rect.top - menuHeight - 5;
-            top = Math.max(8, Math.min(viewportHeight - menuHeight - 8, top));
-            menu.style.left = left + 'px';
-            menu.style.top = top + 'px';
-          }
-        });
-        menu.addEventListener('click', function (event) { event.stopPropagation(); });
-        menuWrap.appendChild(toggle);
-        menuWrap.appendChild(menu);
-        meta.appendChild(menuWrap);
+        meta.appendChild(copyBtn);
         return meta;
       }
 
-      function closeMessageMenus() {
-        document.querySelectorAll('.msg-meta-menu-wrap.is-open').forEach(function (openMenu) {
-          openMenu.classList.remove('is-open');
-          openMenu.querySelector('.msg-meta-menu-toggle').setAttribute('aria-expanded', 'false');
+      function makeRetryButton(row) {
+        return makeMetaButton('meta-retry', translate('chat.retry'), META_RETRY_ICON, function () {
+          retryResponse(row);
         });
       }
-      document.addEventListener('click', closeMessageMenus);
-      chatWrap.addEventListener('scroll', closeMessageMenus);
+
+      function refreshRetry() {
+        var rows = messages.querySelectorAll('.bot-row');
+        rows.forEach(function (row, i) {
+          var old = row.querySelector('.meta-retry');
+          if (old) old.remove();
+          if (i === rows.length - 1 && row === messages.lastElementChild) {
+            var meta = row.querySelector('.msg-meta');
+            if (meta) meta.appendChild(makeRetryButton(row));
+          }
+        });
+      }
 
       /* ---- Hover bands around the messages --------------------------------
-         The options button is revealed when the pointer is over a message
-         OR over the band around it: the empty column above the message,
-         below it and beside it. The band is what lets the pointer travel
-         to a button that lives OUTSIDE the message (under it, in the
-         gutter) without the button vanishing on the way.
+         The meta row (time, copy, retry) is revealed when the pointer is
+         over a message OR over the band around it: the empty column above
+         the message, below it and beside it. The band is what lets the
+         pointer travel to controls that live under a message without
+         them vanishing on the way.
 
          The bands TILE. A band's lower edge is the midpoint between this
          message and the next one, its upper edge the midpoint with the
          one before, so no two bands overlap and the pointer never lights
-         two buttons at once. The first and the last message get a fixed
-         pad on their outer edge. A follow-up chip row belongs to the
-         message above it, so it is part of that message's band and the
-         chips keep their message's button lit while the pointer is on
-         them.
+         two rows at once. The first and the last message get a fixed pad
+         on their outer edge. A follow-up chip row belongs to the message
+         above it, so it is part of that message's band and the chips keep
+         their message's controls up while the pointer is on them.
 
          The bands are measured in the SCROLL CONTENT's coordinates, so a
          scroll does not invalidate them - only a change to the column
@@ -4829,7 +4816,7 @@
          drops the cache.
 
          The whole thing is a pointer nicety: the phone has no pointer to
-         hover with, so there the button stays visible (see the desktop
+         hover with, so there the meta row stays visible (see the desktop
          block in the stylesheet). */
       var MSG_BAND_PAD = 14;
       var msgBands = null;
@@ -4934,27 +4921,6 @@
         }).observe(messages, { childList: true, subtree: true, characterData: true });
       }
 
-      function refreshRetry() {
-        var rows = messages.querySelectorAll('.bot-row');
-        rows.forEach(function (row, i) {
-          var old = row.querySelector('.meta-retry');
-          if (old) old.remove();
-          if (i === rows.length - 1 && row === messages.lastElementChild) {
-            var meta = row.querySelector('.msg-meta-menu');
-            var bubble = row.querySelector('.chat-bubble.bot');
-            if (meta && bubble) {
-              var retryBtn = document.createElement('button');
-              retryBtn.type = 'button';
-              retryBtn.className = 'meta-btn meta-retry';
-              retryBtn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M13 7a5 5 0 0 0-8.8-2L3 6M3 3v3h3M3 9a5 5 0 0 0 8.8 2L13 10m0 3v-3h-3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>' + translate('chat.retry') + '</span>';
-              retryBtn.setAttribute('aria-label', translate('chat.retry'));
-              retryBtn.addEventListener('click', function () { retryResponse(row); });
-              meta.appendChild(retryBtn);
-            }
-          }
-        });
-      }
-
       var TOOL_LABELS = {
         get_time: 'Checking the time',
         ask_question: 'Asking a question'
@@ -4988,7 +4954,7 @@
         userDiv.className = 'chat-bubble user';
         userDiv.textContent = text;
         wrap.appendChild(userDiv);
-        wrap.appendChild(makeMeta(text, time, false, null));
+        wrap.appendChild(makeMeta(text, time));
         messages.appendChild(wrap);
         chatWrap.scrollTop = chatWrap.scrollHeight;
       }
@@ -5437,7 +5403,7 @@
             var answer = event.reply || streamedAnswer || "I don't have a response for that.";
             assistantMessageId = event.assistantMessageId || null;
             renderCompletedReply(answer);
-            content.appendChild(makeMeta(answer, formatTime(new Date()), false, null, true));
+            content.appendChild(makeMeta(answer, formatTime(new Date()), true));
             refreshRetry();
             typewriterDone = true;
             maybeShowFollowup();
@@ -5466,7 +5432,7 @@
               ? 'I have a few questions before continuing — see below.'
               : 'I have a question before continuing — see below.';
             typewriteText(div, qSummary, function () {
-              content.appendChild(makeMeta(qSummary, formatTime(new Date()), false, null));
+              content.appendChild(makeMeta(qSummary, formatTime(new Date())));
               refreshRetry();
               typewriterDone = true;
               maybeShowFollowup();
@@ -5586,7 +5552,7 @@
             }
             var message = requestFailedMessage(error);
             typewriteText(div, message, function () {
-              content.appendChild(makeMeta(message, formatTime(new Date()), false, null));
+              content.appendChild(makeMeta(message, formatTime(new Date())));
               refreshRetry();
               completeResponse();
             }, function () { return requestGeneration !== viewGeneration; });
@@ -6166,7 +6132,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.status.skipped': 'Skipped',
           'activity.status.question': 'Question',
           'activity.status.running': 'Running',
-          'activity.detail.kicker': 'Decision details',
+          'activity.detail.kicker': 'Task details',
           'activity.detail.open': 'Click for details',
           'activity.detail.started': 'Started',
           'activity.detail.finished': 'Finished',
@@ -6314,7 +6280,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.status.skipped': 'Omis',
           'activity.status.question': 'Întrebare',
           'activity.status.running': 'În curs',
-          'activity.detail.kicker': 'Detaliile deciziei',
+          'activity.detail.kicker': 'Detalii sarcină',
           'activity.detail.open': 'Apasă pentru detalii',
           'activity.detail.started': 'Început',
           'activity.detail.finished': 'Finalizat',
@@ -6462,7 +6428,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.status.skipped': 'छोड़ा गया',
           'activity.status.question': 'प्रश्न',
           'activity.status.running': 'चल रहा है',
-          'activity.detail.kicker': 'निर्णय का विवरण',
+          'activity.detail.kicker': 'कार्य विवरण',
           'activity.detail.open': 'विवरण देखें',
           'activity.detail.started': 'शुरू',
           'activity.detail.finished': 'पूर्ण',
