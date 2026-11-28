@@ -86,16 +86,17 @@ async function migrate() {
   await addColumn("ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'auto'");
 
   // How many operations the assistant has run for this chat: the answer
-  // itself, the generated title, the highlight pass and the follow-up
-  // suggestions. It belongs to the chat, not to the browser, so the header
-  // pill shows the same number for a chat however it is opened.
+  // itself and the generated title. It belongs to the chat, not to the
+  // browser, so the header pill shows the same number for a chat however it
+  // is opened.
   await addColumn('ALTER TABLE conversations ADD COLUMN operations INTEGER NOT NULL DEFAULT 0');
 
   // The activity log: one row per decision the assistant made for a chat -
-  // the answer itself, the generated title, the highlight pass, the follow-up
-  // suggestions and retries. It stores the tokens that decision cost, what it
-  // chose, whether it succeeded and when it ran, so the header's activity menu
-  // can explain the work long after the in-memory operation ends.
+  // the answer itself, the generated title, retries, and historical
+  // highlight/follow-up rows from before those moved into the answer. It
+  // stores the tokens that decision cost, what it chose, whether it succeeded
+  // and when it ran, so the header's activity menu can explain the work long
+  // after the in-memory operation ends.
   await db.execute(`
     CREATE TABLE IF NOT EXISTS activity (
       id TEXT PRIMARY KEY,

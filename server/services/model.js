@@ -1,44 +1,68 @@
-const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
-const DEFAULT_MODEL_ID = 'meta-llama/llama-3.3-70b-instruct:free';
+const CHAT_DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';
+const CHAT_DEFAULT_MODEL_ID = 'deepseek-v4.1-flash';
 
-const REQUEST_TIMEOUT_MS = 30000;
+// Chat answers and chat titles both run on the OpenCode Go plan now. The
+// title call is just a small, separate completion against the same provider.
+const CHAT_TIMEOUT_MS = 120000;
 
-// The cloud model is an optional integration: authentication and the rest of
-// the app run without it, so a missing or invalid OPENROUTER_* value must NOT
-// stop the server from starting. Configuration is therefore validated lazily,
-// per use, instead of throwing at module load, and the current state is
-// reported through getCloudModelStatus() for the startup log and /api/health.
-//
-// Secrets are never part of logs or statuses: a missing key is reported by
-// variable name only, never by value; the base URL is described but never
-// echoed (it could contain credentials someone pasted in by mistake).
-function resolveCloudModelConfig() {
-  const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
-  const baseUrl = (process.env.OPENROUTER_BASE_URL || '').trim() || DEFAULT_BASE_URL;
-  const modelId = (process.env.OPENROUTER_MODEL || '').trim() || DEFAULT_MODEL_ID;
+// OpenCode Go asks clients to identify themselves and to send a stable
+// session id per conversation so routing and prompt caching can work.
+const CHAT_USER_AGENT = 'initium-chat/1.0';
+
+function deriveModelsUrl(baseUrl) {
+  const trimmed = String(baseUrl || '').replace(/\/+$/, '');
+  // OpenCode serves models one level up from its OpenAI-compatible paths:
+  //   /inference/go/openai/v1 -> /inference/go/v1/models
+  //   /inference/openai/v1    -> /inference/v1/models
+  if (/\/inference\/(?:go\/)?openai\/v1$/.test(trimmed)) {
+    return trimmed.replace(/\/openai\/v1$/, '/v1/models');
+  }
+  return `${trimmed}/models`;
+}
+
+function resolveConfig({ apiKeyName, baseUrlName, modelName, defaultBaseUrl, defaultModelId }) {
+  const apiKey = (process.env[apiKeyName] || '').trim();
+  const baseUrl = (process.env[baseUrlName] || '').trim() || defaultBaseUrl;
+  const modelId = (process.env[modelName] || '').trim() || defaultModelId;
 
   let reason = null;
   if (!apiKey) {
-    reason = 'OPENROUTER_API_KEY is not set.';
+    reason = `${apiKeyName} is not set.`;
   } else {
     try {
       const parsed = new URL(baseUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        reason = 'OPENROUTER_BASE_URL must be an http(s) URL.';
+        reason = `${baseUrlName} must be an http(s) URL.`;
       }
     } catch {
-      reason = 'OPENROUTER_BASE_URL is not a valid URL (it must start with http:// or https://).';
+      reason = `${baseUrlName} is not a valid URL (it must start with http:// or https://).`;
     }
   }
 
-  return { apiKey, baseUrl, modelId, reason };
+  return {
+    apiKey,
+    baseUrl,
+    modelId,
+    modelsUrl: deriveModelsUrl(baseUrl),
+    reason,
+  };
+}
+
+function resolveChatModelConfig() {
+  return resolveConfig({
+    apiKeyName: 'OPENCODE_API_KEY',
+    baseUrlName: 'OPENCODE_BASE_URL',
+    modelName: 'OPENCODE_MODEL',
+    defaultBaseUrl: CHAT_DEFAULT_BASE_URL,
+    defaultModelId: CHAT_DEFAULT_MODEL_ID,
+  });
 }
 
 // Availability is config-level only: presence and shape of the values. It
 // deliberately makes no network calls, so "available" means "will be tried",
 // not "verified healthy" — runtime failures surface as per-request errors.
 function getCloudModelStatus() {
-  const { reason } = resolveCloudModelConfig();
+  const { reason } = resolveChatModelConfig();
   return { available: reason === null, reason };
 }
 
@@ -47,32 +71,28 @@ function estimateTokens(value) {
   return text ? Math.max(1, Math.ceil(text.length / 4)) : 0;
 }
 
-async function createChatCompletion({ messages, tools, maxTokens, onToken, onUsage }) {
-  const { apiKey, baseUrl, modelId, reason } = resolveCloudModelConfig();
+function unavailableError(reason) {
+  const unavailable = new Error(`Cloud model unavailable: ${reason}`);
+  unavailable.code = 'MODEL_UNAVAILABLE';
+  unavailable.reason = reason;
+  return unavailable;
+}
 
-  if (reason) {
-    // A caller misconfigured integration, not a failed chat: the controller
-    // maps this marker to a clear 503 instead of a generic 500, and the
-    // enhance jobs already discard such errors individually.
-    const unavailable = new Error(`Cloud model unavailable: ${reason}`);
-    unavailable.code = 'MODEL_UNAVAILABLE';
-    unavailable.reason = reason;
-    throw unavailable;
-  }
-
+async function runCompletion(config, { messages, tools, maxTokens, onToken, onUsage, timeoutMs, headers }) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   let response;
   try {
-    response = await fetch(`${baseUrl}/chat/completions`, {
+    response = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${config.apiKey}`,
+        ...headers,
       },
       body: JSON.stringify({
-        model: modelId,
+        model: config.modelId,
         messages,
         tools,
         max_tokens: maxTokens,
@@ -109,6 +129,7 @@ async function createChatCompletion({ messages, tools, maxTokens, onToken, onUsa
   const decoder = new TextDecoder();
   let buffer = '';
   let content = '';
+  let reportedUsage = null;
   const toolCalls = [];
 
   function processLine(line) {
@@ -121,6 +142,18 @@ async function createChatCompletion({ messages, tools, maxTokens, onToken, onUsa
       chunk = JSON.parse(payload);
     } catch (error) {
       throw new Error('Model stream contained invalid JSON.');
+    }
+
+    if (chunk.usage && typeof chunk.usage === 'object') {
+      const inputTokens = Number(chunk.usage.prompt_tokens);
+      const outputTokens = Number(chunk.usage.completion_tokens);
+      if (Number.isFinite(inputTokens) || Number.isFinite(outputTokens)) {
+        reportedUsage = {
+          inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
+          outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+          estimated: false,
+        };
+      }
     }
 
     const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
@@ -163,7 +196,7 @@ async function createChatCompletion({ messages, tools, maxTokens, onToken, onUsa
     throw new Error('Model response had no message in choices.');
   }
   if (onUsage) {
-    await onUsage({
+    await onUsage(reportedUsage || {
       inputTokens: estimateTokens({ messages, tools }),
       outputTokens: estimateTokens({ content, toolCalls }),
       estimated: true,
@@ -176,4 +209,23 @@ async function createChatCompletion({ messages, tools, maxTokens, onToken, onUsa
   };
 }
 
-module.exports = { createChatCompletion, getCloudModelStatus, resolveCloudModelConfig };
+async function createChatCompletion(options) {
+  const config = resolveChatModelConfig();
+  if (config.reason) throw unavailableError(config.reason);
+
+  return runCompletion(config, {
+    ...options,
+    timeoutMs: CHAT_TIMEOUT_MS,
+    headers: {
+      'User-Agent': CHAT_USER_AGENT,
+      ...(options.sessionId ? { 'x-opencode-session': options.sessionId } : {}),
+    },
+  });
+}
+
+module.exports = {
+  createChatCompletion,
+  getCloudModelStatus,
+  resolveChatModelConfig,
+  deriveModelsUrl,
+};

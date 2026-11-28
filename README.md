@@ -2,13 +2,26 @@
 
 Standalone chat app based on the chat experience from Simplicity. It includes its own account registration/login, conversation history, and optional cloud model integration.
 
-Each chat keeps an activity log of the assistant's decisions: the answer, generated title, highlight pass, follow-up suggestions and retries. The header's activity pill lists them with timestamps; click a row to see the token counts, the title/passage/suggestions it chose, and any failure or retry details.
+Answers and chat titles both run on **DeepSeek V4.1 Flash 1017** through the OpenCode Go plan. Highlights and follow-up suggestions no longer cost separate model calls: the main answer prompt emits a lean inline syntax, and the server splits the metadata out before saving/streaming the reply.
+
+Each chat keeps an activity log of the assistant's decisions: the answer (including the highlighted passage and follow-up prompts it chose), the generated title and retries. The header's activity pill lists them with timestamps; click a row to see the token counts and details.
 
 ## Run
 
-From this folder, run `npm start` and open `http://localhost:3000`. The first launch creates `data/initium.db` and applies the account and conversation schema. Register an account to use the chat. Cloud chat requires `OPENROUTER_API_KEY`; without it the app still runs and chat answers with a clear "not configured" message.
+From this folder, run `npm start` and open `http://localhost:3000` (or the `PORT` in `.env`). The first launch creates `data/initium.db` and applies the account and conversation schema. Register an account to use the chat.
+
+Cloud chat and titles require `OPENCODE_API_KEY` with an OpenCode Go plan. Without it the app still runs, but chat answers say the assistant is not configured and titles are not generated.
 
 Copy `.env.example` to `.env` for the available settings. Set `INITIUM_DATABASE_URL` only if you want to point the app at another libSQL database. By default all account and chat data stays in the local SQLite file.
+
+## Reply syntax
+
+The answer model is asked to:
+
+- wrap one important prose passage in `==double equals==`, and
+- end with a single line of up to three follow-up prompts, introduced by `>>` and separated by `|`.
+
+The server strips the `>>` line, turns its items into follow-up chips, normalizes the highlight, and stores the clean reply. Code fences and inline code are left untouched.
 
 ## Layout
 

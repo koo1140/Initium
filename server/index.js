@@ -13,10 +13,11 @@ function logStartupStatus(databaseConfigured) {
   // Optional integrations are reported honestly at boot: their unavailability
   // is a server-side diagnostic here (never a secret, never on a public
   // endpoint) so an operator can see what to fix, while the server stays up.
-  const { getCloudModelStatus } = require('./services/model');
+  const { getCloudModelStatus, resolveChatModelConfig } = require('./services/model');
   const cloud = getCloudModelStatus();
   if (cloud.available) {
-    console.log('[startup] Cloud chat: available');
+    console.log(`[startup] Cloud chat: available (OpenCode Go, ${resolveChatModelConfig().modelId})`);
+    console.log(`[startup] Chat titles: available (OpenCode Go, ${resolveChatModelConfig().modelId})`);
   } else {
     console.log(`[startup] Cloud chat: unavailable — ${cloud.reason}`);
     console.log('[startup] Messages to /api/chat will answer with a clear error instead of failing.');

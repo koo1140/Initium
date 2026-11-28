@@ -28,7 +28,7 @@
 // the picture is reported honestly either way.
 
 const db = require('../db/client');
-const { getCloudModelStatus } = require('./model');
+const { getCloudModelStatus, resolveChatModelConfig } = require('./model');
 
 const STATUS = {
   OPERATIONAL: 'operational',
@@ -112,9 +112,9 @@ async function checkModelProvider() {
     return { ...base, status: STATUS.NOT_OPERATIONAL, message: MESSAGES.model.unconfigured };
   }
 
-  const { apiKey, baseUrl } = require('./model').resolveCloudModelConfig();
+  const { apiKey, modelsUrl } = resolveChatModelConfig();
   try {
-    const response = await fetch(`${baseUrl}/models`, {
+    const response = await fetch(modelsUrl, {
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(MODEL_CHECK_TIMEOUT_MS),
     });

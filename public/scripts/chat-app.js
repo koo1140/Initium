@@ -575,12 +575,12 @@
            working:  "[loader] 2 Tasks  [check-check] 4"
            done:     "[check-check] 4"
 
-         An "operation" is one piece of assistant work: the answer itself,
-         the generated chat title, the ==highlight== pass and the follow-up
-         suggestions. The counter is kept per chat and stored with the chat,
-         so it travels with the conversation - switching chats shows that
-         chat's own number, and coming back to it shows the same number
-         again.
+         An "operation" is one piece of assistant work: the answer itself
+         (which now carries its highlight and follow-up chips) and the
+         generated chat title. The counter is kept per chat and stored with
+         the chat, so it travels with the conversation - switching chats
+         shows that chat's own number, and coming back to it shows the same
+         number again.
 
          Two things are at work here:
            - the total, one per operation, kept per chat (opsTotals)
@@ -1111,7 +1111,13 @@
               li.textContent = question && question.question ? question.question : String(question);
             });
           }
-          appendDetailBlock(translate('activity.detail.reply'), details.reply);
+          appendDetailBlock(translate('activity.detail.reply'), stripHighlightMarkers(details.reply));
+          if (details.highlighted) {
+            appendDetailBlock(translate('activity.detail.highlighted'), details.highlighted, 'activity-detail-passage');
+          }
+          if (details.suggestions && details.suggestions.length) {
+            appendDetailList(translate('activity.detail.suggestions'), details.suggestions);
+          }
           if (details.retry && details.retry.requested) {
             appendDetailBlock(translate('activity.detail.retryOf'), details.retry.of || translate('activity.value.previousReply'));
           }
@@ -2987,6 +2993,20 @@
         // again after a reload: the payload is stored with the message, so
         // the card is rebuilt instead of degrading to its plain-text summary.
         var lastMessage = data.messages[data.messages.length - 1];
+        // Follow-up chips now live in the answer activity, so the latest
+        // turn can restore them after a reload instead of losing them.
+        setSuggestions([]);
+        if (lastMessage && lastMessage.role === 'assistant') {
+          var lastAnswer = (data.activity || []).find(function (entry) {
+            return entry.kind === 'answer' && entry.messageId === lastMessage.id;
+          });
+          var savedSuggestions = lastAnswer && lastAnswer.details && lastAnswer.details.suggestions;
+          if (savedSuggestions && savedSuggestions.length) {
+            setSuggestions(savedSuggestions);
+            var botRows = messages.querySelectorAll('.bot-row');
+            if (botRows.length) showFollowup(botRows[botRows.length - 1]);
+          }
+        }
         if (lastMessage && lastMessage.role === 'assistant' && lastMessage.question && lastMessage.question.length) {
           renderQuestionCard(questionDock, lastMessage.question, function (answerText) {
             handleUserMessage(answerText);
@@ -4641,14 +4661,14 @@
         if (followOutput) scrollPageBottom(false);
       }
 
-      // The enhancement pass runs on the server (suggestions, the highlight
-      // and the title). It answers with a stream so every job it starts is
-      // announced as it begins - that is what the header pill counts.
-      function requestEnhancements(options) {
-        // The jobs this request opens, with the ids that close them again.
-        // A stream that dies on the way out must not leave a job spinning
-        // in the menu for ever, so every survivor is closed when the
-        // request settles, one way or the other.
+      // The only post-answer enhancement left is the chat title for a brand
+      // new chat. It now runs on the same OpenCode Go plan as the answer.
+      // Highlights and follow-ups ride inside that answer, so there are no
+      // extra model jobs to track here.
+      function requestTitle(options) {
+        // A stream that dies on the way out must not leave the title job
+        // spinning in the menu for ever, so every survivor is closed when
+        // the request settles, one way or the other.
         var tracked = [];
         return fetch('/api/chat/enhance', {
           method: 'POST',
@@ -4657,7 +4677,7 @@
             conversationId: options.conversationId,
             assistantMessageId: options.assistantMessageId,
             message: options.message,
-            generateTitle: Boolean(options.generateTitle),
+            generateTitle: true,
           }),
         })
           .then(function (response) {
@@ -4668,10 +4688,6 @@
                 return;
               }
               if (event.type === 'op_start') {
-                // One operation started on the server side. It counts
-                // towards the chat it was started for, even if the user has
-                // moved on to another chat since - but only a turn that is
-                // still the one on screen gets a row in the menu.
                 if (options.requestGeneration === viewGeneration) {
                   tracked.push({
                     kind: event.kind,
@@ -4688,9 +4704,6 @@
                 return;
               }
               if (event.type === 'op_done') {
-                // The job is through; its server activity record carries the
-                // tokens and the choice it made, and is archived even if the
-                // user has already switched to another chat.
                 var matched = null;
                 for (var i = 0; i < tracked.length; i++) {
                   if (tracked[i].kind === event.kind && !tracked[i].completed) {
@@ -4707,27 +4720,21 @@
               }
               if (options.requestGeneration !== viewGeneration) return;
               if (event.type === 'enhance_done') {
-                if (!options.row.isConnected) return;
                 if (event.title) applyConversationTitle(options.conversationId, event.title);
-                if (event.highlighted) options.bubble.innerHTML = renderMarkdown(event.highlighted);
-                setSuggestions(event.suggestions);
-                showFollowup(options.row);
                 return;
               }
               if (event.type === 'error') {
-                console.error('Reply enhancements failed:', event.error);
+                console.error('Title generation failed:', event.error);
               }
             });
           })
           .then(function () {
-            // Every job the server announced is through by now - anything
-            // still on the list closes here (a stream that stopped early).
             tracked.forEach(function (entry) {
               if (!entry.completed) opsEnd(entry.id);
             });
           })
           .catch(function (error) {
-            console.error('Reply enhancements failed:', error);
+            console.error('Title generation failed:', error);
             tracked.forEach(function (entry) {
               if (!entry.completed) opsEnd(entry.id);
             });
@@ -5253,9 +5260,9 @@
         var responseSettled = false;
 
         // The answer itself is the first operation of the turn: it lands in
-        // the menu with its own spinner and counts towards the chat. The
-        // enhancement jobs that follow announce their own rows, and this
-        // one fades out the moment the reply itself is in.
+        // the menu with its own spinner and counts towards the chat. A title
+        // job may follow for a new chat, and this one fades out the moment
+        // the reply itself is in.
         var answerOpId = opsBegin('answer');
         var answerOpOpen = true;
         var answerActivityRecord = null;
@@ -5402,6 +5409,9 @@
             }
             var answer = event.reply || streamedAnswer || "I don't have a response for that.";
             assistantMessageId = event.assistantMessageId || null;
+            // Follow-up chips arrived inside the answer; the server stripped
+            // its >> line and sent the candidates alongside the clean reply.
+            setSuggestions(event.suggestions || []);
             renderCompletedReply(answer);
             content.appendChild(makeMeta(answer, formatTime(new Date()), true));
             refreshRetry();
@@ -5443,25 +5453,20 @@
             });
             return;
           }
-          if (event.type === 'highlight') {
-            if (requestGeneration === viewGeneration) {
-              renderCompletedReply(event.reply);
-            }
+          if (event.type === 'highlight' && requestGeneration === viewGeneration) {
+            renderCompletedReply(event.reply);
             return;
           }
           if (event.type === 'done') {
             // The answer is over the moment the stream has delivered it:
-            // this row fades out of the menu now, and the enhancement jobs
-            // behind it bring their own up as they start.
+            // this row fades out of the menu now, and the title job behind it
+            // brings its own up if this was a brand-new chat.
             closeAnswerOp();
-            if (assistantMessageId && event.conversationId) {
-              requestEnhancements({
+            if (wasNewConversation && assistantMessageId && event.conversationId) {
+              requestTitle({
                 conversationId: event.conversationId,
                 assistantMessageId: assistantMessageId,
                 message: sourceMessage,
-                generateTitle: wasNewConversation,
-                row: row,
-                bubble: div,
                 requestGeneration: requestGeneration,
               });
             }

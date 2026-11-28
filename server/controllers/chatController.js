@@ -1,5 +1,6 @@
 const crypto = require('crypto');
-const { createChatCompletion } = require('../services/model');
+const { createChatCompletion, getCloudModelStatus } = require('../services/model');
+const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
 const { TOOL_DEFINITIONS, runTool, isTerminalTool } = require('../services/tools');
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
@@ -8,11 +9,8 @@ const usageService = require('../services/usageService');
 const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
   'When you need information only the user can provide before you can proceed (missing details, a choice between options, clarification), call the ask_question tool instead of listing questions as plain text. ' +
   'If you have more than one thing to ask, put every question in a single ask_question call as separate entries in the questions array — never ask one, wait, then call the tool again for the next one. ' +
-  'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables.';
-
-const HIGHLIGHT_SYSTEM_PROMPT = 'You will be given a chat reply written in markdown. Your only job is to re-emit it with the single most important line, sentence, or short passage wrapped in ==double equals== — do not change, add, remove, rephrase, or reformat anything else, not even punctuation or whitespace. ' +
-  'Pick the one part the user most needs to walk away with: the main takeaway, the correct answer, or the most important warning/caveat — whichever matters most in this specific reply. Wrap ONLY that one passage (a sentence or two, never a whole paragraph, never the entire reply). If the reply is short/simple with nothing that stands out as clearly most important (e.g. a greeting, a one-line factual answer), return it completely unchanged. ' +
-  'Reply with ONLY the full modified text, no preamble, no explanation, no code fences around it.';
+  'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables. ' +
+  REPLY_SYNTAX_PROMPT;
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_TOOL_ROUNDS = 3;
@@ -42,16 +40,6 @@ function trimHistoryToBudget(history, maxTokens) {
 
 const TITLE_SYSTEM_PROMPT = 'Summarize the following exchange as a short chat title: 3-6 words, no quotes, no trailing punctuation, no prefix like "Title:". Reply with only the title.';
 
-const SUGGESTIONS_SYSTEM_PROMPT = 'Based on this exchange, suggest up to 3 short, specific follow-up questions the user might want to ask next. Each must be under 8 words and phrased as something the user would say — never a question, explanation, apology, or comment addressed to the user. Reply with ONLY the questions, one per line, no numbering, no bullets, no quotes, nothing else. If there is truly nothing sensible to suggest (e.g. the exchange is just a greeting), reply with nothing at all — not even a sentence explaining why.';
-const MAX_SUGGESTIONS = 3;
-const MAX_SUGGESTION_WORDS = 10;
-const MAX_SUGGESTION_CHARS = 80;
-// A real follow-up reads as something the user would type: a question, or a
-// request starting with one of these. Meta-commentary like "No follow-up
-// questions are warranted here" fails this — it's a statement ABOUT
-// suggestions, not one, and slips past length checks since it's short.
-const SUGGESTION_LEAD_WORDS = /^(what|how|why|when|where|who|which|whose|can|could|would|should|will|shall|is|are|do|does|did|tell|show|explain|give|list|help|walk|compare|describe|suggest|recommend|find|make|create|write|summarize|translate|calculate)\b/i;
-
 function validateMessage(message) {
   if (typeof message !== 'string') return 'Message is required.';
   const trimmed = message.trim();
@@ -60,11 +48,10 @@ function validateMessage(message) {
   return null;
 }
 
-// One usage meter per decision. createChatCompletion reports a single
-// estimate after a stream completes; the meter adds it to the decision's own
-// totals before passing it on to the account-wide usage counter, so an
-// activity row can say what that title/highlight/suggestion call actually
-// cost instead of only the turn's combined total.
+// One usage meter per decision. createChatCompletion reports the call's usage
+// after the stream completes; the meter adds it to the decision's own totals
+// before passing it on to the account-wide usage counter, so an activity row
+// can say what that title call actually cost.
 function createUsageMeter(onUsage) {
   const usage = { inputTokens: 0, outputTokens: 0 };
   return {
@@ -89,18 +76,7 @@ function outcome(value, status, usage, startedAt, details) {
   };
 }
 
-function extractedHighlights(text) {
-  const passages = [];
-  const pattern = /==([\s\S]+?)==/g;
-  let match;
-  while ((match = pattern.exec(String(text || ''))) !== null) {
-    const passage = match[1].trim();
-    if (passage) passages.push(passage);
-  }
-  return passages;
-}
-
-async function generateTitle(userMessage, assistantReply, onUsage) {
+async function generateTitle(userMessage, assistantReply, onUsage, conversationId) {
   const startedAt = new Date();
   const meter = createUsageMeter(onUsage);
   const source = { user: userMessage, assistant: assistantReply };
@@ -110,12 +86,11 @@ async function generateTitle(userMessage, assistantReply, onUsage) {
         { role: 'system', content: TITLE_SYSTEM_PROMPT },
         { role: 'user', content: `User: ${userMessage}\nAssistant: ${assistantReply}` },
       ],
+      sessionId: conversationId ? `title:${conversationId}` : undefined,
       onUsage: meter.onUsage,
-      // Some models (e.g. ling-3.0-flash-fin-free) emit an internal
-      // "reasoning" pass before the final content — a small token budget
-      // gets exhausted there and content ends up empty. 200 gives enough
-      // headroom for that plus a short title.
-      maxTokens: 200,
+      // Titles run on the same Go-plan model as answers. Leave room for the
+      // model's internal reasoning pass plus the short title itself.
+      maxTokens: 500,
     });
     const title = reply.content ? reply.content.trim() : null;
     return outcome(title, title ? 'success' : 'empty', meter.usage, startedAt, {
@@ -127,187 +102,6 @@ async function generateTitle(userMessage, assistantReply, onUsage) {
   } catch (error) {
     console.error('Title generation failed:', error.message);
     return outcome(null, 'failed', meter.usage, startedAt, { source, error: error.message });
-  }
-}
-
-async function highlightReply(replyText, onUsage) {
-  const startedAt = new Date();
-  const meter = createUsageMeter(onUsage);
-  if (!replyText || replyText.length < 40) {
-    return outcome(null, 'skipped', meter.usage, startedAt, {
-      reason: 'The reply is too short to need a highlight.',
-    });
-  }
-  try {
-    const reply = await createChatCompletion({
-      messages: [
-        { role: 'system', content: HIGHLIGHT_SYSTEM_PROMPT },
-        { role: 'user', content: replyText },
-      ],
-      onUsage: meter.onUsage,
-      // This model's internal reasoning pass alone has been observed to run
-      // to ~10,000 characters (~3000+ tokens) for a single moderate-length
-      // reply — far more than the reply itself — and that reasoning is
-      // billed against maxTokens before any content is emitted. Title/
-      // suggestion generation get away with a small budget because they
-      // only need a short output; this pass echoes the whole reply back
-      // (often 500-1500+ chars), so it needs enough room for both the
-      // reasoning AND the full echo, or content silently comes back empty.
-      maxTokens: 8000,
-    });
-    if (!reply.content) {
-      console.log('[highlight] rejected: empty content from model');
-      return outcome(null, 'rejected', meter.usage, startedAt, {
-        reason: 'The model returned an empty response.',
-        output: '',
-        candidatePassage: null,
-      });
-    }
-    const highlighted = reply.content.trim();
-    // Sanity check: this call must only ADD == markers, never rewrite the
-    // reply. If stripping the markers doesn't reproduce the original text
-    // (near enough), the model deviated from the instruction, so discard
-    // the result rather than risk showing altered content to the user.
-    const stripped = highlighted.replace(/==([\s\S]+?)==/g, '$1');
-    // This model can't reliably echo long text back byte-for-byte — it
-    // tends to drop a stray punctuation mark, or occasionally add/reword a
-    // clause, even when told not to. An exact-match check rejects almost
-    // every attempt, so this compares word-set OVERLAP instead: if most of
-    // the original's words are still present and few new ones were
-    // introduced, treat it as "annotated," not "rewritten." A wholesale
-    // rewrite or fabricated addition drops the overlap ratio enough to
-    // still get caught.
-    const wordsOf = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
-    const originalWords = wordsOf(replyText);
-    const strippedWords = wordsOf(stripped);
-    // Word-COUNT closeness catches duplication (the model repeating the
-    // highlighted sentence as an extra block instead of marking it in
-    // place) and fabrication — both inflate the word count. Kept tight
-    // since a correct "wrap only" pass changes length by ~0.
-    // Sequence match against the ORIGINAL length (not the shorter of the
-    // two) — this catches both truncation (dropped an ending) and the more
-    // common failure mode with this model, appending extra sentences after
-    // the real content (which a shared-prefix-only check would miss, since
-    // everything up to the original's length still lines up).
-    let inOrder = 0;
-    for (let i = 0; i < originalWords.length; i++) {
-      if (originalWords[i] === strippedWords[i]) inOrder++;
-    }
-    const sequenceMatch = originalWords.length ? inOrder / originalWords.length : 0;
-    const lengthRatio = originalWords.length ? strippedWords.length / originalWords.length : 1;
-    const passages = extractedHighlights(highlighted);
-    const details = {
-      output: highlighted,
-      candidatePassage: passages.join('\n\n') || null,
-      checks: {
-        sequenceMatch,
-        lengthRatio,
-        markersAdded: stripped !== highlighted,
-      },
-    };
-    if (sequenceMatch < 0.95) {
-      console.log('[highlight] rejected: sequenceMatch', sequenceMatch.toFixed(3));
-      return outcome(null, 'rejected', meter.usage, startedAt, {
-        ...details,
-        reason: 'The model changed too much of the original reply.',
-      });
-    }
-    if (lengthRatio > 1.1 || lengthRatio < 0.95) {
-      console.log('[highlight] rejected: lengthRatio', lengthRatio.toFixed(3));
-      return outcome(null, 'rejected', meter.usage, startedAt, {
-        ...details,
-        reason: 'The highlighted reply was noticeably longer or shorter than the original.',
-      });
-    }
-    if (stripped === highlighted) {
-      console.log('[highlight] rejected: no markers added');
-      return outcome(null, 'rejected', meter.usage, startedAt, {
-        ...details,
-        reason: 'The model did not add highlight markers.',
-      });
-    }
-    console.log('[highlight] accepted');
-    return outcome(highlighted, 'success', meter.usage, startedAt, {
-      ...details,
-      selectedPassage: details.candidatePassage,
-    });
-  } catch (error) {
-    console.error('Highlight pass failed:', error.message);
-    return outcome(null, 'failed', meter.usage, startedAt, { error: error.message });
-  }
-}
-
-async function generateSuggestions(userMessage, assistantReply, previousMessages, onUsage) {
-  const startedAt = new Date();
-  const meter = createUsageMeter(onUsage);
-  const source = { user: userMessage, assistant: assistantReply };
-  try {
-    const context = (previousMessages || []).slice(-8).map((message) =>
-      `${message.role === 'assistant' ? 'Assistant' : 'User'}: ${message.content}`
-    ).join('\n');
-    const reply = await createChatCompletion({
-      messages: [
-        { role: 'system', content: SUGGESTIONS_SYSTEM_PROMPT },
-        { role: 'user', content: `${context ? `Recent conversation:\n${context}\n` : ''}Current exchange:\nUser: ${userMessage}\nAssistant: ${assistantReply}` },
-      ],
-      onUsage: meter.onUsage,
-      // Same reasoning-budget concern as generateTitle above — this model's
-      // reasoning-token usage varies per call, so leave extra headroom.
-      maxTokens: 500,
-    });
-    if (!reply.content) {
-      return outcome([], 'empty', meter.usage, startedAt, {
-        rawOutput: '',
-        suggestions: [],
-        discarded: [],
-        source,
-        previousMessages: (previousMessages || []).length,
-      });
-    }
-    const discarded = [];
-    const suggestions = reply.content
-      .split('\n')
-      .map((line) => line.replace(/^[-*\d.)\s]+/, '').replace(/^["']|["']$/g, '').trim())
-      .filter(Boolean)
-      // A real follow-up is a short conversational phrase. Filter out:
-      // - anything longer than that (the model explaining itself instead of
-      //   following the "reply with nothing" instruction), and
-      // - LaTeX/code/notation artifacts (e.g. "\boxed{}") that have
-      //   occasionally leaked out of this model's reasoning — no genuine
-      //   follow-up question contains backslashes, braces, or math delimiters.
-      .filter((line) => {
-        let reason = null;
-        if (line.length > MAX_SUGGESTION_CHARS) {
-          reason = 'Longer than ' + MAX_SUGGESTION_CHARS + ' characters';
-        } else if (line.split(/\s+/).length > MAX_SUGGESTION_WORDS) {
-          reason = 'Longer than ' + MAX_SUGGESTION_WORDS + ' words';
-        } else if (/[\\{}$<>]/.test(line)) {
-          reason = 'Contains code, math or notation';
-        } else {
-          const letters = line.replace(/[^a-zA-Z]/g, '').length;
-          if (letters < 3 || letters / line.length <= 0.5) {
-            reason = 'Not enough readable words';
-          } else if (!line.endsWith('?') && !SUGGESTION_LEAD_WORDS.test(line)) {
-            reason = 'Not phrased as a follow-up question';
-          }
-        }
-        if (reason) {
-          discarded.push({ text: line, reason });
-          return false;
-        }
-        return true;
-      })
-      .slice(0, MAX_SUGGESTIONS);
-    return outcome(suggestions, suggestions.length ? 'success' : 'empty', meter.usage, startedAt, {
-      rawOutput: reply.content,
-      suggestions,
-      discarded,
-      source,
-      previousMessages: (previousMessages || []).length,
-    });
-  } catch (error) {
-    console.error('Suggestion generation failed:', error.message);
-    return outcome([], 'failed', meter.usage, startedAt, { source, error: error.message });
   }
 }
 
@@ -346,7 +140,6 @@ async function sendMessage(req, res, next) {
   // partially flushed stream that only reports the problem as an event.
   // Runtime failures (provider unreachable mid-flight) still go through the
   // normal stream error handling below.
-  const { getCloudModelStatus } = require('../services/model');
   const modelStatus = getCloudModelStatus();
   if (!modelStatus.available) {
     console.error('Cloud chat is unavailable:', modelStatus.reason);
@@ -430,7 +223,13 @@ async function sendMessage(req, res, next) {
     if (typeof res.flush === 'function') res.flush();
   }
 
-  async function finishTurn(replyText, toolCalls) {
+  async function finishTurn(rawReplyText, toolCalls) {
+    // Highlight and follow-up metadata arrive inside the same answer, so the
+    // stored text and the client both get the clean version. The model is
+    // asked for at most one ==highlight== and one trailing >> suggestions
+    // line; parseReply stays tolerant if it sends neither.
+    const parsed = parseReply(rawReplyText);
+    const replyText = parsed.text || "I don't have a response for that.";
     const assistantMessageId = await conversations.saveMessage(activeConversationId, 'assistant', replyText, toolCalls.length ? toolCalls : null, generationTimes, trace);
     answerMessageId = assistantMessageId;
     await conversations.touchConversation(activeConversationId);
@@ -446,12 +245,16 @@ async function sendMessage(req, res, next) {
       details: answerActivityDetails({
         reply: replyText,
         question: false,
+        highlighted: parsed.highlighted || null,
+        suggestions: parsed.suggestions,
       }),
     }));
 
     sendEvent({
       type: 'reply',
       reply: replyText,
+      highlighted: parsed.highlighted || undefined,
+      suggestions: parsed.suggestions,
       toolCalls,
       generationTimes,
       conversationId: activeConversationId,
@@ -593,6 +396,7 @@ async function sendMessage(req, res, next) {
       const reply = await createChatCompletion({
         messages: modelMessages,
         tools: forceFinalAnswer ? undefined : TOOL_DEFINITIONS,
+        sessionId: activeConversationId,
         onUsage: addAnswerUsage,
         onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
       });
@@ -684,6 +488,7 @@ async function sendMessage(req, res, next) {
     const finalReply = await createChatCompletion({
       messages: modelMessages,
       tools: undefined,
+      sessionId: activeConversationId,
       onUsage: addAnswerUsage,
       onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
     });
@@ -780,12 +585,11 @@ async function sendMessage(req, res, next) {
   }
 }
 
-// The enhancement pass runs three separate jobs on the reply the user is
-// already looking at: the follow-up suggestions, the ==highlight== pass and
-// (for a brand-new chat) the chat title. It streams rather than answering
-// with one JSON blob so the browser can follow the jobs as they come and go -
-// the header pill lists what the assistant is working on, and it can only
-// show a job leaving again if it is told when that job finishes.
+// The only post-answer job left is the chat title (for a brand-new chat). It
+// uses the same OpenCode Go plan and model as answers now, so titles never
+// depend on the separate OpenRouter free quota. Highlights and follow-ups are
+// already part of the answer, so this stream announces a single job and the
+// browser's pill still finishes it the moment the title lands.
 async function enhanceReply(req, res, next) {
   const { conversationId, assistantMessageId, message, generateTitle: shouldGenerateTitle } = req.body || {};
   if (!conversationId || !assistantMessageId || typeof message !== 'string' || !message.trim()) {
@@ -806,21 +610,17 @@ async function enhanceReply(req, res, next) {
   try {
     const context = await conversations.getAssistantMessageContext(req.user.id, conversationId, assistantMessageId);
     if (!context) return res.status(404).json({ error: 'Assistant message not found.' });
-    const replyText = context.content;
+    // The title summarizes prose, not UI markup.
+    const replyText = stripHighlights(context.content);
     // A title the user typed wins over a generated one, even if the rename
     // landed while this turn was still streaming. Checking before the call
     // also skips a model round trip that would only be thrown away.
     const titleSource = await conversations.getTitleSource(conversationId);
     const canGenerateTitle = titleSource !== 'user';
 
-    // The job list is settled before anything runs, so each job can announce
-    // itself the moment it starts instead of after it finishes.
-    const jobs = [
-      { kind: 'suggestions', run: () => generateSuggestions(message.trim(), replyText, context.previousMessages, recordEnhancementUsage) },
-      { kind: 'highlight', run: () => highlightReply(replyText, recordEnhancementUsage) },
-    ];
+    const jobs = [];
     if (canGenerateTitle && shouldGenerateTitle) {
-      jobs.push({ kind: 'title', run: () => generateTitle(message.trim(), replyText, recordEnhancementUsage) });
+      jobs.push({ kind: 'title', run: () => generateTitle(message.trim(), replyText, recordEnhancementUsage, conversationId) });
     }
 
     res.statusCode = 200;
@@ -829,16 +629,10 @@ async function enhanceReply(req, res, next) {
     res.setHeader('Connection', 'keep-alive');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-    // The jobs run side by side, and each one says when it is done rather
-    // than the whole batch announcing itself at the end - so the browser
-    // can take a finished job's spinner out of the pill's menu the moment
-    // that job is actually through, even while the others are still going.
-    //
-    // Each job also writes its own activity row before it reports completion:
-    // the row carries the tokens that call cost, the title/highlight/prompts
-    // it chose, its timestamps and any failure or rejection reason. The same
-    // record travels on op_done, so the live menu and the reloaded chat show
-    // the identical entry.
+    // The job writes its own activity row before reporting completion: the
+    // row carries the tokens that call cost, the title it chose, its
+    // timestamps and any failure reason. The same record travels on op_done,
+    // so the live menu and the reloaded chat show the identical entry.
     const results = await Promise.all(jobs.map(async (job) => {
       const activityId = crypto.randomUUID();
       const startedAt = new Date();
@@ -855,7 +649,7 @@ async function enhanceReply(req, res, next) {
       } catch (error) {
         console.error(`[${job.kind}] failed:`, error.message);
         result = {
-          value: job.kind === 'suggestions' ? [] : null,
+          value: null,
           status: 'failed',
           usage: { inputTokens: 0, outputTokens: 0 },
           startedAt,
@@ -867,9 +661,6 @@ async function enhanceReply(req, res, next) {
       // Apply the result before recording it, so the activity row shows what
       // was actually stored rather than what the model proposed.
       try {
-        if (job.kind === 'highlight' && result.value) {
-          await conversations.updateAssistantMessage(conversationId, assistantMessageId, result.value);
-        }
         if (job.kind === 'title' && result.value) {
           const savedTitle = await conversations.updateTitle(conversationId, result.value);
           result.value = savedTitle;
@@ -877,7 +668,7 @@ async function enhanceReply(req, res, next) {
         }
       } catch (saveError) {
         console.error(`[${job.kind}] could not be saved:`, saveError.message);
-        result.value = job.kind === 'suggestions' ? [] : null;
+        result.value = null;
         result.status = 'failed';
         result.details = {
           ...(result.details || {}),
@@ -905,14 +696,10 @@ async function enhanceReply(req, res, next) {
       return { kind: job.kind, value: result.value, outcome: result, activity };
     }));
 
-    const suggestions = (results.find((entry) => entry.kind === 'suggestions') || {}).value || [];
-    const highlighted = (results.find((entry) => entry.kind === 'highlight') || {}).value || null;
     const title = (results.find((entry) => entry.kind === 'title') || {}).value || null;
 
     sendEvent({
       type: 'enhance_done',
-      suggestions: suggestions.length ? suggestions : undefined,
-      highlighted: highlighted || undefined,
       title: title || undefined,
     });
     return res.end();
@@ -925,9 +712,9 @@ async function enhanceReply(req, res, next) {
   }
 }
 
-// The browser counts the operations it runs for a chat (the answer, the
-// title, the highlight, the suggestions) and stores the running total here,
-// so every chat keeps its own count and the pill can restore it on load.
+// The browser counts the operations it runs for a chat (the answer and the
+// generated title) and stores the running total here, so every chat keeps its
+// own count and the pill can restore it on load.
 async function updateOperations(req, res, next) {
   const { conversationId, operations } = req.body || {};
   if (!conversationId || !Number.isFinite(Number(operations))) {

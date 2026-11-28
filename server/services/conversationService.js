@@ -124,9 +124,9 @@ async function touchConversation(conversationId) {
 }
 
 // How many operations the assistant has run for this chat. The browser owns
-// the counter (it is the side that knows when the answer, the title, the
-// highlight and the suggestions start and stop) and writes the running
-// total here, so the number survives a reload and comes back with the chat.
+// the counter (it is the side that knows when the answer and the generated
+// title start and stop) and writes the running total here, so the number
+// survives a reload and comes back with the chat.
 async function setOperations(conversationId, count) {
   const total = Math.max(0, Math.round(Number(count) || 0));
   await db.execute({
