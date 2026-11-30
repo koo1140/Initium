@@ -1545,9 +1545,8 @@
       // The pill starts out with nothing to do.
       renderOpsState();
 
-      // The menu itself: open and close. The pill carries aria-expanded
-      // with it, and the lit fill the other header triggers get while they
-      // hold an open panel comes along for free.
+      // The menu itself: open and close. The pill carries aria-expanded for
+      // assistive technology; its hover fill is pointer-driven only.
       function setOpsMenuOpen(open) {
         opsMenuOpen = open;
         setHidden(activityMenu, !open);
@@ -3961,7 +3960,7 @@
         if (messages) contentResizeObserver.observe(messages);
       }
 
-      var BOT_LOGO_SVG = '<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="6" r="3.2"/><circle cx="12" cy="12" r="2.8"/><circle cx="28" cy="12" r="2.8"/><circle cx="7" cy="20" r="2.4"/><circle cx="33" cy="20" r="2.4"/><circle cx="20" cy="20" r="2.2"/><circle cx="20" cy="28" r="2"/><circle cx="20" cy="34" r="1.8"/></svg>';
+      var BOT_LOGO_SVG = '<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="4"/><circle cx="20" cy="5" r="2.8"/><circle cx="30.6" cy="9.4" r="2.8"/><circle cx="35" cy="20" r="2.8"/><circle cx="30.6" cy="30.6" r="2.8"/><circle cx="20" cy="35" r="2.8"/><circle cx="9.4" cy="30.6" r="2.8"/><circle cx="5" cy="20" r="2.8"/><circle cx="9.4" cy="9.4" r="2.8"/></svg>';
 
       function formatTime(date) {
         if (!date) return '';
@@ -4647,7 +4646,7 @@
         currentSuggestions.forEach(function (suggestion) {
           var chip = document.createElement('button');
           chip.type = 'button';
-          chip.className = 'followup-chip';
+          chip.className = 'followup-chip btn-outline';
           chip.textContent = suggestion;
           chip.setAttribute('aria-label', 'Ask: ' + suggestion);
           chip.addEventListener('click', function () {
@@ -4657,7 +4656,8 @@
         });
 
         var target = targetRow && targetRow.isConnected ? targetRow : rows[rows.length - 1];
-        target.parentNode.insertBefore(followupRow, target.nextSibling);
+        var content = target.querySelector('.bot-content') || target;
+        content.appendChild(followupRow);
         if (followOutput) scrollPageBottom(false);
       }
 
@@ -4813,9 +4813,9 @@
          message and the next one, its upper edge the midpoint with the
          one before, so no two bands overlap and the pointer never lights
          two rows at once. The first and the last message get a fixed pad
-         on their outer edge. A follow-up chip row belongs to the message
-         above it, so it is part of that message's band and the chips keep
-         their message's controls up while the pointer is on them.
+         on their outer edge. Follow-up chips are nested inside their reply,
+         so they share its band automatically and keep its controls up while
+         the pointer is on them.
 
          The bands are measured in the SCROLL CONTENT's coordinates, so a
          scroll does not invalidate them - only a change to the column
@@ -4868,6 +4868,7 @@
         if (msgBandTarget) msgBandTarget.classList.remove('is-hovered');
         msgBandTarget = target;
         if (target) target.classList.add('is-hovered');
+        msgBands = null;
       }
 
       function updateMessageHover() {
@@ -4912,6 +4913,12 @@
       // A scroll moves the messages under a still pointer, so the band under
       // the pointer has to be worked out again.
       chatWrap.addEventListener('scroll', scheduleMessageHover);
+      chatWrap.addEventListener('transitionend', function (event) {
+        if (event.target && event.target.classList && event.target.classList.contains('msg-meta')) {
+          msgBands = null;
+          scheduleMessageHover();
+        }
+      });
       window.addEventListener('resize', function () {
         msgBands = null;
         scheduleMessageHover();
@@ -5232,6 +5239,9 @@
         row.appendChild(logo);
         row.appendChild(content);
         messages.appendChild(row);
+        requestAnimationFrame(function () {
+          if (!responseSettled) logo.classList.add('is-generating');
+        });
         chatWrap.scrollTop = chatWrap.scrollHeight;
 
         var thinkingPhase = div.querySelector('.thinking-phase');
@@ -5275,6 +5285,7 @@
         function completeResponse() {
           if (responseSettled) return;
           responseSettled = true;
+          logo.classList.remove('is-generating');
           onBotDone();
         }
 
@@ -5383,6 +5394,7 @@
           if (event.type === 'reply') {
             replyReceived = true;
             stopThinking();
+            logo.classList.remove('is-generating');
             if (event.activity) {
               answerActivityRecord = event.activity;
               opsRecordActivity(event.activity);
@@ -5535,6 +5547,7 @@
           })
           .catch(function (error) {
             stopThinking();
+            logo.classList.remove('is-generating');
             if (error && error.activity) {
               answerActivityRecord = error.activity;
               opsRecordActivity(error.activity);

@@ -59,8 +59,8 @@
        ~6.7:1 on dark #FF7440. Deliberately not --chat-on-accent, which is
        the white-on-accent token for filled text buttons and is worse here. */
     --chat-send-on-accent: #1A1815;
-    /* Composer and user bubbles sit one neutral step below the chat canvas. */
-    --chat-input-surface: color-mix(in srgb, var(--chat-main-surface) 94%, #000);
+    /* Composer, user bubbles and the input stack match the account control. */
+    --chat-input-surface: var(--chat-account-surface);
     --chat-input-focus-surface: color-mix(in srgb, var(--fg) 5%, var(--chat-input-surface));
     /* Raised chat surfaces share the theme's subtle outline token. */
     --chat-new-button: color-mix(in srgb, var(--fg) 8%, var(--chat-sidebar-surface));
@@ -79,10 +79,9 @@
        a label ON an accent fill must not. Value is chosen from the
        luminance of --accent / --accent-hover. */
     --chat-on-accent: #FFFFFF;
-    /* The user bubble shares the composer's theme-aware outline.
-       The accent-derived ring this replaced was a fixed colour, so it had
-       to be re-declared for each theme to stay put. One declaration here
-       now covers both.
+    /* The user bubble keeps its own theme-aware frame. The accent-derived
+       ring this replaced was a fixed colour, so it had to be re-declared for
+       each theme to stay put. One declaration here now covers both themes.
        CAVEAT: chat.html JS can still setProperty('--user-bubble-border-color')
        with a colour a user picked before the picker was removed, and an
        inline style beats every stylesheet rule - so that stored choice
@@ -125,11 +124,8 @@
     --chat-new-button-hover: color-mix(in srgb, var(--accent) 46%, var(--bg));
     /* Tune the hovered cell separately from the lighter row/column bands. */
     --table-cell-hover: color-mix(in srgb, var(--fg) 12%, transparent);
-    /* The dark card keeps the recipes the base rule wore before it was
-       re-anchored to the light theme's white lift: mixing toward --fg is a
-       RAISE here (fg is near-white on #141414), so dark cards still step up
-       from the charcoal by the same amounts they always did. */
-    --chat-input-surface: color-mix(in srgb, var(--bg) 94%, var(--fg));
+    /* The shared input surface follows --chat-account-surface, which already
+       adapts to the dark sidebar surface. */
     --chat-input-focus-surface: color-mix(in srgb, var(--bg) 90%, var(--fg));
     /* F6: was 90% (=#2B2B2B, only 1.31:1 off the #141414 menu background, so
        hover was nearly invisible). 87% gives #333333 = 1.45:1. */
@@ -249,16 +245,12 @@
     -ms-overflow-style: none;
   }
 
-  /* The pill's outline uses the same theme-aware hairline as the composer.
-     The old --btn-outline-border-strong
-     was a hard #767676/#828282 ring; the pill already carries a shadow and a
-     surface of its own, so a seam is all it needs to read as raised.
-
-     ONE rule covers all three pills: the right-hand one, the mode pill and
-     the left-hand one all carry .chat-top-actions (the mode pill as
+  /* All three header pills share the account control's surface and have no
+     visible border: the right-hand pill, the mode pill and the left-hand
+     pill all carry .chat-top-actions (the mode pill as
      .chat-top-actions.chat-top-activity, the left one as
-     .chat-top-actions.chat-top-left), so they all take this outline from
-     here instead of each declaring its own. */
+     .chat-top-actions.chat-top-left). Their shadow and hover fill keep the
+     controls distinct without drawing an outline. */
   .chat-top-actions {
     position: absolute;
     z-index: 25;
@@ -268,7 +260,7 @@
     align-items: center;
     gap: 4px;
     padding: 5px;
-    border: 1px solid var(--outline-subtle);
+    border: none;
     border-radius: 999px;
     background: var(--chat-top-control);
     box-shadow: var(--chat-shadow-menu);
@@ -309,6 +301,9 @@
   .chat-top-left {
     left: 16px;
     right: auto;
+    /* The toggle fills the pill's full height, so its hover shape has no
+       smaller circular inset. */
+    padding: 0;
     /* The pill never grows with the title. It stays a compact strip and a
        long title scrolls inside it instead of stretching the pill across
        the screen. The 420px used to keep only the right-hand pill clear; the
@@ -368,8 +363,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 27px;
-    height: 27px;
+    /* Fill the 42px pill height; the SVG stays at its original 18px size. */
+    width: 42px;
+    height: 42px;
     border: 0;
     border-radius: 50%;
     background: transparent;
@@ -388,10 +384,9 @@
      the one control shouting over it. Only the label is new: a 13px/600 word
      where the sibling carries an 18px icon.
 
-     Mid-sized on purpose: 39px tall, the same box the sibling pill measures
-     (5px padding + 27px icon control + 2px border = 39), so the two sit on
-     one optical row. Taller and it outweighs the chat title; shorter and the
-     label stops breathing inside the pill.
+     42px tall to match the sibling pill, whose toggle fills the same full
+     height. The activity label keeps its own breathing room inside that box,
+     so the two controls sit on one optical row without a nested hover circle.
 
      Nothing to release here: the base .chat-top-actions already anchors it
      top:14 / right:18. Dropping the old left:50% + translateX(-50%) pair -
@@ -404,7 +399,7 @@
     /* The loader sits in front of the label while the assistant works, so
        the pill needs a gap of its own to keep the two apart. */
     gap: 7px;
-    height: 39px;
+    height: 42px;
     padding: 0 17px;
     color: var(--fg-muted);
     font: inherit;
@@ -492,20 +487,13 @@
     transform: scale(0.97);
   }
 
-  /* Same open-state fill the other header triggers carry (the model picker,
-     the history pills): a pill holding an open panel stays lit. */
-  .chat-top-activity[aria-expanded="true"] {
-    background: var(--chat-surface-hover);
-    color: var(--fg);
-  }
-
   /* The floating activity menu the pill opens. It anchors itself to the
      same box the pills use - directly under the mode pill - and floats
      over the chat below like the model picker does on the other side of
      the header. */
   .activity-menu {
     position: absolute;
-    top: 61px;
+    top: 66px;
     right: 18px;
     z-index: 750;
     width: 280px;
@@ -862,15 +850,14 @@
     .chat-top-activity { font-size: 12px; padding: 0 13px; }
     /* The pills sit a step lower on a narrow screen, so the menu follows
        them down and in from the edge. */
-    .activity-menu { top: 59px; right: 12px; }
+    .activity-menu { top: 64px; right: 12px; }
   }
 
   .chat-wrap::-webkit-scrollbar {
     display: none;
   }
 
-  :root { --chat-top-control: var(--chat-input-surface); }
-  html[data-theme="dark"] { --chat-top-control: #242424; }
+  :root { --chat-top-control: var(--chat-account-surface); }
   .pull-new-chat {
     position: fixed;
     z-index: 22;
@@ -1254,12 +1241,8 @@
 
   .chat-bubble.user {
     padding: var(--user-bubble-pad-block) var(--user-bubble-pad-inline);
-    /* Same CALCULATED fill as the composer: --chat-input-surface is --bg at
-       94% mixed with --fg, so it tracks the theme by itself. The old fill was
-       a 12% wash of the bubble's own border colour, which made the fill
-       depend on the frame - one accent-derived ring tinted the inside too.
-       Now the frame is a neutral hairline and the fill is a neutral slab,
-       so the bubble reads as the same raised surface as the composer. */
+    /* Match the composer and account control with the shared input surface.
+       A stored custom fill still wins when --user-bubble-bg is present. */
     background: var(--user-bubble-bg, var(--chat-input-surface));
     color: var(--fg);
     border: var(--user-bubble-border-width) var(--user-bubble-border-style) var(--user-bubble-border-color);
@@ -2017,8 +2000,51 @@
     margin-top: 2px;
   }
 
+  .bot-logo svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    transform-origin: 50% 50%;
+  }
+
   .bot-logo circle {
     fill: var(--fg);
+    transform: translate(0, 0) scale(1);
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .bot-logo.is-generating svg {
+    animation: bot-logo-spin 1.8s linear infinite;
+  }
+
+  .bot-logo.is-generating circle {
+    transform: translate(var(--ring-dx, 0px), var(--ring-dy, 0px)) scale(var(--ring-scale, 1));
+  }
+
+  .bot-logo circle:nth-child(1) { --ring-dx: 0px; --ring-dy: 0px; --ring-scale: 0.62; }
+  .bot-logo circle:nth-child(2) { --ring-dx: 0px; --ring-dy: -1.5px; --ring-scale: 1.2; }
+  .bot-logo circle:nth-child(3) { --ring-dx: 1.06px; --ring-dy: -1.06px; --ring-scale: 1.14; }
+  .bot-logo circle:nth-child(4) { --ring-dx: 1.5px; --ring-dy: 0px; --ring-scale: 1.08; }
+  .bot-logo circle:nth-child(5) { --ring-dx: 1.06px; --ring-dy: 1.06px; --ring-scale: 1.02; }
+  .bot-logo circle:nth-child(6) { --ring-dx: 0px; --ring-dy: 1.5px; --ring-scale: 0.96; }
+  .bot-logo circle:nth-child(7) { --ring-dx: -1.06px; --ring-dy: 1.06px; --ring-scale: 1.02; }
+  .bot-logo circle:nth-child(8) { --ring-dx: -1.5px; --ring-dy: 0px; --ring-scale: 1.08; }
+  .bot-logo circle:nth-child(9) { --ring-dx: -1.06px; --ring-dy: -1.06px; --ring-scale: 1.14; }
+
+  @keyframes bot-logo-spin {
+    to { transform: rotate(360deg); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bot-logo circle {
+      transition: none;
+    }
+
+    .bot-logo.is-generating svg {
+      animation: none;
+    }
   }
 
   .msg-meta {
@@ -2074,10 +2100,9 @@
   }
 
   /* ---------- Desktop: the meta row waits for the pointer ----------
-     Time, copy and retry stay out of the way until the pointer enters the
-     message's hover band (see "hover bands" in the script). opacity, not
-     display: the row keeps its place, so revealing it never nudges the
-     layout. pointer-events: none keeps the invisible controls from being
+     Time, copy and retry stay collapsed and out of the way until the
+     pointer enters the message's hover band (see "hover bands" in the
+     script). pointer-events: none keeps the invisible controls from being
      clicked by accident, while :focus-within still reveals them for the
      keyboard.
 
@@ -2085,14 +2110,21 @@
      with. That is why this block is hover-capable-devices-only. */
   @media (hover: hover) and (pointer: fine) {
     .msg-meta {
+      max-height: 0;
+      margin-top: 0;
+      padding: 0;
+      overflow: hidden;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.14s ease;
+      transition: opacity 0.14s ease, max-height 0.16s ease, margin-top 0.16s ease, padding 0.16s ease;
     }
 
     .bot-row.is-hovered .msg-meta,
     .msg-user.is-hovered .msg-meta,
     .msg-meta:focus-within {
+      max-height: 28px;
+      margin-top: 3px;
+      padding: 3px 0;
       opacity: 1;
       pointer-events: auto;
     }
@@ -2132,30 +2164,33 @@
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
-    margin: 2px 0 0 32px;
+    margin: 6px 0 0;
     align-self: flex-start;
   }
 
+  /* Suggestions use the shared .btn-outline hairline and hover surface.
+     Smaller corners and padding keep them secondary to the reply while
+     still matching the rest of the chat controls. */
   .followup-chip {
-    border: 1px solid var(--btn-outline-border-strong);
     background: transparent;
     color: var(--fg);
-    border-radius: 999px;
-    padding: 8px 14px;
+    border-radius: 9px;
+    padding: 6px 11px;
     font: inherit;
-    font-size: 13px;
+    font-size: 12.5px;
+    line-height: 1.3;
     cursor: pointer;
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    transition: border-color 0.15s ease, color 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease;
   }
 
-.followup-chip:hover {
-      border-color: var(--accent);
-      color: var(--accent-text);
-    }
+  .followup-chip:hover {
+    background: var(--btn-outline-hover);
+    color: var(--fg);
+  }
 
   .tool-trace {
     display: flex;
@@ -2348,9 +2383,8 @@
        .chat-wrap:not(.has-messages) centering rule keeps harmlessly doing
        the same. */
     margin: 0;
-    /* The 1px was always reserved (as transparent) so focus/surface changes
-       never reflowed the composer - now it carries the shared hairline. */
-    border: 1px solid var(--outline-subtle);
+    /* No visible border: the account surface and focus fill define the bar. */
+    border: none;
     /* 26px, ChatGPT-style: on the ~48px empty row the browser clamps it to
        exactly half the height, so the short state reads as a full pill, and
        once the composer grows (draft, expanded) the same value renders as 26px
@@ -3041,9 +3075,9 @@
   }
 
   /* Weld to the composer below: square bottom, no bottom border, and the
-     composer's surface so the two read as one slab. Same outline token, minus
-     the bottom edge - the composer's own top border sits exactly on this seam,
-     so the pair gets one continuous outline plus a hairline between the bands. */
+     composer's surface so the two read as one slab. The queue carries the
+     stack's top and side outline; the composer adds an inset top hairline
+     below to separate the bands without outlining the input bar itself. */
   .queue-bar {
     position: relative;
     z-index: 19;
@@ -3215,7 +3249,7 @@
 
   .chat-brand-mount a.brand-mark .brand-mark-word {
     font-size: 14px !important;
-    font-weight: 700 !important;
+    font-weight: 400 !important;
     color: var(--fg) !important;
     letter-spacing: -0.02em !important;
     transform: translateY(-1.5px);
@@ -3841,7 +3875,7 @@
      The composer is the base slab and the queue bar welds onto it as a flush
      band: one shared surface, square seam, radius carried only by the
      topmost band so the pair reads as a single rounded slab rather than two
-     floating cards. The 1px seam between them is the composer's top border.
+     floating cards. The composer's inset top hairline separates the bands.
 
      The scroll pill floats just above whatever is topmost. --scroll-bottom-gap
      is the clearance under it and --scroll-bottom-offset is the measured
@@ -3890,7 +3924,7 @@
 
   /* Queue bar as a band: square bottom welds to the composer, rounded top.
      No -1px top shadow any more: it would stack on top of the band's own 1px
-     top border as a 2px double line. The composer's top border is the seam. */
+     top border as a 2px double line. The composer's inset hairline is the seam. */
   .queue-bar:not([hidden]) {
     border-top-left-radius: var(--stack-radius);
     border-top-right-radius: var(--stack-radius);
@@ -3924,6 +3958,7 @@
     margin-top: 0;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
+    box-shadow: inset 0 1px var(--outline-subtle);
   }
 
   .scroll-bottom[hidden] {
