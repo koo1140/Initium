@@ -2,7 +2,7 @@
 
 Standalone chat app based on the chat experience from Simplicity. It includes its own account registration/login, conversation history, and optional cloud model integration.
 
-Answers and chat titles both run on **DeepSeek V4.1 Flash 1017** through the OpenCode Go plan. Highlights and follow-up suggestions no longer cost separate model calls: the main answer prompt emits a lean inline syntax, and the server splits the metadata out before saving/streaming the reply.
+Answers and chat titles default to **DeepSeek V4.1 Flash 1017** through the OpenCode Go plan, and each account can choose a different provider/model for answers and titles in Settings (OpenCode Go, or OpenRouter when the server has a key). An empty model field uses that provider's server default. Highlights and follow-up suggestions no longer cost separate model calls: the main answer prompt emits a lean inline syntax, and the server splits the metadata out before saving/streaming the reply.
 
 Each chat keeps an activity log of the assistant's decisions: the answer (including the highlighted passage and follow-up prompts it chose), the generated title and retries. The header's activity pill lists them with timestamps; click a row to see the token counts and details.
 
@@ -10,7 +10,7 @@ Each chat keeps an activity log of the assistant's decisions: the answer (includ
 
 From this folder, run `npm start` and open `http://localhost:3000` (or the `PORT` in `.env`). The first launch creates `data/initium.db` and applies the account and conversation schema. Register an account to use the chat.
 
-Cloud chat and titles require `OPENCODE_API_KEY` with an OpenCode Go plan. Without it the app still runs, but chat answers say the assistant is not configured and titles are not generated.
+Cloud chat and titles require credentials for the selected provider (`OPENCODE_API_KEY` by default, or `OPENROUTER_API_KEY` when that provider is chosen). Without them the app still runs, but chat answers say the assistant is not configured and titles are not generated.
 
 Copy `.env.example` to `.env` for the available settings. Set `INITIUM_DATABASE_URL` only if you want to point the app at another libSQL database. By default all account and chat data stays in the local SQLite file.
 

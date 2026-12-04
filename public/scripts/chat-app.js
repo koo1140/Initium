@@ -32,6 +32,7 @@
       var tooltipSelector = 'button, a[href], [role="button"], summary, input:not([type="hidden"]), textarea, select';
 
       function tooltipLabel(target) {
+        if (target.hasAttribute('data-no-tooltip')) return '';
         var label = target.getAttribute('data-tooltip') || target.getAttribute('title') || target.getAttribute('aria-label');
         if (!label && target.hasAttribute('aria-labelledby')) {
           label = target.getAttribute('aria-labelledby').split(/\s+/).map(function (id) {
@@ -2121,53 +2122,263 @@
         });
       }
 
-      /* The chat options popup (Rename chat / Delete chat) is an overlay
-         layer too: it owns a history step, so the Android Back gesture
-         closes it instead of navigating the page away, and it sits on the
-         shield, so a tap around it never reaches the chat underneath. */
+      /* The chat options popup (Rename chat / Delete chat) is a lightweight
+         contextual menu, not an overlay layer. It used to sit on the shared
+         shield, but that made a hover-opened menu cover the whole sidebar with
+         an invisible sheet: the row underneath stopped receiving hover, and
+         the first click only dismissed the menu instead of opening the chat.
+         It now closes itself on an outside click / Escape / scroll instead. */
       var openHistoryMenu = null;
-      var historyMenuLayer = {
-        id: 'history-menu',
-        z: 1100,
-        close: function () {
-          if (openHistoryMenu) {
-            openHistoryMenu.menu.classList.remove('is-open');
-            openHistoryMenu.toggle.setAttribute('aria-expanded', 'false');
-          }
-          openHistoryMenu = null;
-        }
-      };
+      var historyHoverTimer = null;
+      var historyCloseTimer = null;
+
       function closeHistoryMenu() {
-        closeOverlayLayer('history-menu');
+        if (historyHoverTimer) {
+          clearTimeout(historyHoverTimer);
+          historyHoverTimer = null;
+        }
+        if (historyCloseTimer) {
+          clearTimeout(historyCloseTimer);
+          historyCloseTimer = null;
+        }
+        if (openHistoryMenu) {
+          openHistoryMenu.menu.classList.remove('is-open');
+          openHistoryMenu.toggle.setAttribute('aria-expanded', 'false');
+          openHistoryMenu.item.classList.remove('is-options-open');
+        }
+        openHistoryMenu = null;
       }
+
+      function openHistoryMenuFor(item, menu, toggle, focusFirst) {
+        if (openHistoryMenu && openHistoryMenu.menu === menu) return;
+        closeHistoryMenu();
+        menu.classList.add('is-open');
+        toggle.setAttribute('aria-expanded', 'true');
+        item.classList.add('is-options-open');
+        openHistoryMenu = { menu: menu, toggle: toggle, item: item };
+        placeHistoryMenu(menu, toggle);
+        if (focusFirst) {
+          var first = menu.querySelector('button');
+          if (first) first.focus();
+        }
+      }
+
+      function cancelHistoryClose() {
+        if (historyCloseTimer) {
+          clearTimeout(historyCloseTimer);
+          historyCloseTimer = null;
+        }
+      }
+
+      function scheduleHistoryClose() {
+        cancelHistoryClose();
+        historyCloseTimer = setTimeout(function () {
+          historyCloseTimer = null;
+          if (!openHistoryMenu) return;
+          if (openHistoryMenu.item.matches(':hover') || openHistoryMenu.menu.matches(':hover')) return;
+          closeHistoryMenu();
+        }, 180);
+      }
+
+      function historyMenuCanFloat() {
+        var sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
+        return Boolean(sidebarRect
+          && sidebarRect.width > 120
+          && window.innerWidth > 900
+          && sidebarRect.right + 8 + 260 + 12 <= window.innerWidth);
+      }
+
       function placeHistoryMenu(menu, toggle) {
-        var rect = toggle.getBoundingClientRect();
+        var sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
+        var triggerRect = toggle.getBoundingClientRect();
         var gutter = 12;
-        var gap = 6;
-        var height = menu.offsetHeight;
-        var roomBelow = window.innerHeight - rect.bottom - gutter;
-        var roomAbove = rect.top - gutter;
-        var openAbove = height > roomBelow && roomAbove > roomBelow;
-        menu.style.left = Math.max(gutter, Math.min(window.innerWidth - menu.offsetWidth - gutter, rect.right - menu.offsetWidth)) + 'px';
-        var top = openAbove ? rect.top - height - gap : rect.bottom + gap;
-        menu.style.top = Math.max(gutter, Math.min(window.innerHeight - height - gutter, top)) + 'px';
+        var gap = 8;
+        var width = menu.offsetWidth || 260;
+        var height = menu.offsetHeight || 200;
+        var canOpenBesideSidebar = sidebarRect
+          && sidebarRect.width > 120
+          && window.innerWidth > 900
+          && sidebarRect.right + gap + width + gutter <= window.innerWidth;
+        var left;
+        if (canOpenBesideSidebar) {
+          // Floating beside the column means the popup never covers the
+          // neighbouring chats, which is the whole point of opening it on
+          // hover: the list stays readable while the actions are up.
+          left = sidebarRect.right + gap;
+        } else {
+          left = Math.max(gutter, Math.min(window.innerWidth - width - gutter, triggerRect.right - width));
+        }
+        var row = toggle.closest('.history-item');
+        var anchorTop = row ? row.getBoundingClientRect().top : triggerRect.top;
+        var top = Math.max(gutter, Math.min(window.innerHeight - height - gutter, anchorTop));
+        menu.style.left = left + 'px';
+        menu.style.top = top + 'px';
       }
       document.addEventListener('click', function (event) {
         if (!openHistoryMenu) return;
         if (openHistoryMenu.menu.contains(event.target) || openHistoryMenu.toggle.contains(event.target)) return;
-        // A layer above the popup owns the tap: the popup must not react to
-        // it (and it must not close the layer that is actually on top).
-        if (!isTopOverlayLayer('history-menu')) return;
         closeHistoryMenu();
       });
       document.addEventListener('keydown', function (event) {
         if (event.key !== 'Escape' || !openHistoryMenu) return;
-        // A layer above the popup owns the Escape key.
-        if (!isTopOverlayLayer('history-menu')) return;
         closeHistoryMenu();
       });
-
+      if (historyList) historyList.addEventListener('scroll', closeHistoryMenu, { passive: true });
       window.addEventListener('resize', closeHistoryMenu);
+
+      /* ---------- Navigate chat history ----------
+         A lightweight command palette launched from the "+" carousel. It
+         loads the account's conversations, filters them by title as you type,
+         and opens the chosen one. Keyboard: type to filter, ArrowDown/Up to
+         walk the results, Enter to open, Escape to close. */
+      var historyNavOverlay = document.getElementById('history-nav-overlay');
+      var historyNavSearch = document.getElementById('history-nav-search');
+      var historyNavList = document.getElementById('history-nav-list');
+      var historyNavEmpty = document.getElementById('history-nav-empty');
+      var historyNavStatus = document.getElementById('history-nav-status');
+      var historyNavClose = document.getElementById('history-nav-close');
+      var historyNavOpen = false;
+      var historyNavItems = [];
+      var historyNavRequest = 0;
+
+      function hideHistoryNavigator() {
+        historyNavOpen = false;
+        historyNavRequest += 1;
+        if (historyNavOverlay) {
+          historyNavOverlay.classList.remove('is-visible');
+          historyNavOverlay.hidden = true;
+        }
+        if (historyNavStatus) historyNavStatus.textContent = '';
+      }
+
+      function closeHistoryNavigator() {
+        if (historyNavOpen) closeOverlayLayer('history-nav');
+        else hideHistoryNavigator();
+      }
+
+      function historyNavItemLabel(item) {
+        return String((item && item.title) || '').trim() || translate('actions.newChat');
+      }
+
+      function renderHistoryNavigator() {
+        if (!historyNavList) return;
+        var query = historyNavSearch ? historyNavSearch.value.trim().toLowerCase() : '';
+        var filtered = historyNavItems.filter(function (item) {
+          return historyNavItemLabel(item).toLowerCase().indexOf(query) !== -1;
+        });
+        historyNavList.innerHTML = '';
+        if (historyNavEmpty) historyNavEmpty.hidden = filtered.length > 0;
+        filtered.forEach(function (item) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'history-nav-item' + (item.id === currentConversationId ? ' is-current' : '');
+          button.setAttribute('role', 'option');
+          button.setAttribute('data-id', item.id);
+          button.setAttribute('aria-selected', item.id === currentConversationId ? 'true' : 'false');
+          if (item.id === currentConversationId) button.setAttribute('aria-current', 'true');
+          var title = document.createElement('span');
+          title.className = 'history-nav-item-title';
+          title.textContent = historyNavItemLabel(item);
+          button.appendChild(title);
+          var meta = document.createElement('span');
+          meta.className = 'history-nav-item-meta';
+          var parts = [];
+          if (item.updatedAt) parts.push(translate('historyNav.lastActive', { time: formatServerTime(item.updatedAt) }));
+          if (item.id === currentConversationId) parts.push(translate('historyNav.current'));
+          meta.textContent = parts.join(' · ');
+          button.appendChild(meta);
+          button.addEventListener('click', function () {
+            closeHistoryNavigator();
+            openConversation(item.id, { title: historyNavItemLabel(item) });
+          });
+          historyNavList.appendChild(button);
+        });
+      }
+
+      function loadHistoryNavigator() {
+        var requestId = ++historyNavRequest;
+        if (historyNavStatus) historyNavStatus.textContent = translate('historyNav.loading');
+        fetch('/api/chat/conversations?limit=100&offset=0')
+          .then(function (response) {
+            if (!response.ok) throw new Error('history_unavailable');
+            return response.json();
+          })
+          .then(function (data) {
+            if (requestId !== historyNavRequest) return;
+            historyNavItems = data.conversations || [];
+            if (historyNavStatus) historyNavStatus.textContent = '';
+            renderHistoryNavigator();
+          })
+          .catch(function () {
+            if (requestId !== historyNavRequest) return;
+            historyNavItems = [];
+            if (historyNavStatus) historyNavStatus.textContent = translate('historyNav.loadError');
+            renderHistoryNavigator();
+          });
+      }
+
+      function openHistoryNavigator() {
+        if (!historyNavOverlay) return;
+        closeHistoryMenu();
+        if (typeof setActionPanelOpen === 'function') setActionPanelOpen(false);
+        if (historyNavList) {
+          historyNavList.innerHTML = '';
+          historyNavList.setAttribute('aria-label', translate('historyNav.title'));
+        }
+        if (historyNavSearch) historyNavSearch.value = '';
+        if (historyNavEmpty) historyNavEmpty.hidden = true;
+        historyNavOverlay.hidden = false;
+        historyNavOverlay.classList.add('is-visible');
+        if (!historyNavOpen) {
+          historyNavOpen = true;
+          openOverlayLayer({ id: 'history-nav', z: 640, close: hideHistoryNavigator });
+        }
+        loadHistoryNavigator();
+        window.setTimeout(function () {
+          if (historyNavSearch) historyNavSearch.focus();
+        }, 30);
+      }
+
+      if (historyNavOverlay) {
+        if (historyNavClose) historyNavClose.addEventListener('click', closeHistoryNavigator);
+        historyNavOverlay.addEventListener('click', function (event) {
+          if (event.target === historyNavOverlay) closeHistoryNavigator();
+        });
+        if (historyNavSearch) {
+          historyNavSearch.addEventListener('input', renderHistoryNavigator);
+          historyNavSearch.addEventListener('keydown', function (event) {
+            if (event.key === 'ArrowDown' && historyNavList) {
+              event.preventDefault();
+              var first = historyNavList.querySelector('.history-nav-item');
+              if (first) first.focus();
+            }
+          });
+        }
+        if (historyNavList) {
+          historyNavList.addEventListener('keydown', function (event) {
+            var items = Array.prototype.slice.call(historyNavList.querySelectorAll('.history-nav-item'));
+            var index = items.indexOf(document.activeElement);
+            if (!items.length) return;
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              items[Math.min(items.length - 1, index + 1)].focus();
+            } else if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              if (index <= 0) historyNavSearch.focus();
+              else items[index - 1].focus();
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              items[0].focus();
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              items[items.length - 1].focus();
+            }
+          });
+        }
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape' && historyNavOpen) closeHistoryNavigator();
+        });
+      }
 
       /* Trash-can icon shared by the "Delete chat" buttons (sidebar popup,
          confirm dialog and the Settings panel). */
@@ -2444,6 +2655,8 @@
         item.setAttribute('data-id', conversation.id);
         item.setAttribute('role', 'button');
         item.setAttribute('tabindex', '0');
+        // Hovering a row now opens its options instead of a title tooltip.
+        item.setAttribute('data-no-tooltip', '');
 
         var displayTitle = currentTitleFor(conversation.id);
         var title = document.createElement('span');
@@ -2457,6 +2670,9 @@
         menuToggle.setAttribute('aria-label', 'Chat options for ' + displayTitle);
         menuToggle.setAttribute('aria-haspopup', 'menu');
         menuToggle.setAttribute('aria-expanded', 'false');
+        // The row opens this popup on hover; the shared tooltip would fight
+        // that gesture with a label, so this control opts out of it.
+        menuToggle.setAttribute('data-no-tooltip', '');
         menuToggle.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="8" cy="13" r="1.2"/></svg>';
         var actionMenu = document.createElement('div');
         actionMenu.className = 'history-item-menu';
@@ -2509,11 +2725,41 @@
           var shouldOpen = !actionMenu.classList.contains('is-open');
           closeHistoryMenu();
           if (!shouldOpen) return;
-          actionMenu.classList.add('is-open');
-          menuToggle.setAttribute('aria-expanded', 'true');
-          openHistoryMenu = { menu: actionMenu, toggle: menuToggle };
-          placeHistoryMenu(actionMenu, menuToggle);
-          openOverlayLayer(historyMenuLayer);
+          openHistoryMenuFor(item, actionMenu, menuToggle, false);
+        });
+        // Hover opens the same popup the dots open, so the pointer does not
+        // have to hunt for the small button. It waits a beat so merely
+        // dragging across the list does not strobe every row's popup, and it
+        // closes late enough to let the pointer travel into the popup.
+        item.addEventListener('pointerenter', function (event) {
+          if (event.pointerType === 'touch') return;
+          if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+          // On a narrow window the popup cannot sit beside the sidebar; it
+          // would cover the row that is being hovered and swallow the click.
+          // There the dots (or keyboard focus) remain the way to open it.
+          if (!historyMenuCanFloat()) return;
+          cancelHistoryClose();
+          if (historyHoverTimer) clearTimeout(historyHoverTimer);
+          historyHoverTimer = setTimeout(function () {
+            historyHoverTimer = null;
+            if (!item.isConnected || !item.matches(':hover')) return;
+            if (openHistoryMenu && openHistoryMenu.item === item) return;
+            openHistoryMenuFor(item, actionMenu, menuToggle, false);
+          }, 110);
+        });
+        item.addEventListener('pointerleave', function (event) {
+          if (event.pointerType === 'touch') return;
+          if (historyHoverTimer) {
+            clearTimeout(historyHoverTimer);
+            historyHoverTimer = null;
+          }
+          scheduleHistoryClose();
+        });
+        actionMenu.addEventListener('pointerenter', function () {
+          cancelHistoryClose();
+        });
+        actionMenu.addEventListener('pointerleave', function () {
+          scheduleHistoryClose();
         });
         item.addEventListener('click', function (event) {
           if (event.target.closest('button')) return;
@@ -2874,7 +3120,7 @@
 
       function renderStoredMessage(msg, sourceMessage) {
         if (msg.role === 'user') {
-          addBubble(msg.content, 'user', formatTime(parseServerDate(msg.createdAt)));
+          addBubble(msg.content, 'user', parseServerDate(msg.createdAt));
           return;
         }
         if (msg.role !== 'assistant') return;
@@ -2976,6 +3222,7 @@
         var lastUserMessage = '';
         data.messages.forEach(function (msg) {
           if (msg.role === 'user') lastUserMessage = msg.content;
+          noteMessageTime(parseServerDate(msg.createdAt), msg.role);
           renderStoredMessage(msg, msg.role === 'assistant' ? lastUserMessage : '');
         });
         if (data.hasMore && data.nextBefore) {
@@ -3028,6 +3275,7 @@
       }
 
       function openConversation(conversationId, options) {
+        closeHistoryMenu();
         if (settingsOpen) closeSettings();
         var pushState = !options || options.pushState !== false;
         var knownTitle = options && options.title;
@@ -3231,6 +3479,7 @@
 
       function resetChatView() {
         messages.innerHTML = '';
+        resetMessageTimeGap();
         var d = document.createElement('div');
         d.className = 'chat-empty';
         d.id = 'chat-empty';
@@ -3384,6 +3633,7 @@
       var chatActionNew = document.getElementById('chat-action-new');
       var chatActionModel = document.getElementById('chat-action-model');
       var chatActionModelLabel = document.getElementById('chat-action-model-label');
+      var chatActionHistory = document.getElementById('chat-action-history');
       var chatActionRename = document.getElementById('chat-action-rename');
       var chatActionRenameDetail = document.getElementById('chat-action-rename-detail');
       var chatActionDelete = document.getElementById('chat-action-delete');
@@ -3394,12 +3644,21 @@
 
       var chatActionCards = Array.prototype.slice.call(
         chatActionsTrack.querySelectorAll('.chat-action-card'));
+      // Each card carries its full title and detail visibly; the shared
+      // tooltip would repeat them and cover the card the keyboard is on.
+      chatActionCards.forEach(function (card) { card.setAttribute('data-no-tooltip', ''); });
       var actionProgress = 0;
       var actionIndex = 0;
       var actionAnimating = false;
       var actionDrag = null;
       var actionWheelAccum = 0;
       var actionSuppressClickUntil = 0;
+      var actionLiveStatus = document.createElement('span');
+      actionLiveStatus.className = 'chat-actions-status';
+      actionLiveStatus.setAttribute('role', 'status');
+      actionLiveStatus.setAttribute('aria-live', 'polite');
+      chatActionsPanel.appendChild(actionLiveStatus);
+      var actionAnnouncedIndex = -1;
 
       function actionViewport() {
         return chatActionsTrack.parentElement;
@@ -3424,6 +3683,7 @@
         if (!chatActionCards.length) return;
         var count = chatActionCards.length;
         var step = actionStep();
+        var currentIndex = Math.round(wrapActionProgress(actionProgress)) % count;
         chatActionCards.forEach(function (card, index) {
           var difference = ((index - actionProgress + count / 2) % count + count) % count - count / 2;
           var distance = Math.abs(difference);
@@ -3432,14 +3692,32 @@
           var rotation = difference * 4.2;
           var scale = 1 - Math.min(0.2, distance * 0.07);
           var opacity = Math.max(0.38, 1 - distance * 0.28);
+          var isCurrent = distance < 0.5;
           card.style.transition = animate ? '' : 'none';
           card.style.zIndex = String(100 - Math.round(distance * 10));
           card.style.opacity = String(opacity);
           card.style.pointerEvents = distance > 2.35 ? 'none' : '';
           card.style.transform = 'translate3d(calc(-50% + ' + x + 'px), ' + y +
             'px, 0) rotate(' + rotation + 'deg) scale(' + scale + ')';
-          card.classList.toggle('is-current', distance < 0.5);
+          card.classList.toggle('is-current', isCurrent);
+          // Roving tabindex: the strip is one tab stop. Arrows move the
+          // carousel and move focus with it, so every card is reachable
+          // without tabbing through the off-screen stack.
+          card.tabIndex = isCurrent ? 0 : -1;
+          card.setAttribute('aria-posinset', String(index + 1));
+          card.setAttribute('aria-setsize', String(count));
+          if (isCurrent) card.setAttribute('aria-current', 'true');
+          else card.removeAttribute('aria-current');
         });
+        if (actionLiveStatus && actionAnnouncedIndex !== currentIndex) {
+          actionAnnouncedIndex = currentIndex;
+          var currentCard = chatActionCards[currentIndex];
+          var currentTitle = currentCard && currentCard.querySelector('.chat-action-card-title');
+          actionLiveStatus.textContent = translate('actions.cardPosition', {
+            current: currentIndex + 1,
+            total: count
+          }) + (currentTitle ? ' — ' + currentTitle.textContent : '');
+        }
       }
 
       function settleActionCarousel(target) {
@@ -3454,10 +3732,14 @@
         }, 480);
       }
 
-      function moveChatActionCarousel(direction) {
+      function moveChatActionCarousel(direction, shouldFocus) {
         if (actionAnimating) return;
         var base = Math.round(actionProgress);
         settleActionCarousel(base + direction);
+        if (shouldFocus) {
+          var card = chatActionCards[Math.round(wrapActionProgress(actionProgress)) % chatActionCards.length];
+          if (card) card.focus({ preventScroll: true });
+        }
       }
 
       renderChatActionCarousel(false);
@@ -3468,14 +3750,20 @@
       function setActionPanelOpen(isOpen) {
         if (!modelPicker || !chatActionsPanel) return;
         if (isOpen) setModelPickerOpen(false);
+        var wasOpen = !chatActionsPanel.hidden;
         chatActionsPanel.hidden = !isOpen;
+        if (chatInputArea) chatInputArea.classList.toggle('is-actions-open', isOpen);
         modelPicker.classList.toggle('is-open', isOpen);
         modelPickerTrigger.setAttribute('aria-expanded', String(isOpen));
         if (isOpen) {
           requestAnimationFrame(function () {
             actionProgress = wrapActionProgress(actionProgress);
             renderChatActionCarousel(false);
+            var card = chatActionCards[Math.round(actionProgress) % chatActionCards.length];
+            if (card) card.focus({ preventScroll: true });
           });
+        } else if (wasOpen && chatActionsPanel.contains(document.activeElement)) {
+          modelPickerTrigger.focus();
         }
       }
 
@@ -3498,8 +3786,8 @@
         }
         if (chatActionRenameDetail) {
           chatActionRenameDetail.textContent = hasConversation
-            ? "Change this chat's title"
-            : 'Open a chat to rename';
+            ? translate('actions.renameCurrentDesc')
+            : translate('actions.openToRename');
         }
         if (chatActionDelete) {
           chatActionDelete.disabled = !hasConversation;
@@ -3507,8 +3795,8 @@
         }
         if (chatActionDeleteDetail) {
           chatActionDeleteDetail.textContent = hasConversation
-            ? 'Permanently remove this chat'
-            : 'Open a chat to delete';
+            ? translate('actions.deleteCurrentDesc')
+            : translate('actions.openToDelete');
         }
       }
 
@@ -3516,7 +3804,11 @@
         if (!modelPickerTrigger) return;
         modelPickerTrigger.title = 'Chat actions';
         modelPickerTrigger.setAttribute('aria-label', 'Open chat actions');
-        if (chatActionModelLabel) chatActionModelLabel.textContent = 'Initium Cloud';
+        var label = 'Initium Cloud';
+        if (modelSettingsState && modelSettingsState.jobs && modelSettingsState.jobs.chat && modelSettingsState.jobs.chat.modelId) {
+          label = modelSettingsState.jobs.chat.modelId;
+        }
+        if (chatActionModelLabel) chatActionModelLabel.textContent = label;
       }
 
       if (modelPickerTrigger && modelPicker) {
@@ -3526,6 +3818,32 @@
           if (!chatActionsPanel.hidden) renderChatActionCarousel();
         });
         var actionViewportEl = chatActionsTrack.parentElement;
+
+        // Keyboard parity with the carousel. The cards are real buttons in a
+        // menu, so Enter/Space already activate them; arrows, Home and End
+        // move the strip and focus together, and Escape returns to the "+"
+        // trigger that opened it.
+        chatActionsPanel.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            setActionPanelOpen(false);
+            return;
+          }
+          var direction = 0;
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') direction = 1;
+          else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') direction = -1;
+          if (direction) {
+            event.preventDefault();
+            moveChatActionCarousel(direction, true);
+            return;
+          }
+          if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            settleActionCarousel(event.key === 'Home' ? 0 : chatActionCards.length - 1);
+            var card = chatActionCards[event.key === 'Home' ? 0 : chatActionCards.length - 1];
+            if (card) card.focus({ preventScroll: true });
+          }
+        });
 
         // The cards are positioned by renderChatActionCarousel(), so a drag
         // changes the float index rather than scrollLeft. No pointer capture:
@@ -3608,6 +3926,12 @@
             setModelPickerOpen(true);
           });
         }
+        if (chatActionHistory) {
+          chatActionHistory.addEventListener('click', function () {
+            setActionPanelOpen(false);
+            openHistoryNavigator();
+          });
+        }
         if (chatActionRename) {
           chatActionRename.addEventListener('click', function () {
             if (!currentConversationId) return;
@@ -3649,7 +3973,10 @@
       }
 
       refreshModelPickerLabel();
-      refreshChatActionAvailability();
+      // Translation table is assigned near the bottom of this file; the
+      // detail lines use it, so run the first paint after the current script
+      // turn instead of before the table exists.
+      window.setTimeout(refreshChatActionAvailability, 0);
 
       var computerPicker = document.getElementById('computer-picker');
       var computerPickerTrigger = document.getElementById('computer-picker-trigger');
@@ -3999,6 +4326,66 @@
         var hours = Math.floor(minutes / 60);
         minutes %= 60;
         return hours + ' h ' + minutes + ' min ' + remainingSeconds + ' sec';
+      }
+
+      /* ---------- Time gaps in the transcript ----------
+         A conversation can span days. When two user turns are more than half
+         an hour apart, the transcript gets a ruled separator carrying the old
+         time above the line and the new time below it, plus how long the gap
+         was. The check runs before each message, but only a user message can
+         open a new gap: a slow model reply must never split its own turn. */
+      var MESSAGE_TIME_GAP_MS = 30 * 60 * 1000;
+      var lastMessageAt = null;
+
+      function resetMessageTimeGap() {
+        lastMessageAt = null;
+      }
+
+      function formatGapDuration(ms) {
+        var minutes = Math.max(1, Math.round(ms / 60000));
+        if (minutes < 60) return translate('chat.timeGapMinutes', { n: minutes });
+        var hours = Math.round(minutes / 60);
+        if (hours < 24) {
+          return hours === 1 ? translate('chat.timeGapHour') : translate('chat.timeGapHours', { n: hours });
+        }
+        var days = Math.round(hours / 24);
+        return days === 1 ? translate('chat.timeGapDay') : translate('chat.timeGapDays', { n: days });
+      }
+
+      function formatGapStamp(date) {
+        return date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+      }
+
+      function makeTimeGap(older, newer) {
+        var gapEl = document.createElement('div');
+        gapEl.className = 'chat-time-gap';
+        gapEl.setAttribute('role', 'separator');
+        var duration = formatGapDuration(newer.getTime() - older.getTime());
+        gapEl.setAttribute('aria-label', translate('chat.timeGapLabel') + ': ' + formatGapStamp(older) + ' → ' + formatGapStamp(newer));
+        var olderEl = document.createElement('span');
+        olderEl.className = 'chat-time-gap-time is-older';
+        olderEl.textContent = formatGapStamp(older);
+        var line = document.createElement('span');
+        line.className = 'chat-time-gap-line';
+        var label = document.createElement('span');
+        label.className = 'chat-time-gap-label';
+        label.textContent = duration;
+        line.appendChild(label);
+        var newerEl = document.createElement('span');
+        newerEl.className = 'chat-time-gap-time is-newer';
+        newerEl.textContent = formatGapStamp(newer);
+        gapEl.appendChild(olderEl);
+        gapEl.appendChild(line);
+        gapEl.appendChild(newerEl);
+        return gapEl;
+      }
+
+      function noteMessageTime(date, role) {
+        if (!date || isNaN(date.getTime())) return;
+        if (lastMessageAt && role === 'user' && date.getTime() - lastMessageAt.getTime() > MESSAGE_TIME_GAP_MS) {
+          messages.appendChild(makeTimeGap(lastMessageAt, date));
+        }
+        lastMessageAt = date;
       }
 
       function escapeHtml(text) {
@@ -4959,9 +5346,10 @@
         sendBotReply(sourceMessage, { retry: true, retryOf: assistantMessageId || null });
       }
 
-      function addBubble(text, who, messageTime) {
+      function addBubble(text, who, messageDate) {
         enteractivity();
-        var time = messageTime || formatTime(new Date());
+        var date = messageDate instanceof Date ? messageDate : (parseServerDate(messageDate) || new Date());
+        var time = formatTime(date);
         var wrap = document.createElement('div');
         wrap.className = 'msg-user';
         var userDiv = document.createElement('div');
@@ -5394,6 +5782,7 @@
           if (event.type === 'reply') {
             replyReceived = true;
             stopThinking();
+            noteMessageTime(new Date(), 'assistant');
             logo.classList.remove('is-generating');
             if (event.activity) {
               answerActivityRecord = event.activity;
@@ -5434,6 +5823,7 @@
           if (event.type === 'question') {
             replyReceived = true;
             stopThinking();
+            noteMessageTime(new Date(), 'assistant');
             if (event.activity) {
               answerActivityRecord = event.activity;
               opsRecordActivity(event.activity);
@@ -5592,7 +5982,9 @@
         // they want to ride along with it.
         followOutput = false;
         if (currentConversationId) delete conversationCache[currentConversationId];
-        addBubble(value, 'user');
+        var sentAt = new Date();
+        noteMessageTime(sentAt, 'user');
+        addBubble(value, 'user', sentAt);
         input.value = '';
         autosizeInput();
         scrollPageBottom(false);
@@ -5753,9 +6145,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
           accountToggleBtn.title = 'Settings';
           accountToggleBtn.setAttribute('data-tooltip', accountToggleBtn.title);
         }
-        if (settingsUsernameEl) settingsUsernameEl.textContent = 'Account';
-        if (accountNameEl) accountNameEl.textContent = 'Account';
-        if (accountTypeEl) accountTypeEl.textContent = 'Standard basic';
+        if (settingsUsernameEl) settingsUsernameEl.textContent = translate('sidebar.account');
+        if (accountNameEl) accountNameEl.textContent = translate('sidebar.account');
+        if (accountTypeEl) accountTypeEl.textContent = translate('account.standard');
         if (settingsAvatarEl) settingsAvatarEl.textContent = '?';
         applyProfileImage(null);
       }
@@ -5765,8 +6157,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
         .then(function (user) {
           if (user && user.username) {
             accountType = user.accountType === 'Premium ultra' ? 'Premium ultra' : 'Standard basic';
-            if (settingsAccountTypeEl) settingsAccountTypeEl.textContent = accountType === 'Premium ultra' ? 'Premium Ultra' : 'Standard basic';
-            if (accountTypeEl) accountTypeEl.textContent = accountType === 'Premium ultra' ? 'Premium Ultra' : 'Standard basic';
+            var accountTypeLabel = accountType === 'Premium ultra' ? translate('account.premiumUltra') : translate('account.standard');
+            if (settingsAccountTypeEl) settingsAccountTypeEl.textContent = accountTypeLabel;
+            if (accountTypeEl) accountTypeEl.textContent = accountTypeLabel;
             if (accountType !== 'Premium ultra' && computerMode === 'cloud') {
               computerMode = 'none';
               localStorage.setItem('initium-computer-mode', 'none');
@@ -5787,6 +6180,14 @@ var accountToggleBtn = document.getElementById('account-toggle');
       var cropContext = cropCanvas && cropCanvas.getContext('2d');
       var cropDragArea = document.getElementById('profile-crop-drag-area');
       var cropZoom = document.getElementById('profile-crop-zoom');
+      var cropSaveBtn = document.getElementById('profile-crop-save');
+      var cropEmpty = document.getElementById('profile-crop-empty');
+      var cropUpload = document.getElementById('profile-crop-upload');
+      var cropChoose = document.getElementById('profile-crop-choose');
+      var cropTitle = document.getElementById('profile-crop-title');
+      var cropDesc = document.getElementById('profile-crop-desc');
+      var cropHint = document.getElementById('profile-crop-hint');
+      var cropStatus = document.getElementById('profile-crop-status');
       var cropImage = null;
       var cropObjectUrl = null;
       var cropZoomValue = 1;
@@ -5795,6 +6196,12 @@ var accountToggleBtn = document.getElementById('account-toggle');
       var cropOffsetY = 0;
       var cropPointer = null;
       var cropOpen = false;
+      var cropLoadToken = 0;
+
+      function setCropStatus(message) {
+        if (cropStatus) cropStatus.textContent = message || '';
+        if (profileImageStatus) profileImageStatus.textContent = message || '';
+      }
 
       function drawProfileCrop() {
         if (!cropContext || !cropImage) return;
@@ -5818,6 +6225,63 @@ var accountToggleBtn = document.getElementById('account-toggle');
         cropContext.restore();
       }
 
+      function resetCropControls() {
+        cropZoomValue = 1;
+        cropRotation = 0;
+        cropOffsetX = 0;
+        cropOffsetY = 0;
+        if (cropZoom) cropZoom.value = '1';
+      }
+
+      function showCropEmpty() {
+        cropImage = null;
+        if (cropContext) cropContext.clearRect(0, 0, cropCanvas.width, cropCanvas.height);
+        if (cropEmpty) cropEmpty.hidden = false;
+        if (cropSaveBtn) cropSaveBtn.disabled = true;
+        if (cropTitle) cropTitle.textContent = translate('settings.photoTitle');
+        if (cropDesc) cropDesc.textContent = translate('settings.photoDesc');
+        if (cropHint) cropHint.hidden = true;
+        cropDragArea.classList.remove('has-image');
+      }
+
+      function loadCropSource(source, options) {
+        options = options || {};
+        if (cropObjectUrl) {
+          URL.revokeObjectURL(cropObjectUrl);
+          cropObjectUrl = null;
+        }
+        if (options.objectUrl) cropObjectUrl = options.objectUrl;
+        cropImage = null;
+        if (cropEmpty) cropEmpty.hidden = true;
+        if (cropSaveBtn) cropSaveBtn.disabled = true;
+        if (cropTitle) cropTitle.textContent = translate(options.isCurrent ? 'settings.photoTitle' : 'identity.cropTitle');
+        if (cropDesc) cropDesc.textContent = translate(options.isCurrent ? 'settings.photoDesc' : 'identity.cropDesc');
+        if (cropHint) cropHint.hidden = false;
+        setCropStatus('');
+        var loadToken = ++cropLoadToken;
+        var image = new Image();
+        image.onload = function () {
+          if (loadToken !== cropLoadToken) return;
+          cropImage = image;
+          resetCropControls();
+          if (cropEmpty) cropEmpty.hidden = true;
+          cropDragArea.classList.add('has-image');
+          if (cropSaveBtn) cropSaveBtn.disabled = false;
+          drawProfileCrop();
+          if (cropSaveBtn) cropSaveBtn.focus();
+        };
+        image.onerror = function () {
+          if (loadToken !== cropLoadToken) return;
+          if (cropObjectUrl) {
+            URL.revokeObjectURL(cropObjectUrl);
+            cropObjectUrl = null;
+          }
+          showCropEmpty();
+          setCropStatus(translate('identity.photoOpenError'));
+        };
+        image.src = source;
+      }
+
       function hideProfileCrop() {
         cropOpen = false;
         if (cropOverlay) {
@@ -5828,6 +6292,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
         cropPointer = null;
         if (cropObjectUrl) URL.revokeObjectURL(cropObjectUrl);
         cropObjectUrl = null;
+        if (cropSaveBtn) cropSaveBtn.disabled = true;
+        setCropStatus('');
       }
 
       function closeProfileCrop() {
@@ -5835,38 +6301,34 @@ var accountToggleBtn = document.getElementById('account-toggle');
         else hideProfileCrop();
       }
 
+      function openProfileCropEditor() {
+        if (!cropOverlay) return;
+        cropOverlay.hidden = false;
+        cropOverlay.classList.add('is-visible');
+        if (!cropOpen) {
+          cropOpen = true;
+          openOverlayLayer({ id: 'profile-crop', z: 720, close: hideProfileCrop });
+        }
+        if (accountProfileImage) {
+          loadCropSource(accountProfileImage, { isCurrent: true });
+        } else {
+          showCropEmpty();
+          if (cropChoose) cropChoose.focus();
+        }
+      }
+
       function openProfileCrop(file) {
         if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) {
-          if (profileImageStatus) profileImageStatus.textContent = 'Choose a PNG, JPEG, or WebP image.';
+          setCropStatus(translate('identity.photoTypes'));
           return;
         }
         if (file.size > 8 * 1024 * 1024) {
-          if (profileImageStatus) profileImageStatus.textContent = 'Choose an image smaller than 8 MB.';
+          setCropStatus(translate('identity.photoTooLarge'));
           return;
         }
-        if (profileImageStatus) profileImageStatus.textContent = '';
-        cropObjectUrl = URL.createObjectURL(file);
-        cropImage = new Image();
-        cropImage.onload = function () {
-          cropZoomValue = 1;
-          cropRotation = 0;
-          cropOffsetX = 0;
-          cropOffsetY = 0;
-          if (cropZoom) cropZoom.value = '1';
-          drawProfileCrop();
-          cropOverlay.hidden = false;
-          cropOverlay.classList.add('is-visible');
-          cropOpen = true;
-          openOverlayLayer({ id: 'profile-crop', z: 720, close: hideProfileCrop });
-          document.getElementById('profile-crop-save').focus();
-        };
-        cropImage.onerror = function () {
-          if (cropObjectUrl) URL.revokeObjectURL(cropObjectUrl);
-          cropObjectUrl = null;
-          cropImage = null;
-          if (profileImageStatus) profileImageStatus.textContent = 'That image could not be opened.';
-        };
-        cropImage.src = cropObjectUrl;
+        openProfileCropEditor();
+        var objectUrl = URL.createObjectURL(file);
+        loadCropSource(objectUrl, { isCurrent: false, objectUrl: objectUrl });
       }
 
       if (cropZoom) cropZoom.addEventListener('input', function () {
@@ -5905,32 +6367,53 @@ var accountToggleBtn = document.getElementById('account-toggle');
       });
       document.getElementById('profile-crop-save').addEventListener('click', function () {
         if (!cropCanvas || !cropImage) return;
-        saveProfileImage(cropCanvas.toDataURL('image/jpeg', 0.88)).then(closeProfileCrop).catch(function () {});
+        cropSaveBtn.disabled = true;
+        saveProfileImage(cropCanvas.toDataURL('image/jpeg', 0.88))
+          .then(function () {
+            closeProfileCrop();
+            if (profileImageStatus) profileImageStatus.textContent = translate('identity.photoSaved');
+          })
+          .catch(function () { cropSaveBtn.disabled = false; });
       });
       function saveProfileImage(image) {
-        if (profileImageStatus) profileImageStatus.textContent = 'Saving…';
+        setCropStatus(translate('identity.saving'));
         return fetch('/api/auth/profile-image', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ profileImage: image }),
         }).then(function (response) {
-          if (!response.ok) return response.json().then(function (data) { throw new Error(data.error || 'Could not save photo.'); });
+          if (!response.ok) return response.json().then(function (data) { throw new Error(data.error || translate('identity.photoSaveError')); });
           return response.json();
         }).then(function (data) {
           applyProfileImage(data.profileImage);
-          if (profileImageStatus) profileImageStatus.textContent = data.profileImage ? 'Photo saved.' : 'Photo removed.';
+          setCropStatus(data.profileImage ? translate('identity.photoSaved') : translate('identity.photoRemoved'));
         }).catch(function (error) {
-          if (profileImageStatus) profileImageStatus.textContent = error.message || 'Could not save photo.';
+          setCropStatus(error.message || translate('identity.photoSaveError'));
           throw error;
         });
       }
-      if (profileImageUpload && profileImageInput) profileImageUpload.addEventListener('click', function () { profileImageInput.click(); });
+      function chooseProfilePhoto() {
+        if (profileImageInput) profileImageInput.click();
+      }
+      if (profileImageUpload) profileImageUpload.addEventListener('click', openProfileCropEditor);
+      if (cropChoose) cropChoose.addEventListener('click', chooseProfilePhoto);
+      if (cropUpload) cropUpload.addEventListener('click', chooseProfilePhoto);
+      if (cropEmpty) cropEmpty.addEventListener('click', chooseProfilePhoto);
+      cropCanvas.addEventListener('dblclick', chooseProfilePhoto);
       if (profileImageInput) profileImageInput.addEventListener('change', function () {
         var file = profileImageInput.files && profileImageInput.files[0];
         if (file) openProfileCrop(file);
         profileImageInput.value = '';
       });
-      if (profileImageRemove) profileImageRemove.addEventListener('click', function () { if (accountProfileImage) saveProfileImage(null).catch(function () {}); });
+      if (profileImageRemove) profileImageRemove.addEventListener('click', function () {
+        if (!accountProfileImage) return;
+        saveProfileImage(null)
+          .then(function () {
+            if (cropOpen) closeProfileCrop();
+            if (profileImageStatus) profileImageStatus.textContent = translate('identity.photoRemoved');
+          })
+          .catch(function () {});
+      });
 
       /* Settings is one dialog with a category list (General, Appearance,
          Usage, Service status, Account). The only reason to touch history
@@ -5957,6 +6440,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
         if (chatMain) chatMain.classList.add('is-settings-open');
         settingsOverlay.classList.add('is-visible');
         if (settingsCloseBtn) settingsCloseBtn.focus();
+        if (typeof refreshModelSettings === 'function') refreshModelSettings(false);
+        if (typeof refreshUsageStats === 'function') refreshUsageStats();
         if (!settingsOpen) {
           settingsOpen = true;
           openOverlayLayer({
@@ -6011,8 +6496,203 @@ var accountToggleBtn = document.getElementById('account-toggle');
           if (settingsSearch) settingsSearch.value = '';
           var category = button.getAttribute('data-settings-target');
           showSettingsCategory(category);
+          if (category === 'models') refreshModelSettings(false);
           if (category === 'usage') refreshUsageStats();
           if (category === 'status') refreshServiceStatus();
+        });
+      });
+
+      /* ---------- Per-job model settings ----------
+         The server owns the API keys; this panel only chooses which configured
+         provider/model each job uses. Two jobs exist: the answer model and the
+         smaller title model. */
+      var modelSettingsSaveBtn = document.getElementById('model-settings-save');
+      var modelSettingsStatus = document.getElementById('model-settings-status');
+      var modelSettingsState = null;
+      var modelSettingsLoaded = false;
+      var modelSettingsLoading = false;
+
+      function modelProviderLabel(provider) {
+        if (!provider) return '';
+        if (provider.id === 'opencode') return translate('models.openCode');
+        if (provider.id === 'openrouter') return translate('models.openRouter');
+        return provider.label || provider.id;
+      }
+
+      function modelProviderById(id) {
+        var providers = (modelSettingsState && modelSettingsState.providers) || [];
+        for (var i = 0; i < providers.length; i++) {
+          if (providers[i].id === id) return providers[i];
+        }
+        return null;
+      }
+
+      function modelCardFor(job) {
+        return document.querySelector('.settings-model-card[data-model-job="' + job + '"]');
+      }
+
+      function renderModelSettings(data) {
+        modelSettingsState = data || { jobs: {}, providers: [] };
+        modelSettingsLoaded = true;
+        var jobs = modelSettingsState.jobs || {};
+        var providers = modelSettingsState.providers || [];
+        ['chat', 'title'].forEach(function (jobName) {
+          var card = modelCardFor(jobName);
+          if (!card) return;
+          var job = jobs[jobName] || {};
+          var providerSelect = card.querySelector('[data-model-provider]');
+          var modelInput = card.querySelector('[data-model-input]');
+          var badge = card.querySelector('[data-model-badge]');
+          var current = card.querySelector('[data-model-current]');
+          if (providerSelect) {
+            providerSelect.innerHTML = '';
+            providers.forEach(function (provider) {
+              var option = document.createElement('option');
+              option.value = provider.id;
+              var label = modelProviderLabel(provider);
+              option.textContent = label + (provider.configured ? '' : ' — ' + translate('models.notConfigured'));
+              option.disabled = !provider.configured;
+              providerSelect.appendChild(option);
+            });
+            providerSelect.value = job.provider || (providers[0] && providers[0].id) || 'opencode';
+          }
+          var selectedProvider = modelProviderById((providerSelect && providerSelect.value) || job.provider);
+          if (modelInput) {
+            modelInput.value = job.model || '';
+            modelInput.placeholder = selectedProvider && selectedProvider.defaultModel
+              ? selectedProvider.defaultModel
+              : translate('models.modelPlaceholder');
+          }
+          if (badge) {
+            var configured = job.configured !== false;
+            badge.textContent = configured ? translate('models.configured') : translate('models.notConfigured');
+            badge.setAttribute('data-state', configured ? 'ok' : 'missing');
+            badge.title = configured ? '' : translate('models.unavailable');
+          }
+          if (current) {
+            if (job.modelId) {
+              current.textContent = translate('models.current', {
+                provider: modelProviderLabel(selectedProvider || { id: job.provider, label: job.providerLabel }),
+                model: job.modelId
+              });
+            } else {
+              current.textContent = '';
+            }
+          }
+        });
+      }
+
+      function refreshModelSettingsLabels() {
+        if (!modelSettingsState) return;
+        var jobs = modelSettingsState.jobs || {};
+        ['chat', 'title'].forEach(function (jobName) {
+          var card = modelCardFor(jobName);
+          if (!card) return;
+          var job = jobs[jobName] || {};
+          var providerSelect = card.querySelector('[data-model-provider]');
+          var modelInput = card.querySelector('[data-model-input]');
+          var badge = card.querySelector('[data-model-badge]');
+          var current = card.querySelector('[data-model-current]');
+          var provider = modelProviderById((providerSelect && providerSelect.value) || job.provider);
+          var configured = provider ? provider.configured : job.configured;
+          if (badge) {
+            badge.textContent = configured ? translate('models.configured') : translate('models.notConfigured');
+            badge.setAttribute('data-state', configured ? 'ok' : 'missing');
+            badge.title = configured ? '' : translate('models.unavailable');
+          }
+          if (current) {
+            var modelId = (modelInput && modelInput.value.trim()) || null;
+            if (!modelId && provider && job.provider === provider.id && job.modelId) modelId = job.modelId;
+            if (!modelId && provider) modelId = provider.defaultModel;
+            current.textContent = modelId
+              ? translate('models.current', {
+                provider: modelProviderLabel(provider || { id: job.provider, label: job.providerLabel }),
+                model: modelId
+              })
+              : '';
+          }
+        });
+      }
+
+      function refreshModelSettings(force) {
+        if (modelSettingsLoading) return null;
+        if (modelSettingsLoaded && !force) {
+          return Promise.resolve(modelSettingsState);
+        }
+        modelSettingsLoading = true;
+        if (modelSettingsStatus) modelSettingsStatus.textContent = translate('models.loading');
+        return fetch('/api/chat/model-settings')
+          .then(function (response) {
+            if (!response.ok) throw new Error('model_settings_unavailable');
+            return response.json();
+          })
+          .then(function (data) {
+            modelSettingsLoading = false;
+            renderModelSettings(data);
+            if (modelSettingsStatus) modelSettingsStatus.textContent = '';
+            refreshModelPickerLabel();
+            return data;
+          })
+          .catch(function () {
+            modelSettingsLoading = false;
+            if (modelSettingsStatus) modelSettingsStatus.textContent = translate('models.loadError');
+            return null;
+          });
+      }
+
+      function collectModelSettings() {
+        var payload = {};
+        ['chat', 'title'].forEach(function (jobName) {
+          var card = modelCardFor(jobName);
+          if (!card) return;
+          var providerSelect = card.querySelector('[data-model-provider]');
+          var modelInput = card.querySelector('[data-model-input]');
+          payload[jobName] = {
+            provider: providerSelect ? providerSelect.value : 'opencode',
+            model: modelInput ? modelInput.value.trim() : ''
+          };
+        });
+        return payload;
+      }
+
+      if (modelSettingsSaveBtn) {
+        modelSettingsSaveBtn.addEventListener('click', function () {
+          modelSettingsSaveBtn.disabled = true;
+          if (modelSettingsStatus) modelSettingsStatus.textContent = translate('models.saving');
+          fetch('/api/chat/model-settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(collectModelSettings())
+          })
+            .then(function (response) {
+              return response.json().catch(function () { return {}; }).then(function (data) {
+                if (!response.ok) throw new Error(data.error || translate('models.saveError'));
+                return data;
+              });
+            })
+            .then(function (data) {
+              renderModelSettings(data);
+              refreshModelPickerLabel();
+              if (modelSettingsStatus) modelSettingsStatus.textContent = translate('models.saved');
+            })
+            .catch(function (error) {
+              if (modelSettingsStatus) modelSettingsStatus.textContent = error.message || translate('models.saveError');
+            })
+            .then(function () {
+              modelSettingsSaveBtn.disabled = false;
+            });
+        });
+      }
+
+      // Changing a provider updates the model placeholder to that provider's
+      // server default before anything is saved.
+      document.querySelectorAll('.settings-model-card [data-model-provider]').forEach(function (select) {
+        select.addEventListener('change', function () {
+          var card = select.closest('.settings-model-card');
+          var input = card && card.querySelector('[data-model-input]');
+          var provider = modelProviderById(select.value);
+          if (input && provider) input.placeholder = provider.defaultModel || translate('models.modelPlaceholder');
+          refreshModelSettingsLabels();
         });
       });
 
@@ -6030,10 +6710,34 @@ var accountToggleBtn = document.getElementById('account-toggle');
       showSettingsCategory(activeSettingsCategory);
 
       var languageSelect = document.getElementById('settings-language');
+      var LANGUAGE_OPTIONS = [
+        { code: 'auto', label: 'Auto Detect' },
+        { code: 'en', label: 'English' },
+        { code: 'ro', label: 'Română' },
+        { code: 'hi', label: 'हिन्दी' },
+        { code: 'es', label: 'Español' },
+        { code: 'fr', label: 'Français' },
+        { code: 'de', label: 'Deutsch' },
+        { code: 'it', label: 'Italiano' },
+        { code: 'pt', label: 'Português' },
+        { code: 'nl', label: 'Nederlands' },
+        { code: 'ru', label: 'Русский' },
+        { code: 'uk', label: 'Українська' },
+        { code: 'pl', label: 'Polski' },
+        { code: 'tr', label: 'Türkçe' },
+        { code: 'ar', label: 'العربية' },
+        { code: 'he', label: 'עברית' },
+        { code: 'zh', label: '简体中文' },
+        { code: 'ja', label: '日本語' },
+        { code: 'ko', label: '한국어' },
+        { code: 'vi', label: 'Tiếng Việt' },
+        { code: 'id', label: 'Bahasa Indonesia' }
+      ];
+      var LANGUAGE_CODES = LANGUAGE_OPTIONS.map(function (option) { return option.code; });
       function resolvedLanguage(preference) {
-        if (preference === 'en' || preference === 'ro' || preference === 'hi') return preference;
+        if (preference !== 'auto' && LANGUAGE_CODES.indexOf(preference) !== -1) return preference;
         var detected = (navigator.language || 'en').toLowerCase().split('-')[0];
-        return detected === 'ro' || detected === 'hi' ? detected : 'en';
+        return LANGUAGE_CODES.indexOf(detected) !== -1 ? detected : 'en';
       }
 
       // Every static label in the page is marked with a data-i18n attribute;
@@ -6049,7 +6753,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'settings.title': 'Settings',
           'settings.close': 'Close settings',
           'settings.language': 'Language',
-          'settings.languageDesc': 'Choose the language for the interface. Auto Detect falls back to English.',
+          'settings.languageDesc': 'Choose the interface language. Auto Detect follows your browser.',
           'settings.theme': 'Theme',
           'settings.themeDesc': 'Choose light or dark.',
           'settings.style': 'Style',
@@ -6065,6 +6769,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'sidebar.loadOlder': 'Load older chats',
           'sidebar.account': 'Account',
           'account.standard': 'Standard basic',
+          'account.premiumUltra': 'Premium Ultra',
           'account.logout': 'Log out',
           'account.logoutDesc': 'End your current session and return to the sign-in screen.',
           'account.deleteChats': 'Delete all chats',
@@ -6186,7 +6891,114 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.value.running': 'Running',
           'activity.value.retried': 'Replaces an earlier reply',
           'activity.value.previousReply': 'the previous reply',
-          'activity.value.none': 'The model returned no suggestions.'
+          'activity.value.none': 'The model returned no suggestions.',
+          'nav.models': 'Models',
+          'models.title': 'AI models',
+          'models.desc': 'Choose which provider and model runs each job. Providers without a server API key are marked unavailable.',
+          'models.chat': 'Chat responses',
+          'models.chatDesc': 'The model that writes replies in your conversations.',
+          'models.titleJob': 'Chat titles',
+          'models.titleJobDesc': 'The smaller job that names new conversations.',
+          'models.provider': 'Provider',
+          'models.model': 'Model',
+          'models.modelPlaceholder': 'Model ID',
+          'models.save': 'Save model settings',
+          'models.saving': 'Saving…',
+          'models.saved': 'Model settings saved.',
+          'models.saveError': 'Could not save model settings.',
+          'models.loadError': 'Could not load model settings.',
+          'models.loading': 'Loading models…',
+          'models.configured': 'Configured',
+          'models.notConfigured': 'No API key',
+          'models.serverDefault': 'Server default',
+          'models.current': 'Using {provider} · {model}',
+          'models.unavailable': 'This provider is not configured on the server.',
+          'models.openCode': 'OpenCode Go',
+          'models.openRouter': 'OpenRouter',
+          'identity.memberSince': 'Member since {date}',
+          'identity.chats': 'Chats',
+          'identity.messages': 'Messages',
+          'identity.updatePhoto': 'Update photo',
+          'identity.removePhoto': 'Remove photo',
+          'identity.photoTitle': 'Profile photo',
+          'identity.photoViewerDesc': 'Preview your photo, then choose a new one to adjust before saving.',
+          'identity.choosePhoto': 'Choose a new photo',
+          'identity.cropTitle': 'Adjust profile photo',
+          'identity.cropDesc': 'Drag to move the image. The circle shows what will be saved.',
+          'identity.zoom': 'Zoom',
+          'identity.rotateLeft': 'Rotate left',
+          'identity.rotateRight': 'Rotate right',
+          'identity.discard': 'Discard',
+          'identity.savePhoto': 'Save photo',
+          'identity.saving': 'Saving…',
+          'identity.photoSaved': 'Photo saved.',
+          'identity.photoRemoved': 'Photo removed.',
+          'identity.photoTypes': 'Choose a PNG, JPEG, or WebP image.',
+          'identity.photoTooLarge': 'Choose an image smaller than 8 MB.',
+          'identity.photoOpenError': 'That image could not be opened.',
+          'identity.photoSaveError': 'Could not save photo.',
+          'identity.currentPhoto': 'Current photo',
+          'identity.noPhoto': 'No photo yet',
+          'identity.photoAlt': 'Profile photo of {name}',
+          'usage.accountTitle': 'Account overview',
+          'usage.currentPlan': 'Current plan',
+          'usage.memberSince': 'Member since',
+          'usage.chats': 'Chats',
+          'usage.messages': 'Messages',
+          'usage.aiTasks': 'AI tasks',
+          'usage.totalTokens': 'Total tokens',
+          'usage.inputTokensShort': 'Input',
+          'usage.outputTokensShort': 'Output',
+          'usage.averagePerAnswer': 'Avg. per answer',
+          'usage.last14Days': 'Tokens over the last 14 days',
+          'usage.splitTitle': 'Input vs output',
+          'usage.byModelTitle': 'Usage by model',
+          'usage.byTaskTitle': 'Usage by task',
+          'usage.answers': 'Answers',
+          'usage.titles': 'Titles',
+          'usage.otherTasks': 'Other',
+          'usage.empty': 'No usage recorded yet. Send a message to start the graph.',
+          'usage.loading': 'Loading usage…',
+          'usage.percentOfTotal': '{percent}% of total',
+          'usage.tokensSuffix': 'tokens',
+          'usage.today': 'Today',
+          'usage.unknownModel': 'Unknown model',
+          'chat.timeGapMinutes': '{n} min later',
+          'chat.timeGapHour': '1 hour later',
+          'chat.timeGapHours': '{n} hours later',
+          'chat.timeGapDay': '1 day later',
+          'chat.timeGapDays': '{n} days later',
+          'chat.timeGapLabel': 'Time gap between messages',
+          'actions.previousCard': 'Previous action',
+          'actions.nextCard': 'Next action',
+          'actions.cardPosition': 'Action {current} of {total}',
+          'actions.navigateHistory': 'Navigate chat history',
+          'actions.navigateHistoryDesc': 'Jump to an earlier conversation',
+          'historyNav.kicker': 'Your conversations',
+          'historyNav.title': 'Navigate chat history',
+          'historyNav.desc': 'Search your saved chats and jump straight to one.',
+          'historyNav.close': 'Close chat history',
+          'historyNav.search': 'Search chats',
+          'historyNav.empty': 'No chats found.',
+          'historyNav.loading': 'Loading chats…',
+          'historyNav.loadError': 'Could not load your chats. Please try again.',
+          'historyNav.current': 'Current chat',
+          'historyNav.lastActive': 'Last active {time}',
+          'actions.delete': 'Delete chat',
+          'actions.openToDelete': 'Open a chat to delete',
+          'actions.renameCurrentDesc': "Change this chat's title",
+          'actions.deleteCurrentDesc': 'Permanently remove this chat',
+          'actions.settings': 'Open settings',
+          'actions.settingsDesc': 'Account preferences',
+          'settings.updatePhoto': 'Update photo',
+          'settings.removePhoto': 'Remove photo',
+          'settings.photoTitle': 'Profile photo',
+          'settings.photoDesc': 'Preview your current photo or choose a new one to adjust before saving.',
+          'settings.choosePhoto': 'Choose a new photo',
+          'settings.noPhoto': 'No photo yet',
+          'settings.search': 'Search settings',
+          'settings.languageSearch': 'Search languages',
+          'settings.languageAuto': 'Auto Detect'
         },
         ro: {
           'nav.general': 'General',
@@ -6486,7 +7298,23 @@ var accountToggleBtn = document.getElementById('account-toggle');
         }
       };
 
+      // Language packs live in /scripts/languages.js. A pack can carry a full
+      // language or only the keys a newer feature added; overlaying it on the
+      // built-in table keeps older translations (ro/hi) working while every
+      // new language arrives complete.
+      if (window.INITIUM_LANGUAGE_PARTS) {
+        Object.keys(window.INITIUM_LANGUAGE_PARTS).forEach(function (code) {
+          TRANSLATIONS[code] = Object.assign(
+            {},
+            TRANSLATIONS.en,
+            TRANSLATIONS[code] || {},
+            window.INITIUM_LANGUAGE_PARTS[code] || {}
+          );
+        });
+      }
+
       var currentLanguage = 'en';
+      var autoLanguageOption = null;
 
       function translate(key, vars) {
         // The activity menu can paint before the translation table is
@@ -6523,14 +7351,29 @@ var accountToggleBtn = document.getElementById('account-toggle');
 
       function applyLanguage(preference) {
         currentLanguage = resolvedLanguage(preference);
+        var isRtl = currentLanguage === 'ar' || currentLanguage === 'he';
         document.documentElement.lang = currentLanguage;
+        document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+        document.body.classList.toggle('is-rtl', isRtl);
         translateElement(document);
+        if (autoLanguageOption) autoLanguageOption.textContent = translate('settings.languageAuto');
+        var typeLabel = accountType === 'Premium ultra' ? translate('account.premiumUltra') : translate('account.standard');
+        if (settingsAccountTypeEl) settingsAccountTypeEl.textContent = typeLabel;
+        if (accountTypeEl) accountTypeEl.textContent = typeLabel;
         if (typeof tickStatusChecked === 'function') tickStatusChecked();
       }
 
       if (languageSelect) {
+        languageSelect.innerHTML = '';
+        LANGUAGE_OPTIONS.forEach(function (option) {
+          var opt = document.createElement('option');
+          opt.value = option.code;
+          opt.textContent = option.code === 'auto' ? translate('settings.languageAuto') : option.label;
+          if (option.code === 'auto') autoLanguageOption = opt;
+          languageSelect.appendChild(opt);
+        });
         var savedLanguage = localStorage.getItem('initium-language') || 'auto';
-        languageSelect.value = ['auto', 'en', 'ro', 'hi'].indexOf(savedLanguage) !== -1 ? savedLanguage : 'auto';
+        languageSelect.value = LANGUAGE_CODES.indexOf(savedLanguage) !== -1 ? savedLanguage : 'auto';
         applyLanguage(languageSelect.value);
         languageSelect.addEventListener('change', function () {
           localStorage.setItem('initium-language', languageSelect.value);
@@ -6539,6 +7382,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
           // status words) are re-rendered in the new language.
           if (typeof loadHistoryList === 'function') loadHistoryList(currentConversationId);
           if (typeof refreshUsageStats === 'function') refreshUsageStats();
+          if (typeof refreshChatActionAvailability === 'function') refreshChatActionAvailability();
+          if (typeof refreshModelSettingsLabels === 'function') refreshModelSettingsLabels();
           if (typeof refreshServiceStatus === 'function' && activeSettingsCategory === 'status') {
             refreshServiceStatus();
           }
@@ -6547,34 +7392,257 @@ var accountToggleBtn = document.getElementById('account-toggle');
         applyLanguage('auto');
       }
 
-      var usageBody = document.getElementById('settings-usage-body');
+      // The "+" card's model line reflects the saved chat job as soon as the
+      // account settings are known.
+      refreshModelSettings(false);
+
+      var usageStatsContainer = document.getElementById('settings-usage-stats');
       var usageUpdated = document.getElementById('settings-usage-updated');
+      var usageDailyChart = document.getElementById('usage-daily-chart');
+      var usageSplitChart = document.getElementById('usage-split-chart');
+      var usageTaskChart = document.getElementById('usage-task-chart');
+      var usageModelChart = document.getElementById('usage-model-chart');
+      var usageRequestedAt = 0;
+      var usageInFlight = null;
+      var lastUsageStats = null;
+
       function formatTokenCount(value) {
         return Math.max(0, Math.round(Number(value) || 0)).toLocaleString();
       }
+
+      function formatCompactTokens(value) {
+        var number = Math.max(0, Number(value) || 0);
+        if (number >= 1000000000) return (number / 1000000000).toFixed(number >= 10000000000 ? 0 : 1) + 'B';
+        if (number >= 1000000) return (number / 1000000).toFixed(number >= 10000000 ? 0 : 1) + 'M';
+        if (number >= 1000) return (number / 1000).toFixed(number >= 10000 ? 0 : 1) + 'k';
+        return String(Math.round(number));
+      }
+
+      function formatUsageDate(value) {
+        if (!value) return '—';
+        var date = parseServerDate(value) || new Date(value);
+        if (isNaN(date.getTime())) return '—';
+        return date.toLocaleDateString([], { dateStyle: 'medium' });
+      }
+
+      function usageTotal(entry) {
+        if (!entry) return 0;
+        return Math.max(0, Number(entry.totalTokens != null ? entry.totalTokens : (Number(entry.inputTokens) || 0) + (Number(entry.outputTokens) || 0)) || 0);
+      }
+
+      function appendUsageStat(label, value) {
+        if (!usageStatsContainer) return;
+        var card = document.createElement('div');
+        card.className = 'settings-usage-stat';
+        var strong = document.createElement('strong');
+        strong.textContent = value;
+        var span = document.createElement('span');
+        span.textContent = label;
+        card.appendChild(strong);
+        card.appendChild(span);
+        usageStatsContainer.appendChild(card);
+      }
+
+      function updateIdentityStats(account, usage) {
+        var chatsEl = document.getElementById('settings-stat-chats');
+        var messagesEl = document.getElementById('settings-stat-messages');
+        var tokensEl = document.getElementById('settings-stat-tokens');
+        var sinceEl = document.getElementById('settings-member-since');
+        if (chatsEl && account) chatsEl.textContent = formatTokenCount(account.conversationCount || 0);
+        if (messagesEl && account) messagesEl.textContent = formatTokenCount(account.messageCount || 0);
+        if (tokensEl && usage) tokensEl.textContent = formatCompactTokens(usageTotal(usage));
+        if (sinceEl && account && account.memberSince) {
+          sinceEl.textContent = translate('identity.memberSince', { date: formatUsageDate(account.memberSince) });
+        }
+      }
+
+      function renderUsageStats(data) {
+        lastUsageStats = data || null;
+        var account = (data && data.account) || null;
+        var usage = (data && data.usage) || {};
+        var byModel = Array.isArray(usage.byModel) ? usage.byModel : [];
+        var byTask = Array.isArray(usage.byTask) ? usage.byTask : [];
+        var daily = Array.isArray(usage.daily) ? usage.daily : [];
+        var inputTokens = Math.max(0, Number(usage.inputTokens) || 0);
+        var outputTokens = Math.max(0, Number(usage.outputTokens) || 0);
+        var totalTokens = Math.max(0, Number(usage.totalTokens) || (inputTokens + outputTokens));
+        var answerTask = byTask.find(function (entry) { return entry.kind === 'answer'; }) || null;
+        var answerCount = answerTask ? Math.max(0, Number(answerTask.count) || 0) : 0;
+
+        updateIdentityStats(account, usage);
+
+        if (usageStatsContainer) {
+          usageStatsContainer.innerHTML = '';
+          appendUsageStat(translate('usage.memberSince'), account ? formatUsageDate(account.memberSince) : '—');
+          appendUsageStat(translate('usage.chats'), account ? formatTokenCount(account.conversationCount) : '—');
+          appendUsageStat(translate('usage.messages'), account ? formatTokenCount(account.messageCount) : '—');
+          appendUsageStat(translate('usage.aiTasks'), account ? formatTokenCount(account.activityCount) : '—');
+          appendUsageStat(translate('usage.totalTokens'), formatTokenCount(totalTokens));
+          appendUsageStat(
+            translate('usage.averagePerAnswer'),
+            answerCount ? formatTokenCount(Math.round(totalTokens / answerCount)) : '0'
+          );
+        }
+
+        if (usageUpdated) {
+          usageUpdated.textContent = usage.updatedAt || totalTokens
+            ? translate('usage.updated', { time: (parseServerDate(usage.updatedAt) || new Date()).toLocaleString() })
+            : translate('usage.noActivity');
+        }
+
+        if (!window.InitiumCharts) {
+          [usageDailyChart, usageSplitChart, usageTaskChart, usageModelChart].forEach(function (el) {
+            if (el) el.textContent = translate('usage.loading');
+          });
+          return;
+        }
+
+        // --- Last 14 days: stack input and output. The server may return an
+        // empty series, so the window is padded with zeroes and today is
+        // always the last bar.
+        var dayMap = {};
+        daily.forEach(function (entry) {
+          if (entry && entry.date) dayMap[entry.date] = entry;
+        });
+        var labels = [];
+        var inputValues = [];
+        var outputValues = [];
+        for (var i = 13; i >= 0; i--) {
+          var day = new Date();
+          day.setUTCHours(0, 0, 0, 0);
+          day.setUTCDate(day.getUTCDate() - i);
+          var key = day.toISOString().slice(0, 10);
+          var dayEntry = dayMap[key] || null;
+          labels.push(i === 0 ? translate('usage.today') : day.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' }));
+          inputValues.push(dayEntry ? Math.max(0, Number(dayEntry.inputTokens) || 0) : 0);
+          outputValues.push(dayEntry ? Math.max(0, Number(dayEntry.outputTokens) || 0) : 0);
+        }
+        window.InitiumCharts.stackedBars(usageDailyChart, {
+          labels: labels,
+          series: [
+            { name: translate('usage.inputTokensShort'), values: inputValues, color: 'var(--accent)' },
+            { name: translate('usage.outputTokensShort'), values: outputValues, color: 'var(--accent-text)' }
+          ],
+          formatter: formatTokenCount,
+          ariaLabel: translate('usage.last14Days'),
+          emptyText: translate('usage.empty')
+        });
+
+        // --- Input vs output ring.
+        window.InitiumCharts.donut(usageSplitChart, {
+          segments: [
+            { label: translate('usage.inputTokensShort'), value: inputTokens, color: 'var(--accent)' },
+            { label: translate('usage.outputTokensShort'), value: outputTokens, color: 'var(--accent-text)' }
+          ],
+          centerValue: formatTokenCount(totalTokens),
+          centerLabel: translate('usage.totalTokens'),
+          formatter: formatTokenCount,
+          ariaLabel: translate('usage.splitTitle'),
+          emptyText: translate('usage.empty')
+        });
+
+        // --- Task mix.
+        var taskLabels = {
+          answer: translate('usage.answers'),
+          title: translate('usage.titles'),
+          retry: translate('usage.otherTasks'),
+          highlight: translate('usage.otherTasks'),
+          suggestions: translate('usage.otherTasks')
+        };
+        var taskItems = byTask
+          .filter(function (entry) { return entry && Number(entry.totalTokens) > 0; })
+          .map(function (entry, index) {
+            return {
+              label: taskLabels[entry.kind] || entry.kind || translate('usage.otherTasks'),
+              value: usageTotal(entry),
+              color: index === 0 ? 'var(--accent)' : 'var(--accent-text)',
+              detail: formatTokenCount(entry.count) + ' × ' + translate('usage.tokensSuffix')
+            };
+          });
+        window.InitiumCharts.horizontalBars(usageTaskChart, {
+          items: taskItems,
+          formatter: formatTokenCount,
+          ariaLabel: translate('usage.byTaskTitle'),
+          emptyText: translate('usage.empty')
+        });
+
+        // --- Model mix. model_usage rows can predate per-model keys; those
+        // legacy rows arrive under the provider label "Legacy cloud".
+        var modelItems = byModel
+          .filter(function (entry) { return entry && usageTotal(entry) > 0; })
+          .map(function (entry, index) {
+            var providerLabel = entry.providerLabel || entry.provider || '';
+            var modelName = entry.model || translate('usage.unknownModel');
+            var label = entry.label || (providerLabel && providerLabel !== 'Legacy cloud'
+              ? providerLabel + ' · ' + modelName
+              : modelName);
+            return {
+              label: label,
+              value: usageTotal(entry),
+              color: index === 0 ? 'var(--accent)' : (index === 1 ? 'var(--accent-text)' : 'var(--fg-muted)'),
+              detail: formatTokenCount(entry.inputTokens) + ' / ' + formatTokenCount(entry.outputTokens)
+            };
+          });
+        window.InitiumCharts.horizontalBars(usageModelChart, {
+          items: modelItems,
+          formatter: formatTokenCount,
+          ariaLabel: translate('usage.byModelTitle'),
+          emptyText: translate('usage.empty')
+        });
+      }
+
       function refreshUsageStats() {
-        if (!usageBody) return;
-        fetch('/api/chat/usage')
-          .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('Usage is unavailable.')); })
-          .then(function (data) {
-            var usage = data.usage || {};
-            var item = usage.cloud || {};
-            var row = usageBody.rows[0];
-            if (row) {
-              row.cells[1].textContent = formatTokenCount(item.inputTokens);
-              row.cells[2].textContent = formatTokenCount(item.outputTokens);
-              row.cells[3].textContent = formatTokenCount(item.totalTokens);
-            }
-            if (usageUpdated) usageUpdated.textContent = data.updatedAt
-              ? translate('usage.updated', { time: new Date(data.updatedAt).toLocaleString() })
-              : translate('usage.noActivity');
+        if (!usageStatsContainer && !usageDailyChart) return Promise.resolve();
+        // Throttle accidental bursts (opening the page, switching language,
+        // switching category) while still letting the user see fresh data.
+        if (usageInFlight) return usageInFlight;
+        if (Date.now() - usageRequestedAt < 4000 && lastUsageStats) {
+          renderUsageStats(lastUsageStats);
+          return Promise.resolve();
+        }
+        usageRequestedAt = Date.now();
+        usageInFlight = fetch('/api/chat/stats')
+          .then(function (response) {
+            if (response.ok) return response.json();
+            throw new Error('stats_unavailable');
           })
           .catch(function () {
-            Array.prototype.forEach.call(usageBody.rows, function (row) {
-              for (var i = 1; i < row.cells.length; i++) row.cells[i].textContent = translate('usage.unavailableCell');
-            });
+            // Older server: keep the page useful with the original usage
+            // endpoint rather than showing nothing.
+            return fetch('/api/chat/usage')
+              .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('usage_unavailable')); })
+              .then(function (data) {
+                var cloud = (data.usage && data.usage.cloud) || {};
+                return {
+                  account: null,
+                  usage: {
+                    inputTokens: cloud.inputTokens || 0,
+                    outputTokens: cloud.outputTokens || 0,
+                    totalTokens: cloud.totalTokens || 0,
+                    updatedAt: data.updatedAt || null,
+                    byModel: (data.usage && data.usage.byModel) || [],
+                    byTask: [],
+                    daily: []
+                  }
+                };
+              });
+          })
+          .then(function (data) {
+            usageInFlight = null;
+            renderUsageStats(data);
+          })
+          .catch(function () {
+            usageInFlight = null;
             if (usageUpdated) usageUpdated.textContent = translate('usage.unavailable');
+            if (usageStatsContainer) {
+              usageStatsContainer.innerHTML = '';
+              appendUsageStat(translate('usage.totalTokens'), translate('usage.unavailableCell'));
+            }
+            [usageDailyChart, usageSplitChart, usageTaskChart, usageModelChart].forEach(function (el) {
+              if (el) el.textContent = translate('usage.unavailable');
+            });
           });
+        return usageInFlight;
       }
       refreshUsageStats();
 

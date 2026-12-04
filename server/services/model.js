@@ -1,8 +1,35 @@
 const CHAT_DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';
 const CHAT_DEFAULT_MODEL_ID = 'deepseek-v4.1-flash';
+const OPENROUTER_DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
+const OPENROUTER_DEFAULT_MODEL_ID = 'openrouter/auto';
 
-// Chat answers and chat titles both run on the OpenCode Go plan now. The
-// title call is just a small, separate completion against the same provider.
+// Every selectable model provider lives here. The job defaults are still
+// OpenCode Go, so installs that never touch Settings keep their old config.
+const PROVIDERS = Object.freeze({
+  opencode: Object.freeze({
+    id: 'opencode',
+    label: 'OpenCode Go',
+    apiKeyName: 'OPENCODE_API_KEY',
+    baseUrlName: 'OPENCODE_BASE_URL',
+    modelName: 'OPENCODE_MODEL',
+    defaultBaseUrl: CHAT_DEFAULT_BASE_URL,
+    defaultModelId: CHAT_DEFAULT_MODEL_ID,
+  }),
+  openrouter: Object.freeze({
+    id: 'openrouter',
+    label: 'OpenRouter',
+    apiKeyName: 'OPENROUTER_API_KEY',
+    baseUrlName: 'OPENROUTER_BASE_URL',
+    modelName: 'OPENROUTER_MODEL',
+    defaultBaseUrl: OPENROUTER_DEFAULT_BASE_URL,
+    defaultModelId: OPENROUTER_DEFAULT_MODEL_ID,
+  }),
+});
+const PROVIDER_IDS = Object.freeze(Object.keys(PROVIDERS));
+
+// Chat answers and chat titles both run on the OpenCode Go plan by default.
+// The title call is just a small, separate completion against the same
+// provider unless the user picked another one in Settings.
 const CHAT_TIMEOUT_MS = 120000;
 
 // OpenCode Go asks clients to identify themselves and to send a stable
@@ -20,22 +47,24 @@ function deriveModelsUrl(baseUrl) {
   return `${trimmed}/models`;
 }
 
-function resolveConfig({ apiKeyName, baseUrlName, modelName, defaultBaseUrl, defaultModelId }) {
-  const apiKey = (process.env[apiKeyName] || '').trim();
-  const baseUrl = (process.env[baseUrlName] || '').trim() || defaultBaseUrl;
-  const modelId = (process.env[modelName] || '').trim() || defaultModelId;
+function resolveConfig(provider, modelOverride) {
+  const apiKey = (process.env[provider.apiKeyName] || '').trim();
+  const baseUrl = (process.env[provider.baseUrlName] || '').trim() || provider.defaultBaseUrl;
+  const modelId = String(modelOverride == null ? '' : modelOverride).trim()
+    || (process.env[provider.modelName] || '').trim()
+    || provider.defaultModelId;
 
   let reason = null;
   if (!apiKey) {
-    reason = `${apiKeyName} is not set.`;
+    reason = `${provider.apiKeyName} is not set.`;
   } else {
     try {
       const parsed = new URL(baseUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        reason = `${baseUrlName} must be an http(s) URL.`;
+        reason = `${provider.baseUrlName} must be an http(s) URL.`;
       }
     } catch {
-      reason = `${baseUrlName} is not a valid URL (it must start with http:// or https://).`;
+      reason = `${provider.baseUrlName} is not a valid URL (it must start with http:// or https://).`;
     }
   }
 
@@ -45,16 +74,47 @@ function resolveConfig({ apiKeyName, baseUrlName, modelName, defaultBaseUrl, def
     modelId,
     modelsUrl: deriveModelsUrl(baseUrl),
     reason,
+    configured: reason === null,
+    provider: provider.id,
   };
 }
 
-function resolveChatModelConfig() {
-  return resolveConfig({
-    apiKeyName: 'OPENCODE_API_KEY',
-    baseUrlName: 'OPENCODE_BASE_URL',
-    modelName: 'OPENCODE_MODEL',
-    defaultBaseUrl: CHAT_DEFAULT_BASE_URL,
-    defaultModelId: CHAT_DEFAULT_MODEL_ID,
+function getProvider(providerId) {
+  return Object.prototype.hasOwnProperty.call(PROVIDERS, providerId) ? PROVIDERS[providerId] : null;
+}
+
+// Resolves one provider plus an optional per-user model override into the
+// exact values a completion needs. Unknown provider ids are a caller mistake,
+// so they fail with a 400-friendly error instead of silently using OpenCode.
+function resolveProviderConfig(providerId = 'opencode', modelOverride = '') {
+  const id = typeof providerId === 'string' && providerId.trim() ? providerId.trim() : 'opencode';
+  const provider = getProvider(id);
+  if (!provider) {
+    const error = new Error(`Unknown model provider: ${id}.`);
+    error.status = 400;
+    error.code = 'UNKNOWN_PROVIDER';
+    throw error;
+  }
+  return resolveConfig(provider, modelOverride);
+}
+
+function resolveChatModelConfig(modelOverride) {
+  return resolveProviderConfig('opencode', modelOverride);
+}
+
+// Public provider metadata for Settings. Deliberately never returns API keys
+// or base URLs: the browser only needs to know what it may select and whether
+// the server can currently use it.
+function listProviders() {
+  return PROVIDER_IDS.map((id) => {
+    const provider = PROVIDERS[id];
+    const config = resolveProviderConfig(id);
+    return {
+      id,
+      label: provider.label,
+      configured: config.configured,
+      defaultModel: provider.defaultModelId,
+    };
   });
 }
 
@@ -71,10 +131,14 @@ function estimateTokens(value) {
   return text ? Math.max(1, Math.ceil(text.length / 4)) : 0;
 }
 
-function unavailableError(reason) {
+function unavailableError(reason, config) {
   const unavailable = new Error(`Cloud model unavailable: ${reason}`);
   unavailable.code = 'MODEL_UNAVAILABLE';
   unavailable.reason = reason;
+  if (config) {
+    unavailable.provider = config.provider;
+    unavailable.modelId = config.modelId;
+  }
   return unavailable;
 }
 
@@ -209,23 +273,32 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
   };
 }
 
-async function createChatCompletion(options) {
-  const config = resolveChatModelConfig();
-  if (config.reason) throw unavailableError(config.reason);
+async function createChatCompletion(options = {}) {
+  // `provider` and `model` belong to the caller's selection, not to the
+  // OpenAI-compatible request body, so strip them before passing the rest on.
+  const { provider, model, ...completionOptions } = options;
+  const config = resolveProviderConfig(provider || 'opencode', model);
+  if (config.reason) throw unavailableError(config.reason, config);
 
   return runCompletion(config, {
-    ...options,
+    ...completionOptions,
     timeoutMs: CHAT_TIMEOUT_MS,
     headers: {
       'User-Agent': CHAT_USER_AGENT,
-      ...(options.sessionId ? { 'x-opencode-session': options.sessionId } : {}),
+      ...(config.provider === 'opencode' && completionOptions.sessionId
+        ? { 'x-opencode-session': completionOptions.sessionId }
+        : {}),
     },
   });
 }
 
 module.exports = {
+  PROVIDER_IDS,
   createChatCompletion,
   getCloudModelStatus,
+  getProvider,
+  listProviders,
   resolveChatModelConfig,
+  resolveProviderConfig,
   deriveModelsUrl,
 };

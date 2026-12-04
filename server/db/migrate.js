@@ -38,6 +38,19 @@ async function migrate() {
     )
   `);
 
+  // One row per account, created the first time the user saves Settings.
+  // An empty model means "use the provider's server default".
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS user_settings (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      chat_provider TEXT NOT NULL DEFAULT 'opencode',
+      chat_model TEXT NOT NULL DEFAULT '',
+      title_provider TEXT NOT NULL DEFAULT 'opencode',
+      title_model TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
   await db.execute(`
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY,

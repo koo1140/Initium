@@ -172,6 +172,7 @@ async function deleteAccount(req, res, next) {
     await conversations.deleteAllConversations(user.id);
     await db.execute({ sql: 'DELETE FROM sessions WHERE user_id = ?', args: [user.id] });
     await db.execute({ sql: 'DELETE FROM model_usage WHERE user_id = ?', args: [user.id] });
+    await db.execute({ sql: 'DELETE FROM user_settings WHERE user_id = ?', args: [user.id] });
     await db.execute({ sql: 'DELETE FROM users WHERE id = ?', args: [user.id] });
 
     res.clearCookie(SESSION_COOKIE, { path: '/' });

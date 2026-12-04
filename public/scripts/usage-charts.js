@@ -1,0 +1,780 @@
+/*
+ * Initium usage charts
+ * --------------------
+ * A tiny, dependency-free SVG chart renderer for the Usage settings panel.
+ * No build step, no modules: drop this file in with a plain <script> tag.
+ *
+ * Public API (the only global created):
+ *
+ *   window.InitiumCharts.stackedBars(container, options)
+ *     options.labels    string[]  -> one bar per label.
+ *     options.series    [{ name, values: number[], color? }]
+ *                       First series defaults to var(--accent), the second to
+ *                       var(--accent-text); further series use a mixed palette.
+ *     options.formatter (value) => string   Optional value formatter used by
+ *                       the y-axis, tooltips, legend and screen-reader summary.
+ *     options.ariaLabel string              Optional accessible summary.
+ *     options.emptyText string              Optional empty-state message.
+ *     options.legend    boolean             Default true; series key.
+ *
+ *   window.InitiumCharts.donut(container, options)
+ *     options.segments   [{ label, value, color? }]
+ *     options.centerValue string|number     Defaults to the formatted total.
+ *     options.centerLabel string            Defaults to "Total".
+ *     options.formatter  (value) => string
+ *     options.ariaLabel  string
+ *     options.emptyText  string             Shown in the centre when total = 0.
+ *     options.legend     boolean            Default true; under-ring legend.
+ *
+ *   window.InitiumCharts.horizontalBars(container, options)
+ *     options.items      [{ label, value, color?, detail? }]
+ *     options.formatter  (value) => string
+ *     options.ariaLabel  string
+ *     options.emptyText  string
+ *
+ * Behaviour notes:
+ *   - Containers are optional: a missing/invalid container is a safe no-op.
+ *   - Rendering replaces the container's contents (the mount is chart-only).
+ *   - All labels, values and details are written with DOM textContent or
+ *     setAttribute, never with user data in innerHTML.
+ *   - Numbers are coerced to finite, non-negative values. A chart whose data
+ *     is empty or entirely zero renders a muted empty state instead.
+ *   - Colours come from CSS custom properties, so the same markup follows the
+ *     light/dark theme. Fills inherit the app's --accent / --accent-text and
+ *     text inherits --fg / --fg-muted via the stylesheet.
+ *   - Every chart has an accessible image summary (role="img", aria-label and
+ *     <title>); the bar and donut renderers also emit a visually hidden list
+ *     with the full per-item values. Horizontal bars use visible list
+ *     semantics (ul/li + role="list"/"listitem").
+ *   - No entrance animation. The stylesheet's only transition (row hover) is
+ *     disabled under prefers-reduced-motion.
+ *   - The stacked chart measures its mount and, where ResizeObserver exists,
+ *     re-renders on width changes so axis type does not shrink with the SVG.
+ */
+(function () {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var DEFAULT_EMPTY = 'No usage data yet.';
+  var ACCENT = 'var(--accent, #d96334)';
+  var ACCENT_TEXT = 'var(--accent-text, #96562f)';
+  var PALETTE = [
+    ACCENT,
+    ACCENT_TEXT,
+    'color-mix(in srgb, var(--accent, #d96334) 54%, var(--accent-text, #96562f))',
+    'color-mix(in srgb, var(--accent-text, #96562f) 62%, var(--fg-muted, #6b7280))',
+    'color-mix(in srgb, var(--accent, #d96334) 42%, var(--fg-muted, #6b7280))',
+    'var(--fg-muted, #6b7280)'
+  ];
+
+  /* ------------------------------------------------------------------ *
+   * Small defensive helpers
+   * ------------------------------------------------------------------ */
+
+  function isContainer(value) {
+    return !!value && typeof value.appendChild === 'function';
+  }
+
+  function textOf(value) {
+    if (value === null || value === undefined) return '';
+    try {
+      return String(value);
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function labelOf(value, fallback) {
+    var label = textOf(value).replace(/^\s+|\s+$/g, '');
+    return label || fallback;
+  }
+
+  function toNumber(value) {
+    if (value === null || value === undefined || value === '') return 0;
+    var numeric;
+    try {
+      numeric = Number(value);
+    } catch (error) {
+      return 0;
+    }
+    return isFinite(numeric) && numeric > 0 ? numeric : 0;
+  }
+
+  /*
+   * Accept ordinary CSS colour tokens but reject anything that could break
+   * out of a style/attribute context or trigger a network fetch.
+   */
+  function safeColor(value, fallback) {
+    if (typeof value !== 'string') return fallback;
+    var color = value.replace(/^\s+|\s+$/g, '');
+    if (!color || color.length > 160) return fallback;
+    if (/[<>"'`;{}\\]/.test(color) || /url\s*\(/i.test(color)) return fallback;
+    var pattern = /^(?:#[0-9a-f]{3,8}|[a-z][a-z0-9-]*|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix|var|light-dark)\([^<>"'`;{}\\]*\))$/i;
+    return pattern.test(color) ? color : fallback;
+  }
+
+  function compactNumber(value) {
+    var numeric = toNumber(value);
+    var i;
+    if (numeric === 0) return '0';
+    if (numeric < 1000) {
+      if (numeric >= 100) return String(Math.round(numeric));
+      if (numeric >= 1) return String(parseFloat(numeric.toFixed(1)));
+      return String(parseFloat(numeric.toFixed(2)));
+    }
+    var units = [
+      { size: 1e12, suffix: 'T' },
+      { size: 1e9, suffix: 'B' },
+      { size: 1e6, suffix: 'M' },
+      { size: 1e3, suffix: 'k' }
+    ];
+    for (i = 0; i < units.length; i++) {
+      var unit = units[i];
+      if (numeric < unit.size) continue;
+      var scaled = numeric / unit.size;
+      var digits = scaled >= 100 ? 0 : 1;
+      var rounded = parseFloat(scaled.toFixed(digits));
+      if (rounded >= 1000 && i > 0) {
+        var previous = units[i - 1];
+        return String(parseFloat((numeric / previous.size).toFixed(1))) + previous.suffix;
+      }
+      return String(rounded) + unit.suffix;
+    }
+    return String(Math.round(numeric));
+  }
+
+  function formatValue(value, formatter) {
+    if (typeof formatter === 'function') {
+      try {
+        var custom = textOf(formatter(value)).replace(/^\s+|\s+$/g, '');
+        if (custom) return custom;
+      } catch (error) {
+        /* A broken consumer formatter must not break the chart. */
+      }
+    }
+    return compactNumber(value);
+  }
+
+  function percentText(value, total) {
+    if (!(total > 0) || !(value > 0)) return '0%';
+    var percent = (value / total) * 100;
+    if (percent >= 99.95) return '100%';
+    if (percent >= 10) return String(Math.round(percent)) + '%';
+    if (percent >= 1) return String(Math.round(percent * 10) / 10) + '%';
+    return String(Math.round(percent * 100) / 100) + '%';
+  }
+
+  function svgNumber(value) {
+    if (!isFinite(value)) return '0';
+    return String(Math.round(value * 100) / 100);
+  }
+
+  /*
+   * Three clean intervals (four grid lines including zero). Values such as
+   * 1,234 become a 1,500 axis with 0 / 500 / 1,000 / 1,500 labels.
+   */
+  function niceScale(maxValue, intervals) {
+    intervals = intervals || 3;
+    if (!(maxValue > 0)) {
+      return { max: 1, step: 1, values: [0, 1, 2, 3] };
+    }
+    var rawStep = maxValue / intervals;
+    var exponent = Math.floor(Math.log(rawStep) / Math.LN10);
+    var power = Math.pow(10, exponent);
+    var fraction = rawStep / power;
+    var niceFraction;
+    if (fraction <= 1) niceFraction = 1;
+    else if (fraction <= 2) niceFraction = 2;
+    else if (fraction <= 2.5) niceFraction = 2.5;
+    else if (fraction <= 5) niceFraction = 5;
+    else niceFraction = 10;
+    var step = niceFraction * power;
+    var values = [];
+    for (var i = 0; i <= intervals; i++) values.push(step * i);
+    return { max: step * intervals, step: step, values: values };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * DOM builders
+   * ------------------------------------------------------------------ */
+
+  function createHtml(tagName, className) {
+    var node = document.createElement(tagName);
+    if (className) node.className = className;
+    return node;
+  }
+
+  function createSvgNode(tagName, className) {
+    var node = document.createElementNS(SVG_NS, tagName);
+    if (className) node.setAttribute('class', className);
+    return node;
+  }
+
+  function createSvgText(className, x, y, content, anchor) {
+    var node = createSvgNode('text', className);
+    node.setAttribute('x', svgNumber(x));
+    node.setAttribute('y', svgNumber(y));
+    if (anchor) node.setAttribute('text-anchor', anchor);
+    node.textContent = content;
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  /*
+   * Keep the stacked chart's labels at their declared pixel size. The SVG
+   * still fills its mount via CSS, but re-measuring on resize avoids the tiny
+   * type that a permanently fixed viewBox produces on narrow screens.
+   */
+  function chartWidth(node) {
+    var width = node && node.clientWidth ? node.clientWidth : 0;
+    if (!(width > 0)) width = 640;
+    return Math.max(300, Math.min(1000, Math.round(width)));
+  }
+
+  function disconnectResize(container) {
+    var observer = container.__initiumChartsResize;
+    if (!observer) return;
+    try {
+      observer.disconnect();
+    } catch (error) {
+      /* Ignore: the observer may already be disconnected. */
+    }
+    try {
+      container.__initiumChartsResize = null;
+    } catch (error) {
+      /* Non-extensible mount; nothing to clean up. */
+    }
+  }
+
+  function observeResize(container, render) {
+    disconnectResize(container);
+    if (typeof window.ResizeObserver !== 'function') return;
+    var lastWidth = container.clientWidth;
+    var observer = new window.ResizeObserver(function () {
+      var width = container.clientWidth;
+      if (Math.abs(width - lastWidth) < 1) return;
+      lastWidth = width;
+      disconnectResize(container);
+      render();
+    });
+    try {
+      observer.observe(container);
+      container.__initiumChartsResize = observer;
+    } catch (error) {
+      try {
+        observer.disconnect();
+      } catch (disconnectError) {
+        /* Ignore a cleanup failure in an unusual environment. */
+      }
+    }
+  }
+
+  function createRoot(container, modifier) {
+    clearNode(container);
+    var root = createHtml('div', 'uc-root' + (modifier ? ' ' + modifier : ''));
+    container.appendChild(root);
+    return root;
+  }
+
+  function createChartSvg(className, width, height, label) {
+    var svg = createSvgNode('svg', className);
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('aria-label', label);
+    var title = createSvgNode('title');
+    title.textContent = label;
+    svg.appendChild(title);
+    return svg;
+  }
+
+  function renderEmpty(container, emptyText) {
+    var root = createRoot(container, 'uc-root--empty');
+    var message = createHtml('p', 'uc-empty');
+    message.textContent = labelOf(emptyText, DEFAULT_EMPTY);
+    root.appendChild(message);
+  }
+
+  function createHiddenList() {
+    return createHtml('ul', 'uc-sr-only');
+  }
+
+  function appendHiddenItem(list, label, detail) {
+    var item = createHtml('li');
+    item.textContent = label ? label + ': ' + detail : detail;
+    list.appendChild(item);
+  }
+
+  function createLegend(className, entries) {
+    var list = createHtml('ul', 'uc-legend' + (className ? ' ' + className : ''));
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var item = createHtml('li', 'uc-legend-item');
+      var swatch = createHtml('span', 'uc-legend-swatch');
+      swatch.setAttribute('aria-hidden', 'true');
+      swatch.style.backgroundColor = entry.color;
+      var label = createHtml('span', 'uc-legend-label');
+      label.textContent = entry.label;
+      label.setAttribute('title', entry.label);
+      item.appendChild(swatch);
+      item.appendChild(label);
+      if (entry.value !== null && entry.value !== undefined && entry.value !== '') {
+        var value = createHtml('span', 'uc-legend-value');
+        value.textContent = entry.value;
+        item.appendChild(value);
+      }
+      list.appendChild(item);
+    }
+    return list;
+  }
+
+  function topRoundedPath(x, y, width, height, radius) {
+    var r = Math.max(0, Math.min(radius, width / 2, height));
+    var bottom = y + height;
+    return 'M' + svgNumber(x) + ',' + svgNumber(bottom) +
+      'L' + svgNumber(x) + ',' + svgNumber(y + r) +
+      'Q' + svgNumber(x) + ',' + svgNumber(y) + ' ' + svgNumber(x + r) + ',' + svgNumber(y) +
+      'L' + svgNumber(x + width - r) + ',' + svgNumber(y) +
+      'Q' + svgNumber(x + width) + ',' + svgNumber(y) + ' ' + svgNumber(x + width) + ',' + svgNumber(y + r) +
+      'L' + svgNumber(x + width) + ',' + svgNumber(bottom) + 'Z';
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Stacked bars
+   * ------------------------------------------------------------------ */
+
+  function stackedBars(container, options) {
+    if (!isContainer(container)) return;
+    disconnectResize(container);
+    options = options || {};
+    var formatter = typeof options.formatter === 'function' ? options.formatter : null;
+
+    var rawLabels = Array.isArray(options.labels) ? options.labels : [];
+    var labels = [];
+    var i;
+    var j;
+    for (i = 0; i < rawLabels.length; i++) {
+      labels.push(labelOf(rawLabels[i], 'Period ' + (i + 1)));
+    }
+
+    var rawSeries = Array.isArray(options.series) ? options.series : [];
+    var series = [];
+    for (i = 0; i < rawSeries.length; i++) {
+      var definition = rawSeries[i] || {};
+      var rawValues = Array.isArray(definition.values) ? definition.values : [];
+      var values = [];
+      var seriesTotal = 0;
+      for (j = 0; j < labels.length; j++) {
+        var numericValue = toNumber(rawValues[j]);
+        values.push(numericValue);
+        seriesTotal += numericValue;
+      }
+      var fallbackColor = i === 0 ? ACCENT : (i === 1 ? ACCENT_TEXT : PALETTE[i % PALETTE.length]);
+      series.push({
+        name: labelOf(definition.name, 'Series ' + (i + 1)),
+        values: values,
+        color: safeColor(definition.color, fallbackColor),
+        total: seriesTotal
+      });
+    }
+
+    var totals = [];
+    var hasData = false;
+    for (i = 0; i < labels.length; i++) {
+      var total = 0;
+      for (j = 0; j < series.length; j++) total += series[j].values[i];
+      totals.push(total);
+      if (total > 0) hasData = true;
+    }
+    if (!hasData) {
+      renderEmpty(container, options.emptyText);
+      return;
+    }
+
+    var aria = labelOf(options.ariaLabel, '');
+    if (!aria) {
+      var range = labels.length === 1 ? labels[0] : labels[0] + ' to ' + labels[labels.length - 1];
+      var ariaParts = [];
+      for (i = 0; i < series.length; i++) {
+        ariaParts.push(series[i].name + ' ' + formatValue(series[i].total, formatter));
+      }
+      aria = 'Usage chart for ' + range + '. ' + ariaParts.join(', ') + '.';
+    }
+
+    var root = createRoot(container, 'uc-root--bars');
+    var width = chartWidth(root);
+    var height = 242;
+    var plotLeft = 52;
+    var plotRight = width - 12;
+    var plotTop = 16;
+    var plotBottom = height - 28;
+    var plotWidth = plotRight - plotLeft;
+    var plotHeight = plotBottom - plotTop;
+
+    var maxTotal = 0;
+    for (i = 0; i < totals.length; i++) {
+      if (totals[i] > maxTotal) maxTotal = totals[i];
+    }
+    var scale = niceScale(maxTotal, 3);
+
+    function yFor(value) {
+      return plotBottom - (value / scale.max) * plotHeight;
+    }
+
+    var svg = createChartSvg('uc-bars', width, height, aria);
+    root.appendChild(svg);
+
+    for (i = 0; i < scale.values.length; i++) {
+      var tick = scale.values[i];
+      var tickY = yFor(tick);
+      var gridLine = createSvgNode('line', tick === 0 ? 'uc-grid-line uc-grid-line--baseline' : 'uc-grid-line');
+      gridLine.setAttribute('x1', svgNumber(plotLeft));
+      gridLine.setAttribute('x2', svgNumber(plotRight));
+      gridLine.setAttribute('y1', svgNumber(tickY));
+      gridLine.setAttribute('y2', svgNumber(tickY));
+      svg.appendChild(gridLine);
+      svg.appendChild(createSvgText(
+        'uc-axis-label uc-axis-label--y',
+        plotLeft - 10,
+        tickY + 4,
+        formatValue(tick, formatter),
+        'end'
+      ));
+    }
+
+    var bandWidth = plotWidth / labels.length;
+    var maxXLabels = width < 420 ? 5 : (width < 540 ? 6 : 7);
+    var labelStep = Math.max(1, Math.ceil(labels.length / maxXLabels));
+    var tickIndexes = [];
+    for (i = 0; i < labels.length; i += labelStep) tickIndexes.push(i);
+    var lastLabelIndex = labels.length - 1;
+    if (tickIndexes[tickIndexes.length - 1] !== lastLabelIndex) {
+      if (tickIndexes.length === 1) tickIndexes.push(lastLabelIndex);
+      else tickIndexes[tickIndexes.length - 1] = lastLabelIndex;
+    }
+
+    for (i = 0; i < tickIndexes.length; i++) {
+      var labelIndex = tickIndexes[i];
+      var labelX = plotLeft + bandWidth * labelIndex + bandWidth / 2;
+      var labelAnchor = 'middle';
+      if (labelX < plotLeft + 26) labelAnchor = 'start';
+      else if (labelX > plotRight - 26) labelAnchor = 'end';
+      svg.appendChild(createSvgText(
+        'uc-axis-label uc-axis-label--x',
+        labelX,
+        plotBottom + 18,
+        labels[labelIndex],
+        labelAnchor
+      ));
+    }
+
+    var barsGroup = createSvgNode('g', 'uc-bars-series');
+    svg.appendChild(barsGroup);
+
+    for (i = 0; i < labels.length; i++) {
+      var gap = Math.min(10, Math.max(2, bandWidth * 0.26));
+      var barWidth = Math.max(1, Math.min(36, bandWidth - gap));
+      var barX = plotLeft + bandWidth * i + (bandWidth - barWidth) / 2;
+      var runningTotal = 0;
+      var topIndex = -1;
+      for (j = 0; j < series.length; j++) {
+        if (series[j].values[i] > 0) topIndex = j;
+      }
+
+      /* One group per label, even when the whole column is zero. */
+      var barGroup = createSvgNode('g', 'uc-bar');
+      for (j = 0; j < series.length; j++) {
+        var segmentValue = series[j].values[i];
+        if (segmentValue <= 0) continue;
+        var yBottom = yFor(runningTotal);
+        var yTop = yFor(runningTotal + segmentValue);
+        var segmentHeight = yBottom - yTop;
+        if (segmentHeight > 0) {
+          var shape;
+          if (j === topIndex) {
+            shape = createSvgNode('path', 'uc-bar-segment uc-bar-segment--top');
+            shape.setAttribute('d', topRoundedPath(barX, yTop, barWidth, segmentHeight, 3.5));
+          } else {
+            shape = createSvgNode('rect', 'uc-bar-segment');
+            shape.setAttribute('x', svgNumber(barX));
+            shape.setAttribute('y', svgNumber(yTop));
+            shape.setAttribute('width', svgNumber(barWidth));
+            shape.setAttribute('height', svgNumber(segmentHeight));
+          }
+          shape.setAttribute('fill', series[j].color);
+          var segmentTitle = createSvgNode('title');
+          segmentTitle.textContent = labels[i] + ' - ' + series[j].name + ': ' + formatValue(segmentValue, formatter);
+          shape.appendChild(segmentTitle);
+          barGroup.appendChild(shape);
+        }
+        runningTotal += segmentValue;
+      }
+      barsGroup.appendChild(barGroup);
+    }
+
+    var hiddenList = createHiddenList();
+    for (i = 0; i < labels.length; i++) {
+      var rowParts = [];
+      for (j = 0; j < series.length; j++) {
+        rowParts.push(series[j].name + ' ' + formatValue(series[j].values[i], formatter));
+      }
+      appendHiddenItem(hiddenList, labels[i], rowParts.join(', '));
+    }
+    root.appendChild(hiddenList);
+
+    if (options.legend !== false && series.length) {
+      var legendEntries = [];
+      for (i = 0; i < series.length; i++) {
+        legendEntries.push({
+          label: series[i].name,
+          color: series[i].color,
+          value: formatValue(series[i].total, formatter)
+        });
+      }
+      root.appendChild(createLegend('uc-legend--series', legendEntries));
+    }
+
+    observeResize(container, function () {
+      stackedBars(container, options);
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Donut
+   * ------------------------------------------------------------------ */
+
+  function donut(container, options) {
+    if (!isContainer(container)) return;
+    disconnectResize(container);
+    options = options || {};
+    var formatter = typeof options.formatter === 'function' ? options.formatter : null;
+
+    var rawSegments = Array.isArray(options.segments) ? options.segments : [];
+    var segments = [];
+    var total = 0;
+    var positiveSegments = 0;
+    var i;
+    for (i = 0; i < rawSegments.length; i++) {
+      var raw = rawSegments[i] || {};
+      var value = toNumber(raw.value);
+      var fallbackColor = i === 0 ? ACCENT : (i === 1 ? ACCENT_TEXT : PALETTE[i % PALETTE.length]);
+      segments.push({
+        label: labelOf(raw.label, 'Segment ' + (i + 1)),
+        value: value,
+        color: safeColor(raw.color, fallbackColor)
+      });
+      total += value;
+      if (value > 0) positiveSegments += 1;
+    }
+
+    var emptyLabel = labelOf(options.emptyText, DEFAULT_EMPTY);
+    var aria = labelOf(options.ariaLabel, '');
+    if (!aria) {
+      if (total > 0) {
+        aria = 'Usage breakdown. Total ' + formatValue(total, formatter) + ' across ' +
+          segments.length + (segments.length === 1 ? ' segment.' : ' segments.');
+        var largest = segments[0];
+        for (i = 1; i < segments.length; i++) {
+          if (segments[i].value > largest.value) largest = segments[i];
+        }
+        if (largest.value > 0) {
+          aria += ' Largest: ' + largest.label + ', ' + percentText(largest.value, total) + '.';
+        }
+      } else {
+        aria = 'Usage breakdown. ' + emptyLabel;
+      }
+    }
+
+    var root = createRoot(container, 'uc-root--donut');
+    var ringWrap = createHtml('div', 'uc-donut');
+    var svg = createChartSvg('uc-donut-svg', 200, 200, aria);
+    ringWrap.appendChild(svg);
+    root.appendChild(ringWrap);
+
+    var center = 100;
+    var radius = 78;
+    var strokeWidth = 22;
+    var circumference = 2 * Math.PI * radius;
+
+    var track = createSvgNode('circle', 'uc-donut-track');
+    track.setAttribute('cx', String(center));
+    track.setAttribute('cy', String(center));
+    track.setAttribute('r', String(radius));
+    track.setAttribute('fill', 'none');
+    track.setAttribute('stroke-width', String(strokeWidth));
+    svg.appendChild(track);
+
+    var segmentGroup = createSvgNode('g', 'uc-donut-segments');
+    segmentGroup.setAttribute('transform', 'rotate(-90 100 100)');
+    svg.appendChild(segmentGroup);
+
+    var cumulative = 0;
+    var gap = positiveSegments > 1 ? 4 : 0;
+    for (i = 0; i < segments.length; i++) {
+      var segment = segments[i];
+      var segmentLength = total > 0 ? (segment.value / total) * circumference : 0;
+      if (segmentLength <= 0) continue;
+      var segmentGap = Math.min(gap, segmentLength * 0.4);
+      var visibleLength = segmentLength - segmentGap;
+      if (visibleLength > 0) {
+        var start = cumulative + segmentGap / 2;
+        var arc = createSvgNode('circle', 'uc-donut-segment');
+        arc.setAttribute('cx', String(center));
+        arc.setAttribute('cy', String(center));
+        arc.setAttribute('r', String(radius));
+        arc.setAttribute('fill', 'none');
+        arc.setAttribute('stroke', segment.color);
+        arc.setAttribute('stroke-width', String(strokeWidth));
+        arc.setAttribute('stroke-linecap', 'butt');
+        arc.setAttribute('stroke-dasharray', svgNumber(visibleLength) + ' ' + svgNumber(circumference));
+        arc.setAttribute('stroke-dashoffset', svgNumber(-start));
+        var segmentTitle = createSvgNode('title');
+        segmentTitle.textContent = segment.label + ': ' + formatValue(segment.value, formatter) +
+          ' (' + percentText(segment.value, total) + ')';
+        arc.appendChild(segmentTitle);
+        segmentGroup.appendChild(arc);
+      }
+      cumulative += segmentLength;
+    }
+
+    var centerValueText = total > 0
+      ? (options.centerValue !== null && options.centerValue !== undefined && textOf(options.centerValue).replace(/^\s+|\s+$/g, '')
+        ? textOf(options.centerValue)
+        : formatValue(total, formatter))
+      : '0';
+    var centerLabelText = total > 0 ? labelOf(options.centerLabel, 'Total') : emptyLabel;
+    var valueClass = 'uc-donut-value';
+    if (centerValueText.length > 13) valueClass += ' uc-donut-value--tiny';
+    else if (centerValueText.length > 8) valueClass += ' uc-donut-value--small';
+    else if (centerValueText.length > 5) valueClass += ' uc-donut-value--medium';
+    var centerValue = createSvgText(valueClass, center, 92, centerValueText, 'middle');
+    centerValue.setAttribute('dominant-baseline', 'central');
+    svg.appendChild(centerValue);
+    var centerLabel = createSvgText('uc-donut-label', center, 116, centerLabelText, 'middle');
+    centerLabel.setAttribute('dominant-baseline', 'central');
+    svg.appendChild(centerLabel);
+
+    if (segments.length) {
+      var hiddenList = createHiddenList();
+      for (i = 0; i < segments.length; i++) {
+        appendHiddenItem(
+          hiddenList,
+          segments[i].label,
+          formatValue(segments[i].value, formatter) + ' (' + percentText(segments[i].value, total) + ')'
+        );
+      }
+      root.appendChild(hiddenList);
+    }
+
+    if (options.legend !== false && segments.length) {
+      var legendEntries = [];
+      for (i = 0; i < segments.length; i++) {
+        var entryValue = formatValue(segments[i].value, formatter);
+        if (total > 0) entryValue += ' \u00b7 ' + percentText(segments[i].value, total);
+        legendEntries.push({
+          label: segments[i].label,
+          color: segments[i].color,
+          value: entryValue
+        });
+      }
+      root.appendChild(createLegend('uc-legend--donut', legendEntries));
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Horizontal bars
+   * ------------------------------------------------------------------ */
+
+  function horizontalBars(container, options) {
+    if (!isContainer(container)) return;
+    disconnectResize(container);
+    options = options || {};
+    var formatter = typeof options.formatter === 'function' ? options.formatter : null;
+
+    var rawItems = Array.isArray(options.items) ? options.items : [];
+    var items = [];
+    var maxValue = 0;
+    var i;
+    for (i = 0; i < rawItems.length; i++) {
+      var raw = rawItems[i] || {};
+      var value = toNumber(raw.value);
+      var fallbackColor = i === 0 ? ACCENT : (i === 1 ? ACCENT_TEXT : PALETTE[i % PALETTE.length]);
+      items.push({
+        label: labelOf(raw.label, 'Item ' + (i + 1)),
+        value: value,
+        color: safeColor(raw.color, fallbackColor),
+        detail: labelOf(raw.detail, '')
+      });
+      if (value > maxValue) maxValue = value;
+    }
+
+    if (!items.length || maxValue <= 0) {
+      renderEmpty(container, options.emptyText);
+      return;
+    }
+
+    var aria = labelOf(options.ariaLabel, '');
+    if (!aria) {
+      var topItem = items[0];
+      for (i = 1; i < items.length; i++) {
+        if (items[i].value > topItem.value) topItem = items[i];
+      }
+      aria = 'Usage by item. ' + items.length + (items.length === 1 ? ' entry.' : ' entries.') +
+        ' Highest: ' + topItem.label + ', ' + formatValue(topItem.value, formatter) + '.';
+    }
+
+    var root = createRoot(container, 'uc-root--hbars');
+    var list = createHtml('ul', 'uc-hbars');
+    list.setAttribute('role', 'list');
+    list.setAttribute('aria-label', aria);
+    root.appendChild(list);
+
+    for (i = 0; i < items.length; i++) {
+      var item = items[i];
+      var row = createHtml('li', 'uc-hbar');
+      row.setAttribute('role', 'listitem');
+
+      var head = createHtml('div', 'uc-hbar-head');
+      var label = createHtml('span', 'uc-hbar-label');
+      label.textContent = item.label;
+      label.setAttribute('title', item.label);
+      head.appendChild(label);
+
+      var side = createHtml('span', 'uc-hbar-side');
+      if (item.detail) {
+        var detail = createHtml('span', 'uc-hbar-detail');
+        detail.textContent = item.detail;
+        detail.setAttribute('title', item.detail);
+        side.appendChild(detail);
+      }
+      var valueText = createHtml('span', 'uc-hbar-value');
+      valueText.textContent = formatValue(item.value, formatter);
+      side.appendChild(valueText);
+      head.appendChild(side);
+      row.appendChild(head);
+
+      var track = createHtml('div', 'uc-hbar-track');
+      track.setAttribute('aria-hidden', 'true');
+      if (item.value > 0) {
+        var fill = createHtml('div', 'uc-hbar-fill');
+        fill.style.width = svgNumber((item.value / maxValue) * 100) + '%';
+        fill.style.backgroundColor = item.color;
+        track.appendChild(fill);
+      }
+      row.appendChild(track);
+
+      list.appendChild(row);
+    }
+  }
+
+  window.InitiumCharts = {
+    stackedBars: stackedBars,
+    donut: donut,
+    horizontalBars: horizontalBars
+  };
+})();

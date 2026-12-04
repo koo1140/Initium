@@ -11,7 +11,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261130-4">
+<link rel="stylesheet" href="/styles/chat.css?v=20261204-1">
+<link rel="stylesheet" href="/styles/usage-charts.css?v=20261204-1">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
   <div class="chat-shell">
@@ -321,7 +322,7 @@
             <svg class="chat-expand-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4H20v5.5"/><path d="M20 4l-6.5 6.5"/><path d="M9.5 20H4v-5.5"/><path d="M4 20l6.5-6.5"/></svg>
             <svg class="chat-expand-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 9.5h-5.5V4"/><path d="M14.5 9.5 20 4"/><path d="M4 14.5h5.5V20"/><path d="M9.5 14.5 4 20"/></svg>
           </button>
-          <div class="chat-actions-panel" id="chat-actions-panel" role="menu" aria-label="Chat actions" hidden>
+          <div class="chat-actions-panel" id="chat-actions-panel" role="menu" aria-orientation="horizontal" aria-label="Chat actions" hidden>
             <div class="chat-actions-viewport">
               <div class="chat-actions-track" id="chat-actions-track">
                 <button class="chat-action-card" id="chat-action-new" type="button" role="menuitem">
@@ -338,6 +339,13 @@
                     <span class="chat-action-card-detail chat-action-model-current" id="chat-action-model-label">Initium Cloud</span>
                   </span>
                 </button>
+                <button class="chat-action-card" id="chat-action-history" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v5h5"/><path d="M12 7.5V12l3 1.8"/></svg>
+                  <span class="chat-action-card-copy">
+                    <span class="chat-action-card-title" data-i18n="actions.navigateHistory">Navigate chat history</span>
+                    <span class="chat-action-card-detail" data-i18n="actions.navigateHistoryDesc">Jump to an earlier conversation</span>
+                  </span>
+                </button>
                 <button class="chat-action-card" id="chat-action-rename" type="button" role="menuitem" disabled>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
                   <span class="chat-action-card-copy">
@@ -348,15 +356,15 @@
                 <button class="chat-action-card" id="chat-action-delete" type="button" role="menuitem" disabled>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
                   <span class="chat-action-card-copy">
-                    <span class="chat-action-card-title">Delete chat</span>
-                    <span class="chat-action-card-detail" id="chat-action-delete-detail">Open a chat to delete</span>
+                    <span class="chat-action-card-title" data-i18n="actions.delete">Delete chat</span>
+                    <span class="chat-action-card-detail" id="chat-action-delete-detail" data-i18n="actions.openToDelete">Open a chat to delete</span>
                   </span>
                 </button>
                 <button class="chat-action-card" id="chat-action-settings" type="button" role="menuitem">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h6M14 7h6M4 17h10M18 17h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
                   <span class="chat-action-card-copy">
-                    <span class="chat-action-card-title">Open settings</span>
-                    <span class="chat-action-card-detail">Account preferences</span>
+                    <span class="chat-action-card-title" data-i18n="actions.settings">Open settings</span>
+                    <span class="chat-action-card-detail" data-i18n="actions.settingsDesc">Account preferences</span>
                   </span>
                 </button>
               </div>
@@ -404,17 +412,29 @@
       </div>
 
       <div class="settings-identity">
-        <span class="settings-identity-avatar" id="settings-avatar">…</span>
+        <div class="settings-identity-avatar-wrap">
+          <span class="settings-identity-avatar" id="settings-avatar">…</span>
+          <span class="settings-identity-camera" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.7h4a1.5 1.5 0 0 1 1.2.7L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
+          </span>
+        </div>
         <div class="settings-identity-text">
+          <p class="settings-identity-kicker" data-i18n="sidebar.account">Account</p>
           <p class="settings-identity-name" id="settings-username">Loading account</p>
           <p class="settings-identity-label" id="settings-account-type">Standard basic</p>
+          <p class="settings-identity-since" id="settings-member-since"></p>
+          <div class="settings-identity-stats" aria-label="Account statistics">
+            <div><strong id="settings-stat-chats">—</strong><span data-i18n="identity.chats">Chats</span></div>
+            <div><strong id="settings-stat-messages">—</strong><span data-i18n="identity.messages">Messages</span></div>
+            <div><strong id="settings-stat-tokens">—</strong><span data-i18n="usage.totalTokens">Total tokens</span></div>
+          </div>
         </div>
         <div class="settings-identity-photo">
-          <input id="profile-image-input" type="file" accept="image/png,image/jpeg,image/webp">
-          <div class="settings-profile-controls">
-            <button class="btn btn-outline" id="profile-image-upload" type="button">Upload photo</button>
-            <button class="btn btn-outline account-row-danger" id="profile-image-remove" type="button">Remove photo</button>
-          </div>
+          <button class="btn btn-primary settings-photo-btn" id="profile-image-upload" type="button" title="Update photo" data-i18n-title="settings.updatePhoto">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.7h4a1.5 1.5 0 0 1 1.2.7L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
+            <span data-i18n="settings.updatePhoto">Update photo</span>
+          </button>
+          <button class="btn btn-outline account-row-danger settings-remove-photo" id="profile-image-remove" type="button" title="Remove photo" data-i18n-title="settings.removePhoto"><span data-i18n="settings.removePhoto">Remove photo</span></button>
           <span class="settings-profile-status" id="profile-image-status" aria-live="polite"></span>
         </div>
       </div>
@@ -423,11 +443,12 @@
         <aside class="settings-sidebar">
           <label class="settings-search-wrap" for="settings-search">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <input id="settings-search" type="search" placeholder="Search settings" autocomplete="off">
+            <input id="settings-search" type="search" placeholder="Search settings" data-i18n-placeholder="settings.search" autocomplete="off">
           </label>
           <div class="settings-nav" role="navigation" aria-label="Settings categories">
             <button type="button" class="settings-nav-item is-active" data-settings-target="general" data-i18n="nav.general">General</button>
             <button type="button" class="settings-nav-item" data-settings-target="appearance" data-i18n="nav.appearance">Appearance</button>
+            <button type="button" class="settings-nav-item" data-settings-target="models" data-i18n="nav.models">Models</button>
             <button type="button" class="settings-nav-item" data-settings-target="usage" data-i18n="nav.usage">Usage</button>
             <button type="button" class="settings-nav-item" data-settings-target="status" data-i18n="nav.status">Service status</button>
             <button type="button" class="settings-nav-item" data-settings-target="account" data-i18n="nav.account">Account</button>
@@ -442,11 +463,8 @@
                 <h3 data-i18n="settings.language">Language</h3>
                 <p data-i18n="settings.languageDesc">Choose the language for the interface. Auto Detect falls back to English.</p>
               </div>
-              <select class="settings-select" id="settings-language" aria-label="Language">
+              <select class="settings-select settings-language-select" id="settings-language" aria-label="Language" data-i18n-aria-label="settings.language">
                 <option value="auto">Auto Detect</option>
-                <option value="en">English</option>
-                <option value="ro">Romanian</option>
-                <option value="hi">Hindi</option>
               </select>
             </div>
           </section>
@@ -475,16 +493,97 @@
             </div>
           </section>
 
+          <section class="settings-page-section" data-settings-section="models" hidden>
+            <h3 class="settings-section-title" data-i18n="models.title">AI models</h3>
+            <p class="settings-section-copy" data-i18n="models.desc">Choose which provider and model runs each job. Providers without a server API key are marked unavailable.</p>
+            <div class="settings-model-grid">
+              <article class="settings-model-card" data-model-job="chat">
+                <div class="settings-model-card-head">
+                  <span class="settings-model-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/><path d="M8 9h8M8 13h5"/></svg>
+                  </span>
+                  <div>
+                    <h4 data-i18n="models.chat">Chat responses</h4>
+                    <p data-i18n="models.chatDesc">The model that writes replies in your conversations.</p>
+                  </div>
+                  <span class="settings-model-badge" data-model-badge aria-live="polite"></span>
+                </div>
+                <div class="settings-model-controls">
+                  <label class="settings-model-field">
+                    <span data-i18n="models.provider">Provider</span>
+                    <select data-model-provider></select>
+                  </label>
+                  <label class="settings-model-field">
+                    <span data-i18n="models.model">Model</span>
+                    <input type="text" data-model-input autocomplete="off" spellcheck="false" data-i18n-placeholder="models.modelPlaceholder" placeholder="Model ID">
+                  </label>
+                </div>
+                <p class="settings-model-current" data-model-current></p>
+              </article>
+
+              <article class="settings-model-card" data-model-job="title">
+                <div class="settings-model-card-head">
+                  <span class="settings-model-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M8 19h8"/></svg>
+                  </span>
+                  <div>
+                    <h4 data-i18n="models.titleJob">Chat titles</h4>
+                    <p data-i18n="models.titleJobDesc">The smaller job that names new conversations.</p>
+                  </div>
+                  <span class="settings-model-badge" data-model-badge aria-live="polite"></span>
+                </div>
+                <div class="settings-model-controls">
+                  <label class="settings-model-field">
+                    <span data-i18n="models.provider">Provider</span>
+                    <select data-model-provider></select>
+                  </label>
+                  <label class="settings-model-field">
+                    <span data-i18n="models.model">Model</span>
+                    <input type="text" data-model-input autocomplete="off" spellcheck="false" data-i18n-placeholder="models.modelPlaceholder" placeholder="Model ID">
+                  </label>
+                </div>
+                <p class="settings-model-current" data-model-current></p>
+              </article>
+            </div>
+            <div class="settings-model-actions">
+              <span class="settings-model-save-status" id="model-settings-status" aria-live="polite"></span>
+              <button class="btn btn-primary" id="model-settings-save" type="button" data-i18n="models.save">Save model settings</button>
+            </div>
+          </section>
+
           <section class="settings-page-section" data-settings-section="usage" hidden>
             <h3 class="settings-section-title" data-i18n="usage.title">Model usage</h3>
             <p class="settings-section-copy" data-i18n="usage.desc">Estimated token totals from your conversations.</p>
-            <div class="settings-usage-wrap">
-              <table class="settings-usage-table">
-                <thead><tr><th data-i18n="usage.model">Model</th><th data-i18n="usage.input">Input tokens</th><th data-i18n="usage.output">Output tokens</th><th data-i18n="usage.total">Total</th></tr></thead>
-                <tbody id="settings-usage-body">
-                  <tr><th>Initium Cloud</th><td>—</td><td>—</td><td>Loading…</td></tr>
-                </tbody>
-              </table>
+            <div class="settings-usage-stats" id="settings-usage-stats" aria-live="polite"></div>
+            <div class="settings-usage-charts">
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.last14Days">Tokens over the last 14 days</h4>
+                  <span class="settings-usage-legend">
+                    <span><i class="is-input" aria-hidden="true"></i><span data-i18n="usage.inputTokensShort">Input</span></span>
+                    <span><i class="is-output" aria-hidden="true"></i><span data-i18n="usage.outputTokensShort">Output</span></span>
+                  </span>
+                </div>
+                <div class="settings-usage-chart" id="usage-daily-chart"></div>
+              </article>
+              <article class="settings-usage-card">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.splitTitle">Input vs output</h4>
+                </div>
+                <div class="settings-usage-chart" id="usage-split-chart"></div>
+              </article>
+              <article class="settings-usage-card">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.byTaskTitle">Usage by task</h4>
+                </div>
+                <div class="settings-usage-chart" id="usage-task-chart"></div>
+              </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.byModelTitle">Usage by model</h4>
+                </div>
+                <div class="settings-usage-chart" id="usage-model-chart"></div>
+              </article>
             </div>
             <p class="settings-usage-updated" id="settings-usage-updated" aria-live="polite"></p>
           </section>
@@ -552,6 +651,28 @@
     </div>
   </div>
 
+  <div class="history-nav-overlay" id="history-nav-overlay" hidden>
+    <div class="history-nav-dialog" role="dialog" aria-modal="true" aria-labelledby="history-nav-title">
+      <div class="history-nav-head">
+        <div>
+          <p class="history-nav-kicker" data-i18n="historyNav.kicker">Your conversations</p>
+          <h2 id="history-nav-title" data-i18n="historyNav.title">Navigate chat history</h2>
+          <p class="history-nav-desc" data-i18n="historyNav.desc">Search your saved chats and jump straight to one.</p>
+        </div>
+        <button class="settings-modal-close" id="history-nav-close" type="button" aria-label="Close chat history" data-i18n-aria-label="historyNav.close" title="Close chat history" data-i18n-title="historyNav.close">
+          <svg viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <label class="history-nav-search-wrap" for="history-nav-search">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <input id="history-nav-search" type="search" autocomplete="off" placeholder="Search chats" data-i18n-placeholder="historyNav.search">
+      </label>
+      <div class="history-nav-list" id="history-nav-list" role="listbox" aria-label="Chat history"></div>
+      <p class="history-nav-empty" id="history-nav-empty" data-i18n="historyNav.empty" hidden>No chats found.</p>
+      <p class="history-nav-status" id="history-nav-status" aria-live="polite"></p>
+    </div>
+  </div>
+
   <!-- The details popup for one activity row. Every row in the activity menu
        is a real decision - an answer, a generated title, a highlight pass,
        follow-up suggestions or a retry - and clicking it opens this dialog
@@ -581,33 +702,52 @@
     <div class="profile-crop-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-crop-title">
       <div class="profile-crop-head">
         <div>
-          <h2 id="profile-crop-title">Adjust profile photo</h2>
-          <p>Drag to move the image. The circle shows what will be saved.</p>
+          <p class="profile-crop-kicker" data-i18n="settings.photoTitle">Profile photo</p>
+          <h2 id="profile-crop-title" data-i18n="settings.photoTitle">Profile photo</h2>
+          <p id="profile-crop-desc" data-i18n="settings.photoDesc">Preview your current photo or choose a new one to adjust before saving.</p>
         </div>
         <button class="settings-modal-close" id="profile-crop-close" type="button" aria-label="Discard photo adjustment">
           <svg viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
       </div>
+      <input id="profile-image-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
       <div class="profile-crop-canvas-wrap" id="profile-crop-drag-area">
         <canvas id="profile-crop-canvas" width="512" height="512" aria-label="Circular profile photo preview"></canvas>
+        <button class="profile-crop-empty" id="profile-crop-empty" type="button">
+          <span class="profile-crop-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.7h4a1.5 1.5 0 0 1 1.2.7L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
+          </span>
+          <strong data-i18n="settings.noPhoto">No photo yet</strong>
+          <span data-i18n="settings.choosePhoto">Choose a new photo</span>
+        </button>
+        <button class="profile-crop-upload-badge" id="profile-crop-upload" type="button" aria-label="Upload a new photo" title="Upload a new photo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg>
+        </button>
       </div>
+      <p class="profile-crop-hint" id="profile-crop-hint" data-i18n="identity.cropDesc">Drag to move the image. The circle shows what will be saved.</p>
       <div class="profile-crop-controls">
-        <label for="profile-crop-zoom">Zoom</label>
+        <label for="profile-crop-zoom" data-i18n="identity.zoom">Zoom</label>
         <input id="profile-crop-zoom" type="range" min="1" max="3" step="0.01" value="1">
         <div class="profile-crop-rotate">
-          <button class="btn btn-outline" id="profile-crop-rotate-left" type="button" aria-label="Rotate left">↶</button>
-          <button class="btn btn-outline" id="profile-crop-rotate-right" type="button" aria-label="Rotate right">↷</button>
+          <button class="btn btn-outline" id="profile-crop-rotate-left" type="button" aria-label="Rotate left" data-i18n-aria-label="identity.rotateLeft" title="Rotate left" data-i18n-title="identity.rotateLeft">↶</button>
+          <button class="btn btn-outline" id="profile-crop-rotate-right" type="button" aria-label="Rotate right" data-i18n-aria-label="identity.rotateRight" title="Rotate right" data-i18n-title="identity.rotateRight">↷</button>
         </div>
       </div>
+      <p class="profile-crop-status" id="profile-crop-status" aria-live="polite"></p>
       <div class="profile-crop-actions">
-        <button class="btn btn-outline" id="profile-crop-discard" type="button">Discard</button>
-        <button class="btn btn-primary" id="profile-crop-save" type="button">Save photo</button>
+        <button class="btn btn-outline" id="profile-crop-choose" type="button" data-i18n="settings.choosePhoto">Choose a new photo</button>
+        <span class="profile-crop-actions-spacer"></span>
+        <button class="btn btn-outline" id="profile-crop-discard" type="button" data-i18n="identity.discard">Discard</button>
+        <button class="btn btn-primary" id="profile-crop-save" type="button" data-i18n="identity.savePhoto" disabled>Save photo</button>
       </div>
     </div>
   </div>
 
   <script src="/scripts/syntax-highlight.js"></script>
   <script src="/scripts/orbit-mark.js?v=20261128-14"></script>
-  <script src="/scripts/chat-app.js?v=20261130-2"></script>
+  <script src="/scripts/languages.js?v=20261204-1"></script>
+  <script src="/scripts/languages-extra.js?v=20261204-2"></script>
+  <script src="/scripts/usage-charts.js?v=20261204-1"></script>
+  <script src="/scripts/chat-app.js?v=20261204-1"></script>
 </body>
 </html>

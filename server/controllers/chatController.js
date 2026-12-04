@@ -1,10 +1,12 @@
 const crypto = require('crypto');
-const { createChatCompletion, getCloudModelStatus } = require('../services/model');
+const { createChatCompletion } = require('../services/model');
+const modelSettings = require('../services/modelSettings');
 const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
 const { TOOL_DEFINITIONS, runTool, isTerminalTool } = require('../services/tools');
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
 const usageService = require('../services/usageService');
+const db = require('../db/client');
 
 const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
   'When you need information only the user can provide before you can proceed (missing details, a choice between options, clarification), call the ask_question tool instead of listing questions as plain text. ' +
@@ -76,20 +78,30 @@ function outcome(value, status, usage, startedAt, details) {
   };
 }
 
-async function generateTitle(userMessage, assistantReply, onUsage, conversationId) {
+async function generateTitle(userMessage, assistantReply, onUsage, conversationId, modelOptions = {}) {
   const startedAt = new Date();
   const meter = createUsageMeter(onUsage);
   const source = { user: userMessage, assistant: assistantReply };
+  if (modelOptions.configured === false) {
+    // The activity row explains the failure without repeating server config
+    // details (such as an environment variable name) in the browser.
+    return outcome(null, 'failed', meter.usage, startedAt, {
+      source,
+      error: "The title model isn't configured on this server right now.",
+    });
+  }
   try {
     const reply = await createChatCompletion({
+      provider: modelOptions.provider,
+      model: modelOptions.modelId,
       messages: [
         { role: 'system', content: TITLE_SYSTEM_PROMPT },
         { role: 'user', content: `User: ${userMessage}\nAssistant: ${assistantReply}` },
       ],
       sessionId: conversationId ? `title:${conversationId}` : undefined,
       onUsage: meter.onUsage,
-      // Titles run on the same Go-plan model as answers. Leave room for the
-      // model's internal reasoning pass plus the short title itself.
+      // Leave room for the model's internal reasoning pass plus the short
+      // title itself.
       maxTokens: 500,
     });
     const title = reply.content ? reply.content.trim() : null;
@@ -101,7 +113,10 @@ async function generateTitle(userMessage, assistantReply, onUsage, conversationI
     });
   } catch (error) {
     console.error('Title generation failed:', error.message);
-    return outcome(null, 'failed', meter.usage, startedAt, { source, error: error.message });
+    const safeError = error && error.code === 'MODEL_UNAVAILABLE'
+      ? "The title model isn't configured on this server right now."
+      : 'Title generation failed. Please try again later.';
+    return outcome(null, 'failed', meter.usage, startedAt, { source, error: safeError });
   }
 }
 
@@ -134,15 +149,21 @@ async function saveActivity(userId, conversationId, record) {
 }
 
 async function sendMessage(req, res, next) {
-  // Check the optional cloud integration before doing any work: an
-  // unconfigured model is a known, stable state, so the request can answer
+  // Resolve the account's saved model choice before doing any work. An
+  // unconfigured provider is a known, stable state, so the request can answer
   // immediately with a clean 503 — no conversation, no saved messages, no
   // partially flushed stream that only reports the problem as an event.
   // Runtime failures (provider unreachable mid-flight) still go through the
   // normal stream error handling below.
-  const modelStatus = getCloudModelStatus();
-  if (!modelStatus.available) {
-    console.error('Cloud chat is unavailable:', modelStatus.reason);
+  let chatModel;
+  try {
+    const settings = await modelSettings.resolveUserModelSettings(req.user.id);
+    chatModel = settings.jobs.chat;
+  } catch (error) {
+    return next(error);
+  }
+  if (!chatModel.configured) {
+    console.error('Cloud chat is unavailable:', chatModel.reason);
     return res.status(503).json({
       error: "The cloud assistant isn't configured on this server right now.",
       conversationId: null,
@@ -175,6 +196,10 @@ async function sendMessage(req, res, next) {
   const answerUsage = { inputTokens: 0, outputTokens: 0 };
   const answerContext = { messages: 0, omitted: 0, maxTokens: MAX_CONTEXT_TOKENS };
   let answerMessageId = null;
+  // Usage is keyed by provider and effective model so the account page can
+  // show exactly which model spent the tokens. Existing `cloud` rows keep
+  // working as legacy entries.
+  const answerUsageKey = `${chatModel.provider}:${chatModel.modelId}`;
 
   function addCloudUsage(usage) {
     cloudInputTokens += Math.max(0, Number(usage && usage.inputTokens) || 0);
@@ -211,7 +236,7 @@ async function sendMessage(req, res, next) {
     if (usageSaved || (!cloudInputTokens && !cloudOutputTokens)) return;
     usageSaved = true;
     try {
-      await usageService.addUsage(req.user.id, 'cloud', cloudInputTokens, cloudOutputTokens);
+      await usageService.addUsage(req.user.id, answerUsageKey, cloudInputTokens, cloudOutputTokens);
     } catch (error) {
       console.error('Failed to save Cloud token usage:', error.message);
     }
@@ -394,6 +419,8 @@ async function sendMessage(req, res, next) {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       sendEvent({ type: 'thinking', phase: round + 1, label: 'Existing' });
       const reply = await createChatCompletion({
+        provider: chatModel.provider,
+        model: chatModel.modelId,
         messages: modelMessages,
         tools: forceFinalAnswer ? undefined : TOOL_DEFINITIONS,
         sessionId: activeConversationId,
@@ -486,6 +513,8 @@ async function sendMessage(req, res, next) {
     }
 
     const finalReply = await createChatCompletion({
+      provider: chatModel.provider,
+      model: chatModel.modelId,
       messages: modelMessages,
       tools: undefined,
       sessionId: activeConversationId,
@@ -586,15 +615,18 @@ async function sendMessage(req, res, next) {
 }
 
 // The only post-answer job left is the chat title (for a brand-new chat). It
-// uses the same OpenCode Go plan and model as answers now, so titles never
-// depend on the separate OpenRouter free quota. Highlights and follow-ups are
-// already part of the answer, so this stream announces a single job and the
-// browser's pill still finishes it the moment the title lands.
+// uses the title job's provider and model from Settings (OpenCode Go by
+// default), so answers and titles can be assigned to different providers.
+// Highlights and follow-ups are already part of the answer, so this stream
+// announces a single job and the browser's pill still finishes it the moment
+// the title lands.
 async function enhanceReply(req, res, next) {
   const { conversationId, assistantMessageId, message, generateTitle: shouldGenerateTitle } = req.body || {};
   if (!conversationId || !assistantMessageId || typeof message !== 'string' || !message.trim()) {
     return res.status(400).json({ error: 'conversationId, assistantMessageId, and message are required.' });
   }
+
+  let titleModel = null;
 
   function sendEvent(event) {
     if (res.writableEnded) return;
@@ -603,8 +635,10 @@ async function enhanceReply(req, res, next) {
   }
 
   function recordEnhancementUsage(usage) {
-    return usageService.addUsage(req.user.id, 'cloud', usage.inputTokens, usage.outputTokens)
-      .catch((error) => console.error('Failed to save Cloud token usage:', error.message));
+    if (!titleModel) return Promise.resolve();
+    const modelKey = `${titleModel.provider}:${titleModel.modelId}`;
+    return usageService.addUsage(req.user.id, modelKey, usage.inputTokens, usage.outputTokens)
+      .catch((error) => console.error('Failed to save title token usage:', error.message));
   }
 
   try {
@@ -620,7 +654,16 @@ async function enhanceReply(req, res, next) {
 
     const jobs = [];
     if (canGenerateTitle && shouldGenerateTitle) {
-      jobs.push({ kind: 'title', run: () => generateTitle(message.trim(), replyText, recordEnhancementUsage, conversationId) });
+      const settings = await modelSettings.resolveUserModelSettings(req.user.id);
+      titleModel = settings.jobs.title;
+      jobs.push({
+        kind: 'title',
+        run: () => generateTitle(message.trim(), replyText, recordEnhancementUsage, conversationId, {
+          provider: titleModel.provider,
+          modelId: titleModel.modelId,
+          configured: titleModel.configured,
+        }),
+      });
     }
 
     res.statusCode = 200;
@@ -756,6 +799,67 @@ async function getUsage(req, res, next) {
   }
 }
 
+async function getModelSettings(req, res, next) {
+  try {
+    res.json(await modelSettings.resolveUserModelSettings(req.user.id));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function updateModelSettings(req, res, next) {
+  try {
+    const resolved = await modelSettings.updateUserModelSettings(req.user.id, req.body);
+    res.json(resolved);
+  } catch (error) {
+    if (error && error.status === 400) {
+      return res.status(400).json({ error: error.message });
+    }
+    next(error);
+  }
+}
+
+async function getStats(req, res, next) {
+  try {
+    const userId = req.user.id;
+    const userResult = await db.execute({
+      sql: 'SELECT username, account_type, created_at FROM users WHERE id = ?',
+      args: [userId],
+    });
+    const user = userResult.rows[0] || {};
+
+    const countsResult = await db.execute({
+      sql: `SELECT
+              (SELECT COUNT(*) FROM conversations WHERE user_id = ?) AS conversation_count,
+              (SELECT COUNT(*) FROM messages m
+                 JOIN conversations c ON c.id = m.conversation_id
+                WHERE c.user_id = ?) AS message_count,
+              (SELECT COUNT(*) FROM activity a
+                 JOIN conversations c ON c.id = a.conversation_id
+                WHERE c.user_id = ?) AS activity_count,
+              (SELECT COALESCE(SUM(operations), 0) FROM conversations WHERE user_id = ?) AS operation_count`,
+      args: [userId, userId, userId, userId],
+    });
+    const counts = countsResult.rows[0] || {};
+    const usage = await usageService.getUsageStats(userId);
+
+    res.json({
+      account: {
+        username: user.username || req.user.username,
+        accountType: user.account_type || req.user.accountType || 'Standard basic',
+        memberSince: user.created_at || null,
+        conversationCount: Math.max(0, Number(counts.conversation_count) || 0),
+        messageCount: Math.max(0, Number(counts.message_count) || 0),
+        activityCount: Math.max(0, Number(counts.activity_count) || 0),
+        operationCount: Math.max(0, Number(counts.operation_count) || 0),
+      },
+      usage,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getConversation(req, res, next) {
   try {
     const limit = req.query.limit ? Math.min(200, Math.max(1, Number(req.query.limit) || 0)) : null;
@@ -825,6 +929,9 @@ module.exports = {
   enhanceReply,
   updateOperations,
   getUsage,
+  getModelSettings,
+  updateModelSettings,
+  getStats,
   listConversations,
   getConversation,
   deleteConversation,
