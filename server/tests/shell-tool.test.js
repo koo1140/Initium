@@ -55,7 +55,7 @@ test('runShellCommand rejects a working directory outside the workspace', async 
   }
 });
 
-test('runShellCommand caps captured output', async () => {
+test('runShellCommand returns ordinary command output in full', async () => {
   process.env.INITIUM_SHELL_ENABLED = 'true';
   try {
     const result = await runShellCommand({
@@ -63,8 +63,23 @@ test('runShellCommand caps captured output', async () => {
       timeout_ms: 10000,
     });
     assert.equal(result.exitCode, 0);
+    assert.equal(result.truncated, false);
+    assert.equal(result.stdout.length, 10000);
+  } finally {
+    delete process.env.INITIUM_SHELL_ENABLED;
+  }
+});
+
+test('runShellCommand caps very large captured output', async () => {
+  process.env.INITIUM_SHELL_ENABLED = 'true';
+  try {
+    const result = await runShellCommand({
+      command: 'node -e "console.log(\'x\'.repeat(120000))"',
+      timeout_ms: 10000,
+    });
+    assert.equal(result.exitCode, 0);
     assert.equal(result.truncated, true);
-    assert.ok(result.stdout.length <= 6000);
+    assert.ok(result.stdout.length <= 100000);
   } finally {
     delete process.env.INITIUM_SHELL_ENABLED;
   }

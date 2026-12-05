@@ -813,7 +813,7 @@
       function paintOpsLabel() {
         if (!activityToggle) return;
         var busy = opsActive.length > 0;
-        var hasChat = Boolean(currentConversationId);
+        var hasChat = contextMeterHasChat();
         var nothing = !busy && !hasChat;
         setHidden(activityToggle, nothing);
         if (nothing && opsMenuOpen) setOpsMenuOpen(false);
@@ -1000,6 +1000,87 @@
         return isFinite(fromConversation) && fromConversation > 0 ? fromConversation : 100000;
       }
 
+      // The turn that is running right now. The meter's base reading is the
+      // newest finished answer, so without this it would sit perfectly still
+      // while the tool trace under the last message grew, and only jump once
+      // the reply landed. These live numbers are estimates, made with the
+      // same one-token-per-four-characters rule the server uses: the tool
+      // payloads as each step finishes, and the text still streaming into
+      // the bubble.
+      var liveContext = null;
+      var liveContextFrame = null;
+
+      // The reading belongs to one view: a stream that outlives its chat (the
+      // user moved on while it was still running) must not keep feeding - or
+      // clear - the meter of the chat that is on screen now. The prompt that
+      // opened the turn is part of it too: it is context before any tool has
+      // run, so the meter moves the moment a message is sent.
+      function beginLiveContext(message) {
+        liveContext = {
+          generation: viewGeneration,
+          input: contextEstimateTokens(message),
+          tool: 0,
+          output: 0,
+          outputChars: 0,
+          counted: {},
+        };
+        scheduleLiveContextPaint();
+      }
+
+      function clearLiveContext(generation) {
+        if (!liveContext) return;
+        if (generation != null && liveContext.generation !== generation) return;
+        liveContext = null;
+        scheduleLiveContextPaint();
+      }
+
+      // A tool step just finished: its call and its result both end up in the
+      // next prompt, so they are context the moment the trace row is closed.
+      // The key guards against a replayed tool_done (a reconnect resends the
+      // turn) counting the same call twice.
+      function addLiveContextTool(call, key) {
+        if (!liveContext || !call) return;
+        if (key) {
+          if (liveContext.counted[key]) return;
+          liveContext.counted[key] = true;
+        }
+        liveContext.tool += contextEstimateTokens({ args: call.args, result: call.result });
+        scheduleLiveContextPaint();
+      }
+
+      // Streaming text is context too, one token per four characters of it.
+      function addLiveContextOutput(piece) {
+        if (!liveContext || piece == null || piece === '') return;
+        liveContext.outputChars += String(piece).length;
+        liveContext.output = Math.ceil(liveContext.outputChars / 4);
+        scheduleLiveContextPaint();
+      }
+
+      // Some streams send the answer so far instead of the new piece.
+      function setLiveContextOutputText(text) {
+        if (!liveContext || text == null) return;
+        liveContext.outputChars = String(text).length;
+        liveContext.output = Math.ceil(liveContext.outputChars / 4);
+        scheduleLiveContextPaint();
+      }
+
+      // Tokens arrive in bursts, so the meter is repainted at most once per
+      // frame - the same budget the streamed markdown render gets.
+      function scheduleLiveContextPaint() {
+        if (liveContextFrame !== null) return;
+        liveContextFrame = requestAnimationFrame(function () {
+          liveContextFrame = null;
+          paintContextUsage();
+        });
+      }
+
+      // A brand-new chat has no id until the server answers, but a turn is
+      // already running and its trace is already growing: the meter is worth
+      // showing exactly then, so the pill is not hidden until the first reply.
+      function contextMeterHasChat() {
+        return Boolean(currentConversationId) || Boolean(liveContext);
+      }
+
       function contextUsage() {
         var history = opsHistoryFor(currentConversationId);
         var answer = null;
@@ -1035,6 +1116,13 @@
         // inside inputTotal. Pulling them out keeps the stacked bar honest.
         var tool = answer ? Math.min(inputTotal, contextToolTokens(answer)) : 0;
         var input = Math.max(0, inputTotal - tool);
+        // While a turn runs, the trace and the streaming reply are context the
+        // newest answer row cannot know about yet.
+        if (liveContext) {
+          input += liveContext.input;
+          tool += liveContext.tool;
+          output += liveContext.output;
+        }
         var titleTokens = answer && title
           ? Math.max(0, Number(title.inputTokens) || 0) + Math.max(0, Number(title.outputTokens) || 0)
           : 0;
@@ -1064,7 +1152,7 @@
       }
 
       function paintContextUsage() {
-        var hasChat = Boolean(currentConversationId);
+        var hasChat = contextMeterHasChat();
         setHidden(activityContext, !hasChat);
         if (!hasChat) return;
 
@@ -1844,6 +1932,9 @@
       // without the fade, because the work it stood for no longer belongs
       // on this screen. The totals counted so far stay where they are.
       function opsDropAll() {
+        // The live reading belongs to the turn on this screen; the meter is
+        // repainted without it as soon as the view moves on.
+        clearLiveContext();
         if (!opsActive.length) {
           // Even with no running jobs the pill has to learn that the chat
           // went away (new chat / switched view), so repaint unconditionally.
@@ -3531,6 +3622,68 @@
           }
           container.appendChild(box);
         },
+        list_files: function (container, call) {
+          var result = call.result || {};
+          var entries = Array.isArray(result.entries) ? result.entries : [];
+          var box = document.createElement('div');
+          box.className = 'tool-terminal';
+          if (entries.length) {
+            var pre = document.createElement('pre');
+            pre.className = 'tool-terminal-output';
+            pre.textContent = entries.map(function (entry) {
+              return entry.path + (entry.bytes != null ? '  (' + entry.bytes + ' bytes)' : '');
+            }).join('\n');
+            box.appendChild(pre);
+          } else {
+            var empty = document.createElement('p');
+            empty.className = 'tool-details-meta';
+            empty.textContent = result.error || 'No files.';
+            box.appendChild(empty);
+          }
+          if (result.truncated) {
+            var note = document.createElement('div');
+            note.className = 'tool-details-meta';
+            note.textContent = 'Listing truncated';
+            box.appendChild(note);
+          }
+          container.appendChild(box);
+        },
+        read_file: function (container, call) {
+          var result = call.result || {};
+          var box = document.createElement('div');
+          box.className = 'tool-terminal';
+          var heading = document.createElement('div');
+          heading.className = 'tool-terminal-command';
+          var pathText = document.createElement('code');
+          pathText.textContent = result.path || (call.args && call.args.path) || 'file';
+          heading.appendChild(pathText);
+          box.appendChild(heading);
+          var pre = document.createElement('pre');
+          pre.className = 'tool-terminal-output';
+          pre.textContent = result.error || result.content || '';
+          box.appendChild(pre);
+          if (result.truncated) {
+            var note = document.createElement('div');
+            note.className = 'tool-details-meta';
+            note.textContent = result.note || 'File truncated';
+            box.appendChild(note);
+          }
+          container.appendChild(box);
+        },
+        write_file: function (container, call) {
+          var result = call.result || {};
+          var p = document.createElement('p');
+          p.className = 'tool-details-prose' + (result.error ? ' tool-terminal-error' : '');
+          p.textContent = result.error || ((result.created ? 'Created ' : 'Updated ') + (result.path || 'file') + ' (' + (result.bytes || 0) + ' bytes)');
+          container.appendChild(p);
+        },
+        edit_file: function (container, call) {
+          var result = call.result || {};
+          var p = document.createElement('p');
+          p.className = 'tool-details-prose' + (result.error ? ' tool-terminal-error' : '');
+          p.textContent = result.error || ('Edited ' + (result.path || 'file') + ' — ' + (result.replacements || 0) + ' replacement' + (result.replacements === 1 ? '' : 's'));
+          container.appendChild(p);
+        },
       };
 
       function buildToolDetails(container, call) {
@@ -3774,6 +3927,79 @@
 
       var conversationCache = {};
 
+      // A turn keeps running on the server when its chat is left. When the
+      // chat is reopened, these timers poll the server until the turn is done
+      // and then reload the transcript, so the reply shows up without a
+      // manual refresh.
+      var activeTurnTimers = {};
+
+      function clearActiveTurnWatches() {
+        Object.keys(activeTurnTimers).forEach(function (conversationId) {
+          clearTimeout(activeTurnTimers[conversationId]);
+          delete activeTurnTimers[conversationId];
+        });
+      }
+
+      function showResumeNotice(conversationId) {
+        if (!messages || messages.querySelector('[data-resume-notice]')) return;
+        var row = document.createElement('div');
+        row.className = 'bot-row';
+        row.setAttribute('data-resume-notice', conversationId);
+        var logo = document.createElement('span');
+        logo.className = 'bot-logo is-generating';
+        logo.setAttribute('aria-hidden', 'true');
+        logo.innerHTML = BOT_LOGO_SVG;
+        var content = document.createElement('div');
+        content.className = 'bot-content';
+        var bubble = document.createElement('div');
+        bubble.className = 'chat-bubble bot';
+        bubble.innerHTML = '<span class="thinking-indicator"><span class="thinking-phase">Still working...</span></span>';
+        content.appendChild(bubble);
+        row.appendChild(logo);
+        row.appendChild(content);
+        messages.appendChild(row);
+        chatWrap.scrollTop = chatWrap.scrollHeight;
+      }
+
+      function watchActiveTurn(conversationId, requestGeneration) {
+        if (!conversationId) return;
+        function check() {
+          if (requestGeneration !== viewGeneration || currentConversationId !== conversationId) return;
+          fetch('/api/chat/conversations/' + conversationId + '/active', { cache: 'no-store' })
+            .then(function (response) { return response.ok ? response.json() : null; })
+            .then(function (data) {
+              if (requestGeneration !== viewGeneration || currentConversationId !== conversationId) return;
+              if (data && data.active) {
+                showResumeNotice(conversationId);
+                activeTurnTimers[conversationId] = setTimeout(check, 2000);
+                return;
+              }
+              delete activeTurnTimers[conversationId];
+              // The turn finished while this chat was in the background. Its
+              // reply is saved now; drop the stale cache entry and reload.
+              if (!messages.querySelector('[data-resume-notice]')) return;
+              delete conversationCache[conversationId];
+              fetch('/api/chat/conversations/' + conversationId + '?limit=' + MESSAGE_PAGE_SIZE, { cache: 'no-store' })
+                .then(function (response) {
+                  if (!response.ok) throw new Error('not_found');
+                  return response.json();
+                })
+                .then(function (fresh) {
+                  if (requestGeneration !== viewGeneration) return;
+                  conversationCache[fresh.id] = fresh;
+                  renderConversation(fresh, conversationId, false);
+                })
+                .catch(function (error) { console.error(error); });
+            })
+            .catch(function () {
+              if (requestGeneration === viewGeneration && currentConversationId === conversationId) {
+                activeTurnTimers[conversationId] = setTimeout(check, 3000);
+              }
+            });
+        }
+        check();
+      }
+
       var MESSAGE_PAGE_SIZE = 40;
 
       function loadEarlierMessages(conversationId, before, button) {
@@ -3879,6 +4105,7 @@
         var pushState = !options || options.pushState !== false;
         var knownTitle = options && options.title;
         viewGeneration++;
+        clearActiveTurnWatches();
         currentConversationId = conversationId;
         refreshChatActionAvailability();
         var requestGeneration = viewGeneration;
@@ -3904,6 +4131,7 @@
         if (cached) {
           setChatLoading(false);
           renderConversation(cached, conversationId, false);
+          watchActiveTurn(conversationId, requestGeneration);
           return;
         }
 
@@ -3919,6 +4147,7 @@
             setChatLoading(false);
             conversationCache[data.id] = data;
             renderConversation(data, conversationId, false);
+            watchActiveTurn(conversationId, requestGeneration);
           })
           .catch(function (error) {
             if (requestGeneration !== viewGeneration) return;
@@ -4115,6 +4344,7 @@
         if (settingsOpen) closeSettings();
         var pushState = !options || options.pushState !== false;
         viewGeneration++;
+        clearActiveTurnWatches();
         // New chat is purely local — never show the loader here, and clear
         // any loader left behind by an in-flight conversation fetch.
         isResponding = false;
@@ -6109,7 +6339,11 @@
       var TOOL_LABELS = {
         get_time: 'Checking the time',
         ask_question: 'Asking a question',
-        run_command: 'Running a command'
+        run_command: 'Running a command',
+        list_files: 'Listing files',
+        read_file: 'Reading a file',
+        write_file: 'Writing a file',
+        edit_file: 'Editing a file'
       };
 
       function retryResponse(row) {
@@ -6391,6 +6625,8 @@
         hideFollowup();
         setSuggestions([]);
         var requestGeneration = viewGeneration;
+        // The trace and the reply of this turn are live context from here on.
+        beginLiveContext(sourceMessage);
         var wasNewConversation = !currentConversationId;
 
         var row = document.createElement('div');
@@ -6456,6 +6692,8 @@
         function closeAnswerOp(record) {
           if (!answerOpOpen) return;
           answerOpOpen = false;
+          // The turn is over: whatever it was estimating is settled now.
+          clearLiveContext(requestGeneration);
           opsEnd(answerOpId, record || answerActivityRecord);
         }
 
@@ -6526,7 +6764,25 @@
         }
 
         function handleEvent(event) {
-          if (requestGeneration !== viewGeneration) return;
+          if (requestGeneration !== viewGeneration) {
+            // The turn outlived the view that started it. Keep its
+            // conversation discoverable in the sidebar even though this
+            // transcript is no longer on screen; the reply is saved
+            // server-side and reloaded when the chat is reopened.
+            if (event.conversationId && (
+              event.type === 'reply'
+              || event.type === 'question'
+              || event.type === 'done'
+              || event.type === 'error'
+              || (event.type === 'thinking' && event.phase === 1)
+            )) {
+              // The cached copy predates this turn; force a fresh read when
+              // the chat is opened again.
+              if (event.type !== 'thinking') delete conversationCache[event.conversationId];
+              loadHistoryList(currentConversationId);
+            }
+            return;
+          }
           if (event.type === 'thinking') {
             setThinkingPhase(event.label || 'Existing');
             return;
@@ -6554,12 +6810,18 @@
             } else {
               finishToolStep(doneStep, event);
             }
+            addLiveContextTool(event, doneKey);
             if (followOutput) scrollPageBottom(false);
             return;
           }
           if (event.type === 'token') {
             replyReceived = true;
             streamedAnswer = event.content || streamedAnswer + (event.token || '');
+            if (event.delta != null || event.token != null) {
+              addLiveContextOutput(event.delta != null ? event.delta : event.token);
+            } else if (event.content) {
+              setLiveContextOutputText(event.content);
+            }
             stopThinking();
             scheduleStreamRender();
             return;
@@ -6576,6 +6838,10 @@
             if (event.activity) {
               answerActivityRecord = event.activity;
               opsRecordActivity(event.activity);
+              // The server's record carries the real token counts now, so the
+              // estimates gathered during the stream are dropped rather than
+              // added on top of them.
+              clearLiveContext(requestGeneration);
             }
             ensureSimplifiedLabels(event.generationTimes);
             if (event.assistantMessageId) {
@@ -6616,6 +6882,7 @@
             if (event.activity) {
               answerActivityRecord = event.activity;
               opsRecordActivity(event.activity);
+              clearLiveContext();
             }
             if (chatInputArea) chatInputArea.classList.remove('is-asking');
             if (event.assistantMessageId) {

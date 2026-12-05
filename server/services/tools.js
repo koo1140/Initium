@@ -3,6 +3,12 @@ const {
   isShellToolEnabled,
   runShellCommand,
 } = require('./shellTool');
+const {
+  FILE_TOOL_DEFINITIONS,
+  FILE_TOOL_NAMES,
+  isFileToolEnabled,
+  runFileTool,
+} = require('./fileTool');
 
 const TOOL_DEFINITIONS = [
   {
@@ -67,6 +73,12 @@ if (isShellToolEnabled()) {
   TOOL_DEFINITIONS.push(SHELL_TOOL_DEFINITION);
 }
 
+// The file tools are gated the same way. They are scoped to the project
+// workspace, but they still let anyone who can chat read and change code.
+if (isFileToolEnabled()) {
+  TOOL_DEFINITIONS.push(...FILE_TOOL_DEFINITIONS);
+}
+
 // Tools marked terminal end the tool loop immediately instead of feeding a
 // result back to the model: the "result" is a UI element the user has to act
 // on (e.g. answering a question), which can't resolve within one request.
@@ -86,6 +98,10 @@ const TOOL_EXECUTORS = {
     }
     return runShellCommand(args);
   },
+  list_files: async (args) => runFileTool('list_files', args),
+  read_file: async (args) => runFileTool('read_file', args),
+  write_file: async (args) => runFileTool('write_file', args),
+  edit_file: async (args) => runFileTool('edit_file', args),
   ask_question: async (args) => {
     const raw = Array.isArray(args.questions) ? args.questions : [args.questions];
     const questions = raw
@@ -117,7 +133,11 @@ function isTerminalTool(name) {
 }
 
 function availableToolNames() {
-  return Object.keys(TOOL_EXECUTORS).filter((name) => name !== 'run_command' || isShellToolEnabled());
+  return Object.keys(TOOL_EXECUTORS).filter((name) => {
+    if (name === 'run_command') return isShellToolEnabled();
+    if (FILE_TOOL_NAMES.has(name)) return isFileToolEnabled();
+    return true;
+  });
 }
 
 // Models sometimes wrap a valid name ("functions.get_time", "Get-Time",

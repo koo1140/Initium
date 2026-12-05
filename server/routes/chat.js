@@ -14,6 +14,7 @@ router.put('/model-settings', requireAuth, chatController.updateModelSettings);
 router.get('/stats', requireAuth, chatController.getStats);
 router.get('/storage', requireAuth, chatController.getStorage);
 router.get('/conversations', requireAuth, chatController.listConversations);
+router.get('/conversations/:id/active', requireAuth, chatController.getActiveTurn);
 router.get('/conversations/:id', requireAuth, chatController.getConversation);
 router.patch('/conversations/:id/title', requireAuth, chatController.updateConversationTitle);
 router.delete('/conversations', requireAuth, chatController.deleteAllConversations);

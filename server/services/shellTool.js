@@ -12,8 +12,14 @@ const MIN_TIMEOUT_MS = 100;
 const MAX_TIMEOUT_MS = 120000;
 const MAX_COMMAND_LENGTH = 4000;
 // Cap each stream separately so one flood of output cannot push the other
-// (usually the useful error text) out of the tool result.
-const MAX_STREAM_CHARS = 6000;
+// (usually the useful error text) out of the tool result. The default is high
+// enough for real command output; operators can lower or raise it with
+// INITIUM_SHELL_MAX_OUTPUT_CHARS.
+const DEFAULT_MAX_STREAM_CHARS = 100000;
+const MAX_STREAM_CHARS = (() => {
+  const configured = Math.floor(Number(process.env.INITIUM_SHELL_MAX_OUTPUT_CHARS));
+  return Number.isFinite(configured) && configured >= 1000 ? configured : DEFAULT_MAX_STREAM_CHARS;
+})();
 const IS_WINDOWS = process.platform === 'win32';
 const WINDOWS_SHELL_HINT = 'This server runs Windows cmd.exe. Linux commands such as ls, pwd, grep, head, cat and 2>/dev/null do not exist here. Use dir, cd, type, findstr, where, or powershell -NoProfile -Command "...".';
 const WINDOWS_MISSING_COMMAND = /is not recognized as an internal or external command|cannot find the path specified/i;
@@ -22,7 +28,7 @@ const SHELL_TOOL_DEFINITION = {
   type: 'function',
   function: {
     name: 'run_command',
-    description: 'Run a shell command on the server and return its output. Commands run non-interactively in the project workspace with a timeout; stdin is not connected, so do not use this for commands that prompt for input or for long-running servers. Use it to inspect files, run tests or builds, and operate on the project. Prefer read-only commands unless the user asked for a change.'
+    description: 'Run a shell command on the server and return its output. Commands run non-interactively in the project workspace with a timeout; stdin is not connected, so do not use this for commands that prompt for input or for long-running servers. Use it to inspect files, run tests or builds, and make the changes the user asked for. When a file tool can make the change, prefer it; the terminal is there for commands a file tool cannot run.'
       + (IS_WINDOWS ? ` ${WINDOWS_SHELL_HINT}` : ''),
     parameters: {
       type: 'object',

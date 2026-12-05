@@ -3,6 +3,8 @@ const { createChatCompletion } = require('../services/model');
 const modelSettings = require('../services/modelSettings');
 const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
 const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled, resolveToolName, parseToolArguments, normalizeToolArgs } = require('../services/tools');
+const { isFileToolEnabled } = require('../services/fileTool');
+const activeTurns = require('../services/activeTurns');
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
 const usageService = require('../services/usageService');
@@ -13,6 +15,9 @@ const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answe
   'When you need information only the user can provide before you can proceed (missing details, a choice between options, clarification), call the ask_question tool instead of listing questions as plain text. ' +
   'If you have more than one thing to ask, put every question in a single ask_question call as separate entries in the questions array — never ask one, wait, then call the tool again for the next one. ' +
   'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables. ' +
+  (isFileToolEnabled()
+    ? 'You have direct access to the project workspace through the list_files, read_file, write_file, and edit_file tools. When the user asks you to create, change, fix, refactor, or delete code or files, actually make the change with those tools instead of only describing it or saying you cannot edit files. Do not ask for permission before making a change the user already asked for: make it, verify it, and report what changed. Read an existing file before editing it, use edit_file for targeted changes and write_file for new files or full rewrites, and create a file with write_file when it does not exist. Verify the result with tests or a command when possible. '
+    : '') +
   (isShellToolEnabled()
     ? 'You can run commands in the project workspace with the run_command tool when the user asks you to inspect, test, build, or change the project. Use it instead of guessing about files or command output. Commands are non-interactive, so never start a long-running server or a command that waits for input. '
     : '') +
@@ -159,6 +164,17 @@ async function saveActivity(userId, conversationId, record) {
 }
 
 async function sendMessage(req, res, next) {
+  // A generation belongs to the conversation, not to the browser tab. If the
+  // client goes away (window closed, phone locked), stop writing events but
+  // let the turn finish and save its reply.
+  let clientGone = false;
+  res.on('close', () => {
+    if (!res.writableEnded) clientGone = true;
+  });
+  res.on('error', () => {
+    clientGone = true;
+  });
+
   // Resolve the account's saved model choice before doing any work. An
   // unconfigured provider is a known, stable state, so the request can answer
   // immediately with a clean 503 — no conversation, no saved messages, no
@@ -267,9 +283,24 @@ async function sendMessage(req, res, next) {
   }
 
   function sendEvent(event) {
-    if (res.writableEnded) return;
-    res.write(JSON.stringify(event) + '\n');
-    if (typeof res.flush === 'function') res.flush();
+    if (clientGone || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(JSON.stringify(event) + '\n');
+      if (typeof res.flush === 'function') res.flush();
+    } catch {
+      // The socket died between the check and the write. The model loop must
+      // keep going: the reply is still saved for the conversation.
+      clientGone = true;
+    }
+  }
+
+  function endResponse() {
+    if (clientGone || res.writableEnded) return;
+    try {
+      res.end();
+    } catch {
+      clientGone = true;
+    }
   }
 
   async function finishTurn(rawReplyText, toolCalls) {
@@ -314,7 +345,7 @@ async function sendMessage(req, res, next) {
       type: 'done',
       conversationId: activeConversationId,
     });
-    return res.end();
+    endResponse();
   }
 
   async function finishWithQuestion(questionCall, toolCalls) {
@@ -351,7 +382,7 @@ async function sendMessage(req, res, next) {
       activity,
     });
     sendEvent({ type: 'done', conversationId: activeConversationId });
-    return res.end();
+    endResponse();
   }
 
   try {
@@ -375,6 +406,10 @@ async function sendMessage(req, res, next) {
       if (isRetry) return res.status(400).json({ error: 'conversationId is required to retry a reply.' });
       activeConversationId = await conversations.createConversation(req.user.id, trimmedMessage);
     }
+
+    // Publish the turn before the first model call so a client that switches
+    // chats (or reloads) can tell that this conversation is still working.
+    activeTurns.begin(req.user.id, activeConversationId);
 
     // Retry works on the turn that is already in the database: the trailing
     // assistant message is removed, the user message that produced it is
@@ -438,7 +473,7 @@ async function sendMessage(req, res, next) {
           message: trimmedMessage,
         },
       }));
-      sendEvent({ type: 'activity', activity: retryActivity });
+      sendEvent({ type: 'activity', activity: retryActivity, conversationId: activeConversationId });
     }
 
     const toolCalls = [];
@@ -448,7 +483,7 @@ async function sendMessage(req, res, next) {
     let reportedActionCount = 0;
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      sendEvent({ type: 'thinking', phase: round + 1, label: 'Existing' });
+      sendEvent({ type: 'thinking', phase: round + 1, label: 'Existing', conversationId: activeConversationId });
       const reply = await createChatCompletion({
         provider: chatModel.provider,
         model: chatModel.modelId,
@@ -495,7 +530,7 @@ async function sendMessage(req, res, next) {
         if (seenCalls.has(callKey)) sawRepeat = true;
         seenCalls.add(callKey);
 
-        sendEvent({ type: 'tool_start', index, name, args, round: round + 1, invalid: Boolean(argsError) });
+        sendEvent({ type: 'tool_start', index, name, args, round: round + 1, invalid: Boolean(argsError), conversationId: activeConversationId });
         const toolStartedAt = Date.now();
         let result;
         if (argsError) {
@@ -515,7 +550,7 @@ async function sendMessage(req, res, next) {
         };
         toolCalls.push(toolCall);
         trace.push({ type: 'tool', call: toolCall });
-        sendEvent({ type: 'tool_done', index, round: round + 1, ...toolCall });
+        sendEvent({ type: 'tool_done', index, round: round + 1, ...toolCall, conversationId: activeConversationId });
 
         if (!argsError && isTerminalTool(name)) {
           return await finishWithQuestion(toolCall, toolCalls);
@@ -631,7 +666,8 @@ async function sendMessage(req, res, next) {
         assistantMessageId: errorAssistantMessageId,
         activity: errorActivity,
       });
-      return res.end();
+      endResponse();
+      return;
     }
     return res.status(statusCode).json({
       error: errorMessage,
@@ -639,6 +675,8 @@ async function sendMessage(req, res, next) {
       assistantMessageId: errorAssistantMessageId,
       activity: errorActivity,
     });
+  } finally {
+    if (activeConversationId) activeTurns.end(req.user.id, activeConversationId);
   }
 }
 
@@ -655,11 +693,31 @@ async function enhanceReply(req, res, next) {
   }
 
   let titleModel = null;
+  let clientGone = false;
+  res.on('close', () => {
+    if (!res.writableEnded) clientGone = true;
+  });
+  res.on('error', () => {
+    clientGone = true;
+  });
 
   function sendEvent(event) {
-    if (res.writableEnded) return;
-    res.write(JSON.stringify(event) + '\n');
-    if (typeof res.flush === 'function') res.flush();
+    if (clientGone || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(JSON.stringify(event) + '\n');
+      if (typeof res.flush === 'function') res.flush();
+    } catch {
+      clientGone = true;
+    }
+  }
+
+  function endResponse() {
+    if (clientGone || res.writableEnded) return;
+    try {
+      res.end();
+    } catch {
+      clientGone = true;
+    }
   }
 
   function recordEnhancementUsage(usage) {
@@ -773,11 +831,12 @@ async function enhanceReply(req, res, next) {
       type: 'enhance_done',
       title: title || undefined,
     });
-    return res.end();
+    endResponse();
   } catch (error) {
     if (res.headersSent) {
       sendEvent({ type: 'error', error: 'The reply could not be enhanced.' });
-      return res.end();
+      endResponse();
+      return;
     }
     next(error);
   }
@@ -907,6 +966,20 @@ async function getStorage(req, res, next) {
   }
 }
 
+async function getActiveTurn(req, res, next) {
+  try {
+    const owns = await conversations.ownsConversation(req.user.id, req.params.id);
+    if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
+    const turn = activeTurns.get(req.user.id, req.params.id);
+    res.json({
+      active: Boolean(turn),
+      startedAt: turn ? new Date(turn.startedAt).toISOString() : null,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getConversation(req, res, next) {
   try {
     const limit = req.query.limit ? Math.min(200, Math.max(1, Number(req.query.limit) || 0)) : null;
@@ -984,6 +1057,7 @@ module.exports = {
   getStats,
   getStorage,
   listConversations,
+  getActiveTurn,
   getConversation,
   deleteConversation,
   deleteAllConversations,

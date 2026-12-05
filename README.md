@@ -6,7 +6,11 @@ Answers and chat titles default to **DeepSeek V4.1 Flash 1017** through the Open
 
 Each chat keeps an activity log of the assistant's decisions: the answer (including the highlighted passages and follow-up prompts it chose), the generated title and retries. The header's activity pill lists them with timestamps; click a row to see the token counts and details.
 
-The assistant also has a terminal tool (`run_command`) that can run shell commands in the project workspace, with a timeout and capped output. It is enabled outside production by default and stays off in production unless `INITIUM_SHELL_ENABLED=true` is set. This is real command execution as the server user, available to anyone who can chat with the server — only enable it on a host you control.
+The assistant also has a terminal tool (`run_command`) that can run shell commands in the project workspace, with a timeout and capped output. It is enabled outside production by default and stays off in production unless `INITIUM_SHELL_ENABLED=true` is set. This is real command execution as the server user, available to anyone who can chat with the server — only enable it on a host you control. Output is capped at 100,000 characters per stream by default; set `INITIUM_SHELL_MAX_OUTPUT_CHARS` to change that.
+
+File tools (`list_files`, `read_file`, `write_file`, `edit_file`) let the assistant read and change project files directly, scoped to the workspace. They are enabled outside production by default and stay off in production unless `INITIUM_FILE_TOOLS_ENABLED=true` is set.
+
+A reply keeps generating on the server if the browser tab is closed or another chat is opened. When the chat is reopened, the transcript reloads with the finished reply; if the turn is still running, the chat shows that it is still working and refreshes when it finishes.
 
 ## Run
 
