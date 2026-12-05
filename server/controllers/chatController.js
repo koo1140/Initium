@@ -19,7 +19,13 @@ const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answe
   REPLY_SYNTAX_PROMPT;
 
 const MAX_MESSAGE_LENGTH = 4000;
-const MAX_TOOL_ROUNDS = 8;
+// Optional cap on tool-call rounds per turn. Unset (or 0) means no cap:
+// the loop already ends when the model stops calling tools, a repeat call
+// forces a final answer, or a terminal tool returns.
+const MAX_TOOL_ROUNDS = (() => {
+  const configured = Math.floor(Number(process.env.INITIUM_MAX_TOOL_ROUNDS));
+  return Number.isFinite(configured) && configured > 0 ? configured : Infinity;
+})();
 
 // Older turns are dropped from the model request once the conversation
 // grows past this budget. The reply and tool schemas need room too, so the
@@ -536,7 +542,7 @@ async function sendMessage(req, res, next) {
       model: chatModel.modelId,
       messages: [...modelMessages, {
         role: 'system',
-        content: 'The tool budget for this turn is used up. Answer the user now in plain text from the tool results above. Do not call any tools.',
+        content: 'You have reached the tool call limit for this turn. Answer the user now in plain text from the tool results above. Do not call any tools.',
       }],
       tools: undefined,
       sessionId: activeConversationId,
