@@ -212,6 +212,10 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
         tools,
         max_tokens: maxTokens,
         stream: true,
+        // Ask for the usage chunk at the end of the stream. Without this,
+        // OpenAI-compatible providers omit token counts in streaming mode
+        // and the app can only guess how full the context window is.
+        stream_options: { include_usage: true },
       }),
       signal: controller.signal,
     });
@@ -278,10 +282,22 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
     if (chunk.usage && typeof chunk.usage === 'object') {
       const inputTokens = Number(chunk.usage.prompt_tokens);
       const outputTokens = Number(chunk.usage.completion_tokens);
-      if (Number.isFinite(inputTokens) || Number.isFinite(outputTokens)) {
+      // Ignore an all-zero usage object: some gateways send one as a
+      // placeholder. Treating it as real would flatten the context meter to
+      // zero, so fall back to the estimate unless the provider reported
+      // something a completion actually consumed.
+      const reportedSomething = (Number.isFinite(inputTokens) && inputTokens > 0)
+        || (Number.isFinite(outputTokens) && outputTokens > 0);
+      if (reportedSomething) {
+        // Reasoning tokens are billed as output but are not sent back in the
+        // assistant message, so they are not part of the next prompt's
+        // context. Keep them separately so the meter can exclude them.
+        const reasoning = Number(chunk.usage.completion_tokens_details
+          && chunk.usage.completion_tokens_details.reasoning_tokens);
         reportedUsage = {
           inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
           outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+          reasoningTokens: Number.isFinite(reasoning) ? Math.max(0, reasoning) : 0,
           estimated: false,
         };
       }

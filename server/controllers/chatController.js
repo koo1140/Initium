@@ -246,23 +246,54 @@ async function sendMessage(req, res, next) {
   function addAnswerUsage(usage) {
     const inputTokens = Math.max(0, Number(usage && usage.inputTokens) || 0);
     const outputTokens = Math.max(0, Number(usage && usage.outputTokens) || 0);
-    // This call consumed the prompt sendLiveContext just described (a
-    // duplicate reading keeps that generation). The next round replaces it.
+    // Reasoning tokens are paid for but never returned to the model in the
+    // assistant message, so they are cost, not window contents.
+    const reasoningTokens = Math.max(0, Number(usage && usage.reasoningTokens) || 0);
+    const contextOutputTokens = Math.max(0, outputTokens - Math.min(outputTokens, reasoningTokens));
+    // This call's prompt is the window as it stands for this round: it
+    // already contains every earlier message and every tool result from the
+    // previous rounds. Keeping it is what makes the meter settle on the
+    // prompt size instead of the turn's cumulative cost.
+    promptReadingGeneration += 1;
+    // Tool payloads are carved out of the prompt total for the chart. The
+    // estimate only decides how to split a real total, so input + tool still
+    // equals what the API reported.
+    const toolTokens = Math.min(inputTokens, traceToolTokens());
+    lastPromptReading = {
+      inputTokens: Math.max(0, inputTokens - toolTokens),
+      toolTokens,
+      generation: promptReadingGeneration,
+    };
     lastRoundUsage = {
       inputTokens,
-      outputTokens,
+      outputTokens: contextOutputTokens,
       generation: promptReadingGeneration,
     };
     answerUsage.inputTokens += inputTokens;
     answerUsage.outputTokens += outputTokens;
     addCloudUsage(usage);
+
+    // Push the API-reported prompt for this round to the live context meter.
+    // It arrives as soon as the round ends, which is the earliest moment the
+    // provider has told us the real prompt size.
+    sendEvent({
+      type: 'context',
+      conversationId: activeConversationId,
+      context: {
+        inputTokens: lastPromptReading.inputTokens,
+        toolTokens: lastPromptReading.toolTokens,
+        outputTokens: contextOutputTokens,
+        maxTokens: MAX_CONTEXT_TOKENS,
+        real: !usage || !usage.estimated,
+      },
+    });
   }
 
   // Tool arguments and results are prompt material on the next round, so the
   // context chart shows them as their own slice. Storing the estimate with
   // the row keeps older and newer records comparable even though the details
-  // are bounded before they reach the browser. The live reading below uses
-  // the same count, so the meter does not jump when the row is saved.
+  // are bounded before they reach the browser. The window snapshot uses the
+  // same count, so the meter does not jump when the row is saved.
   function traceToolTokens() {
     return trace.reduce((total, entry) => (
       entry.type === 'tool' && entry.call
@@ -330,54 +361,9 @@ async function sendMessage(req, res, next) {
     }
   }
 
-  // The header meter's live reading. It is an absolute measurement of the
-  // prompt as it stands right now - the same text the next model call will
-  // send - rather than a delta the browser has to add to a finished answer,
-  // so the meter is already at its real value when a tool call ends and the
-  // next round starts. The tool payloads are reported on their own slice;
-  // the browser keeps counting the text still streaming into the bubble on
-  // top of this, because those characters are not in a prompt yet.
-  let lastLiveContext = '';
-  function sendLiveContext(messages, tools) {
-    const messageCount = Array.isArray(messages) ? messages.length : 0;
-    let promptTokens;
-    let toolTokens;
-    try {
-      promptTokens = usageService.estimateTokens({ messages, tools });
-      toolTokens = Math.min(promptTokens, traceToolTokens());
-    } catch (error) {
-      // A meter reading must not fail the turn. The browser keeps the last
-      // good reading, and the saved row simply has no window snapshot.
-      console.error('Failed to measure live context:', error.message);
-      return;
-    }
-    const inputTokens = Math.max(0, promptTokens - toolTokens);
-    // The end of a tool step and the start of the next round describe the
-    // same prompt, so the second reading would only repeat the first. The
-    // browser paints the same numbers either way; skipping the duplicate
-    // keeps one reading per actual change in the stream. The generation is
-    // left alone too, so the model call that follows still belongs to the
-    // reading the browser already has.
-    const signature = `${promptTokens}:${toolTokens}:${messageCount}`;
-    if (signature === lastLiveContext) return;
-    lastLiveContext = signature;
-    promptReadingGeneration += 1;
-    lastPromptReading = {
-      inputTokens,
-      toolTokens,
-      generation: promptReadingGeneration,
-    };
-    sendEvent({
-      type: 'context',
-      conversationId: activeConversationId,
-      context: {
-        inputTokens,
-        toolTokens,
-        maxTokens: MAX_CONTEXT_TOKENS,
-        messages: messageCount,
-      },
-    });
-  }
+  // Every context reading comes from the provider's usage report for the
+  // round that just finished (see addAnswerUsage). The prompt for a round is
+  // only known after the API responds, so there is no pre-call estimate here.
 
   function endResponse() {
     if (clientGone || res.writableEnded) return;
@@ -567,12 +553,19 @@ async function sendMessage(req, res, next) {
     let lastSimplifiedAt = turnStartedAt;
     let reportedActionCount = 0;
 
+    const injectSteeredMessages = () => {
+      const pending = activeTurns.drainMessages(req.user.id, activeConversationId);
+      for (const msg of pending) {
+        modelMessages.push({ role: 'user', content: msg.content });
+        trace.push({ type: 'steer', messageId: msg.id, content: msg.content });
+        sendEvent({ type: 'steer', messageId: msg.id, content: msg.content, conversationId: activeConversationId });
+      }
+      return pending.length;
+    };
+
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      injectSteeredMessages();
       sendEvent({ type: 'thinking', phase: round + 1, label: 'Existing', conversationId: activeConversationId });
-      // The prompt for this round is the meter's number from here on: it is
-      // already bigger than the last answer's, so the pill moves the moment
-      // the previous tool call closed rather than after the next reply.
-      sendLiveContext(modelMessages, forceFinalAnswer ? undefined : TOOL_DEFINITIONS);
       const reply = await createChatCompletion({
         provider: chatModel.provider,
         model: chatModel.modelId,
@@ -646,11 +639,6 @@ async function sendMessage(req, res, next) {
           tool_call_id: call.id,
           content: JSON.stringify(result),
         });
-        // The result is prompt material from this instant: report the prompt
-        // as it now stands, so the meter grows with each finished tool call.
-        // Terminal tools end the turn after this, but the reading still keeps
-        // the meter honest for the moment the question is on screen.
-        sendLiveContext(modelMessages, forceFinalAnswer ? undefined : TOOL_DEFINITIONS);
 
         if (!argsError && isTerminalTool(name)) {
           return await finishWithQuestion(toolCall, toolCalls);
@@ -666,14 +654,13 @@ async function sendMessage(req, res, next) {
       }
     }
 
+    // Pull in any messages the user sent while the tool rounds were running
+    // so the final answer can account for them too.
+    injectSteeredMessages();
     const finalMessages = [...modelMessages, {
       role: 'system',
       content: 'You have reached the tool call limit for this turn. Answer the user now in plain text from the tool results above. Do not call any tools.',
     }];
-    // This call sits outside the round loop. Without a reading here the meter
-    // would keep the previous prompt — tools still included, this instruction
-    // missing — while the model answers from a different one.
-    sendLiveContext(finalMessages, undefined);
     const finalReply = await createChatCompletion({
       provider: chatModel.provider,
       model: chatModel.modelId,
@@ -1079,6 +1066,42 @@ async function getActiveTurn(req, res, next) {
   }
 }
 
+// Steer a running turn: save the user's message and queue it so the active
+// tool loop injects it into the model context before the next round.
+async function steerMessage(req, res, next) {
+  try {
+    const { conversationId, message } = req.body || {};
+    if (!conversationId) return res.status(400).json({ error: 'conversationId is required.' });
+    const validationError = validateMessage(message);
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const owns = await conversations.ownsConversation(req.user.id, conversationId);
+    if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
+
+    const turn = activeTurns.get(req.user.id, conversationId);
+    if (!turn) {
+      return res.status(409).json({ error: 'No active turn to steer.', active: false });
+    }
+
+    const trimmedMessage = message.trim();
+    const userMessageId = await conversations.saveMessage(conversationId, 'user', trimmedMessage, null);
+    await conversations.touchConversation(conversationId);
+
+    const queued = activeTurns.pushMessage(req.user.id, conversationId, {
+      id: userMessageId,
+      content: trimmedMessage,
+    });
+    if (!queued) {
+      // Turn ended between the check and the push: tell the client to send normally.
+      return res.status(409).json({ error: 'No active turn to steer.', active: false });
+    }
+
+    res.json({ ok: true, conversationId, messageId: userMessageId, active: true });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getConversation(req, res, next) {
   try {
     const limit = req.query.limit ? Math.min(200, Math.max(1, Number(req.query.limit) || 0)) : null;
@@ -1148,6 +1171,7 @@ async function deleteAllConversations(req, res, next) {
 
 module.exports = {
   sendMessage,
+  steerMessage,
   enhanceReply,
   updateOperations,
   getUsage,

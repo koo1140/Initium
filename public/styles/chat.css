@@ -2344,6 +2344,76 @@
     white-space: nowrap;
   }
 
+  /* Delivery state for a message the user sent while the assistant was
+     still working. It sits below the bubble, outside the hover-only meta
+     row, so the "queued" vs "in context" distinction stays visible. */
+  .msg-steer-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    margin-top: 4px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    text-align: right;
+    color: var(--fg-muted);
+  }
+
+  .msg-steer-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: 0 0 auto;
+    opacity: 0.65;
+  }
+
+  .msg-steer-status[data-state="pending"]::before,
+  .msg-steer-status[data-state="queued"]::before,
+  .msg-steer-status[data-state="sending"]::before {
+    animation: steer-status-pulse 1.15s ease-in-out infinite;
+  }
+
+  .msg-steer-status[data-state="in-context"] {
+    color: var(--accent);
+  }
+
+  .msg-steer-status[data-state="in-context"]::before {
+    content: "✓";
+    width: auto;
+    height: auto;
+    background: none;
+    opacity: 1;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .msg-steer-status[data-state="failed"] {
+    color: var(--chat-danger);
+  }
+
+  .msg-steer-status[data-state="failed"]::before {
+    content: "!";
+    width: auto;
+    height: auto;
+    background: none;
+    opacity: 1;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  @keyframes steer-status-pulse {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .msg-steer-status[data-state="pending"]::before,
+    .msg-steer-status[data-state="queued"]::before,
+    .msg-steer-status[data-state="sending"]::before { animation: none; }
+  }
+
   /* Time and the message actions sit directly under the message. Copy and
      retry are plain inline buttons - there is no options menu to open. */
   .meta-btn {
@@ -2800,6 +2870,31 @@
     font-size: 12px;
     font-weight: 600;
     line-height: 1;
+  }
+
+  /* A finished call that returned an error is still finished, but it must
+     not wear the success check. The dot becomes a warning mark and the
+     summary label follows the danger colour. */
+  .tool-step.is-failed .tool-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    background: transparent;
+    opacity: 1;
+  }
+
+  .tool-step.is-failed .tool-dot::after {
+    content: "!";
+    color: var(--chat-danger);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .tool-step.is-failed .tool-label {
+    color: var(--chat-danger);
   }
 
   .tool-step:not([open]) {
@@ -6104,8 +6199,10 @@
     .profile-crop-actions-spacer { display: none; }
   }
 
+  /* Keep the composer visible during a tool/ask turn so the user can steer
+     the agent mid-run. The question dock renders above the form instead. */
   .chat-input-area.is-asking .chat-form,
-  .chat-input-area:has(.question-dock.is-active) .chat-form { display: none; }
+  .chat-input-area:has(.question-dock.is-active) .chat-form { display: flex; }
 
   .tool-details-fields { display: block; overflow-x: auto; border: 1px solid var(--nav-border); border-radius: 10px; }
   .tool-details-table { width: 100%; min-width: 320px; border-collapse: collapse; font-size: 12px; }

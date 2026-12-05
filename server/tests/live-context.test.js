@@ -22,6 +22,15 @@ function sseResponse(lines) {
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
 
+// The usage chunk the provider sends when stream_options.include_usage is on.
+function usageChunk(promptTokens, completionTokens, reasoningTokens) {
+  const usage = { prompt_tokens: promptTokens, completion_tokens: completionTokens };
+  if (reasoningTokens) {
+    usage.completion_tokens_details = { reasoning_tokens: reasoningTokens };
+  }
+  return JSON.stringify({ choices: [], usage });
+}
+
 // Reads the newline-delimited event stream the chat endpoint writes.
 async function readEvents(response) {
   const text = await response.text();
@@ -66,7 +75,7 @@ function promptSize(reading) {
   return reading.context.inputTokens + reading.context.toolTokens;
 }
 
-test('the context reading arrives before every model round, between tool calls', async () => {
+test('the meter takes each reading from the prompt the API actually billed', async () => {
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;
 
@@ -76,11 +85,13 @@ test('the context reading arrives before every model round, between tool calls',
       if (modelCalls === 1) {
         return sseResponse([
           JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'get_time', arguments: '{}' } }] } }] }),
+          usageChunk(1000, 12),
           '[DONE]',
         ]);
       }
       return sseResponse([
         JSON.stringify({ choices: [{ delta: { content: 'It is noon.' } }] }),
+        usageChunk(1150, 30, 10),
         '[DONE]',
       ]);
     }
@@ -89,59 +100,64 @@ test('the context reading arrives before every model round, between tool calls',
 
   try {
     await withChatServer(async (base) => {
-    const response = await originalFetch(base + '/api/chat/message', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: `initium-session=${SESSION_ID}` },
-      body: JSON.stringify({ message: 'what time is it?' }),
-    });
-    assert.equal(response.status, 200);
-    const events = await readEvents(response);
+      const response = await originalFetch(base + '/api/chat/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: `initium-session=${SESSION_ID}` },
+        body: JSON.stringify({ message: 'what time is it?' }),
+      });
+      assert.equal(response.status, 200);
+      const events = await readEvents(response);
 
-    const readings = events.filter((event) => event.type === 'context');
-    // One before the first round, one after the tool (the start of the second
-    // round is the same prompt, so it is not sent again). The meter has a real
-    // number to show while the tool call is the only thing between them.
-    assert.equal(readings.length, 2, 'a context reading per model round');
-    assert.ok(readings[0].context.inputTokens > 0);
-    assert.equal(readings[0].context.maxTokens, require('../controllers/chatController').MAX_CONTEXT_TOKENS);
-    // The second prompt carries the tool call and its result, so it is
-    // strictly larger - that growth is what the meter shows between calls.
-    assert.ok(
-      readings[1].context.inputTokens + readings[1].context.toolTokens >
-        readings[0].context.inputTokens + readings[0].context.toolTokens,
-      'the prompt grows once the tool result is in it',
-    );
-    assert.ok(readings[1].context.toolTokens > 0, 'the tool payload has its own slice');
+      const readings = events.filter((event) => event.type === 'context');
+      // One reading per model round, sent as soon as that round reports its
+      // usage. No estimate is invented before a round has actually run.
+      assert.equal(readings.length, 2, 'a real reading for every model round');
+      assert.equal(promptSize(readings[0]), 1000);
+      assert.equal(promptSize(readings[1]), 1150);
+      assert.ok(readings[0].context.real, 'the provider reported these counts');
+      assert.ok(readings[1].context.real, 'the provider reported these counts');
+      assert.equal(readings[0].context.maxTokens, require('../controllers/chatController').MAX_CONTEXT_TOKENS);
+      // The second prompt carries the first round's text and the tool result,
+      // so the whole window - previous conversation included - is larger.
+      assert.ok(
+        promptSize(readings[1]) > promptSize(readings[0]),
+        'the prompt grows once the tool result is in it',
+      );
+      assert.equal(readings[0].context.toolTokens, 0, 'no tool ran before the first prompt');
+      assert.ok(readings[1].context.toolTokens > 0, 'the tool payload has its own slice');
+      // The last call billed 30 output tokens, 10 of them reasoning. Only the
+      // 20 visible/tool tokens go back into the next prompt, so the window
+      // slice excludes the reasoning tokens while the cost keeps them.
+      assert.equal(readings[1].context.outputTokens, 20);
+      assert.equal(events.find((event) => event.type === 'reply').activity.outputTokens, 42);
 
-    // The reading precedes the round it describes: the reply only lands at
-    // the end of the turn, but the meter was already right before it.
-    const contextIndexes = events
-      .map((event, index) => (event.type === 'context' ? index : -1))
-      .filter((index) => index >= 0);
-    const toolDoneIndex = events.findIndex((event) => event.type === 'tool_done');
-    const replyIndex = events.findIndex((event) => event.type === 'reply');
-    assert.ok(contextIndexes[1] > toolDoneIndex && contextIndexes[1] < replyIndex);
+      const contextIndexes = events
+        .map((event, index) => (event.type === 'context' ? index : -1))
+        .filter((index) => index >= 0);
+      const toolDoneIndex = events.findIndex((event) => event.type === 'tool_done');
+      const replyIndex = events.findIndex((event) => event.type === 'reply');
+      assert.ok(contextIndexes[1] > toolDoneIndex && contextIndexes[1] < replyIndex);
 
-    // The saved row keeps that last prompt, not the sum of both rounds.
-    // Usage stays the sum (what the turn cost); the window fields are what
-    // the meter falls back to, so the pill does not jump when the reply lands.
-    const reply = events.find((event) => event.type === 'reply');
-    const saved = reply && reply.activity && reply.activity.details && reply.activity.details.context;
-    assert.ok(saved, 'the reply carries the window snapshot');
-    assert.equal(saved.windowInput, readings[1].context.inputTokens);
-    assert.equal(saved.windowTool, readings[1].context.toolTokens);
-    assert.ok(saved.windowOutput > 0, 'the last round\'s reply is the output slice');
-    assert.ok(
-      reply.activity.inputTokens > saved.windowInput + saved.windowTool,
-      'usage stays a sum across rounds and is not what the meter settles to',
-    );
+      // The saved row keeps the last real prompt, not the sum of both rounds.
+      // Usage stays the sum (what the turn cost); the window fields are what
+      // the meter settles on, so the pill does not jump when the reply lands.
+      const reply = events.find((event) => event.type === 'reply');
+      const saved = reply && reply.activity && reply.activity.details && reply.activity.details.context;
+      assert.ok(saved, 'the reply carries the window snapshot');
+      assert.equal(saved.windowInput, readings[1].context.inputTokens);
+      assert.equal(saved.windowTool, readings[1].context.toolTokens);
+      assert.equal(saved.windowOutput, readings[1].context.outputTokens);
+      assert.ok(
+        reply.activity.inputTokens > saved.windowInput + saved.windowTool,
+        'usage stays a sum across rounds and is not what the meter settles to',
+      );
     });
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('each finished tool call grows the reading before the next call starts', async () => {
+test('a second tool round replaces the first reading with a bigger prompt', async () => {
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;
 
@@ -149,18 +165,19 @@ test('each finished tool call grows the reading before the next call starts', as
     if (String(url).includes('/chat/completions')) {
       modelCalls += 1;
       if (modelCalls === 1) {
-        // Different arguments so the second call is not treated as a repeat
-        // (a repeat would force a final answer and add another prompt).
+        // Different arguments so the second call is not treated as a repeat.
         return sseResponse([
           JSON.stringify({ choices: [{ delta: { tool_calls: [
-            { index: 0, id: 'call-1', function: { name: 'get_time', arguments: '{}' } },
-            { index: 1, id: 'call-2', function: { name: 'get_time', arguments: '{"note":"again"}' } },
+            { index: 0, id: 'call-1', function: { name: 'run_command', arguments: '{"command":"dir"}' } },
+            { index: 1, id: 'call-2', function: { name: 'get_time', arguments: '{}' } },
           ] } }] }),
+          usageChunk(800, 10),
           '[DONE]',
         ]);
       }
       return sseResponse([
-        JSON.stringify({ choices: [{ delta: { content: 'Both clocks agree.' } }] }),
+        JSON.stringify({ choices: [{ delta: { content: 'Both finished.' } }] }),
+        usageChunk(900, 20),
         '[DONE]',
       ]);
     }
@@ -172,18 +189,16 @@ test('each finished tool call grows the reading before the next call starts', as
       const response = await originalFetch(base + '/api/chat/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: `initium-session=${SESSION_ID}` },
-        body: JSON.stringify({ message: 'what time is it, twice?' }),
+        body: JSON.stringify({ message: 'run two things' }),
       });
       assert.equal(response.status, 200);
       const events = await readEvents(response);
       const readings = events.filter((event) => event.type === 'context');
-      // Start of the round, then one after each tool. The next round's prompt
-      // matches the second tool's reading, so it is not sent again.
-      assert.equal(readings.length, 3, 'a reading after every tool, not only at the next round');
+      // One per model round. The tool results land in the next prompt, which
+      // is exactly what the second reading reports.
+      assert.equal(readings.length, 2, 'a real reading for every model round');
       assert.ok(promptSize(readings[1]) > promptSize(readings[0]));
-      assert.ok(promptSize(readings[2]) > promptSize(readings[1]));
-      assert.ok(readings[1].context.toolTokens > 0);
-      assert.ok(readings[2].context.toolTokens > readings[1].context.toolTokens);
+      assert.equal(readings[1].context.toolTokens > 0, true);
 
       const toolDoneIndexes = events
         .map((event, index) => (event.type === 'tool_done' ? index : -1))
@@ -192,8 +207,14 @@ test('each finished tool call grows the reading before the next call starts', as
         .map((event, index) => (event.type === 'context' ? index : -1))
         .filter((index) => index >= 0);
       assert.equal(toolDoneIndexes.length, 2);
-      assert.ok(contextIndexes[1] > toolDoneIndexes[0] && contextIndexes[1] < toolDoneIndexes[1]);
-      assert.ok(contextIndexes[2] > toolDoneIndexes[1]);
+      assert.ok(contextIndexes[0] < toolDoneIndexes[0], 'the first reading belongs to the prompt that asked for the tools');
+      assert.ok(contextIndexes[1] > toolDoneIndexes[1], 'the second reading includes both tool results');
+
+      const reply = events.find((event) => event.type === 'reply');
+      const saved = reply && reply.activity && reply.activity.details && reply.activity.details.context;
+      assert.ok(saved, 'the reply carries the window snapshot');
+      assert.equal(saved.windowInput, readings[1].context.inputTokens);
+      assert.equal(saved.windowTool, readings[1].context.toolTokens);
     });
   } finally {
     globalThis.fetch = originalFetch;

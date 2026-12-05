@@ -959,11 +959,15 @@
 
       // ---------- Context window meter ----------
       // The pill answers one question: how full is the model's context
-      // window right now? The latest answer is the best reading we have - its
-      // inputTokens is the prompt that was sent and its outputTokens is what
-      // came back. Tool payloads are carved out of that prompt total so the
-      // chart can show them as their own slice without double-counting, and
-      // the generated title adds the small separate call that named the chat.
+      // window right now? The latest answer is the best reading we have: its
+      // details.context.windowInput/windowTool come from the provider's usage
+      // report for the last round of that turn, and windowOutput is that
+      // round's output. Those are window contents, not the turn's token cost
+      // (which is what inputTokens/outputTokens store), so the meter stays on
+      // the prompt size instead of growing with every round in the turn.
+      // Tool payloads are carved out of the prompt total so the chart can show
+      // them as their own slice without double-counting, and the generated
+      // title adds the small separate call that named the chat.
       var CONTEXT_PARTS = ['input', 'output', 'tool', 'title'];
 
       function contextEstimateTokens(value) {
@@ -1032,26 +1036,29 @@
       var liveContext = null;
       var liveContextFrame = null;
       // The reading has two sources, and they never overlap:
-      //   - `prompt` is the server's own measurement of the prompt it is about
-      //     to send (a `context` event, sent before each model round and again
-      //     after every tool result). It is absolute, so the meter is already
-      //     right between tool calls instead of only at the end of the turn.
+      //   - `prompt` is the provider's real usage report for the round that
+      //     just finished (a `context` event). It is absolute, so the meter
+      //     lands on the exact prompt size as soon as the API reports it,
+      //     including every earlier message and every finished tool result.
       //   - the characters still streaming into the bubble, which no prompt
       //     contains yet. A new prompt reading starts them over, because by
       //     then the previous round's text is part of that prompt.
-      // Until a `context` event arrives - or against a server that never sends
-      // one - the input and tool numbers are estimated locally with the same
-      // one-token-per-four-characters rule the server uses.
+      // Until the first `context` event arrives - or against a server that
+      // never sends one - the input and tool numbers are estimated locally
+      // with the same one-token-per-four-characters rule the server uses.
       function setLiveContextPrompt(context) {
         if (!liveContext || !context || typeof context !== 'object') return;
         var inputTokens = Number(context.inputTokens);
         var toolTokens = Number(context.toolTokens);
+        var outputTokens = Number(context.outputTokens);
         var hasInput = isFinite(inputTokens);
         var hasTool = isFinite(toolTokens);
+        var hasOutput = isFinite(outputTokens);
         // A reading with no numbers must not wipe the text already streaming.
-        if (!hasInput && !hasTool) return;
+        if (!hasInput && !hasTool && !hasOutput) return;
         var nextInput = Math.max(0, hasInput ? inputTokens : 0);
         var nextTool = Math.max(0, hasTool ? toolTokens : 0);
+        var nextOutput = Math.max(0, hasOutput ? outputTokens : 0);
         var maxTokens = Number(context.maxTokens);
         var nextMax = isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 0;
         if (nextMax) contextWindowTokens = nextMax;
@@ -1065,7 +1072,14 @@
           tool: nextTool,
           max: nextMax || (previous && previous.max) || 0,
         };
-        if (changed) {
+        // The reading describes the prompt plus the output that call
+        // produced, so the reported output replaces the local character
+        // count instead of stacking on it. This also keeps the number from
+        // dipping when a later round's reading arrives.
+        if (hasOutput) {
+          liveContext.output = nextOutput;
+          liveContext.outputChars = nextOutput * 4;
+        } else if (changed) {
           liveContext.output = 0;
           liveContext.outputChars = 0;
         }
@@ -1150,15 +1164,21 @@
         var title = null;
         var answerFallback = null;
         var titleFallback = null;
+        function activityHasTokens(entry) {
+          return (Number(entry && entry.inputTokens) || 0) + (Number(entry && entry.outputTokens) || 0) > 0;
+        }
         for (var i = 0; i < history.length; i++) {
           var entry = history[i];
           if (entry.kind === 'answer') {
             if (!answerFallback) answerFallback = entry;
-            if (!answer && (entry.inputTokens != null || entry.outputTokens != null)) answer = entry;
+            // A failed turn can record zero usage and no window snapshot. It
+            // must not wipe the last real reading and leave the meter at 0 -
+            // the conversation still has everything that came before it.
+            if (!answer && (contextWindowReading(entry) || activityHasTokens(entry))) answer = entry;
           }
           if (entry.kind === 'title') {
             if (!titleFallback) titleFallback = entry;
-            if (!title && (entry.inputTokens != null || entry.outputTokens != null)) title = entry;
+            if (!title && activityHasTokens(entry)) title = entry;
           }
           if (answer && title) break;
         }
@@ -1186,11 +1206,10 @@
           if (windowReading.output != null) output = windowReading.output;
         }
         // While a turn runs the meter follows the live reading instead. The
-        // server's measurement of the prompt it is about to send is the actual
-        // window contents, and it already contains the conversation - the
-        // answer row read above included - so it replaces that row rather than
-        // being added to it. Only the text still streaming into the bubble sits
-        // outside that prompt, which is why it is the one part kept on top.
+        // provider's report for the last finished round already contains the
+        // conversation up to that round's output, so it replaces the answer
+        // row rather than being added to it. Only text streaming into the
+        // next round sits outside that reading, which is why it stays on top.
         if (liveContext && liveContext.prompt) {
           input = liveContext.prompt.input;
           tool = liveContext.prompt.tool;
@@ -3572,6 +3591,13 @@
           });
       }
 
+      function toolCallFailed(call) {
+        var result = call && call.result;
+        if (!result || typeof result !== 'object') return false;
+        if (result.error || result.timedOut) return true;
+        return typeof result.exitCode === 'number' && result.exitCode !== 0;
+      }
+
       function toolLabel(call) {
         var label = TOOL_LABELS[call.name] || call.name;
         if (call.name === 'get_time' && call.result && call.result.time) {
@@ -3582,6 +3608,7 @@
           command = String(command).split('\n')[0];
           if (command) label += ' → ' + (command.length > 70 ? command.slice(0, 69) + '…' : command);
         }
+        if (toolCallFailed(call)) label += ' · Failed';
         return label;
       }
 
@@ -3806,7 +3833,8 @@
 
       function createToolStep(call, isActive) {
         var step = document.createElement('details');
-        step.className = 'tool-step' + (isActive ? ' is-active' : ' is-done');
+        var failed = !isActive && toolCallFailed(call);
+        step.className = 'tool-step' + (isActive ? ' is-active' : (failed ? ' is-failed' : ' is-done'));
         step.open = Boolean(isActive);
 
         var summary = document.createElement('summary');
@@ -3840,7 +3868,9 @@
 
       function finishToolStep(step, call) {
         step.classList.remove('is-active');
-        step.classList.add('is-done');
+        var failed = toolCallFailed(call);
+        step.classList.toggle('is-failed', failed);
+        step.classList.toggle('is-done', !failed);
         step.open = false;
         step.querySelector('.tool-label').textContent = toolLabel(call);
         buildToolDetails(step.querySelector('.tool-details'), call);
@@ -4295,33 +4325,114 @@
         if (!form) return;
         form.classList.toggle('is-tool-running', locked);
         if (!locked && chatInputArea) chatInputArea.classList.remove('is-asking');
-        input.disabled = locked;
-        form.querySelectorAll('button').forEach(function (button) {
-          button.disabled = locked;
-        });
+        // Keep the composer usable so the user can steer the agent mid-turn.
+        // (Do not disable input/buttons while a tool is running.)
       }
 
       function renderQueue() {
         queueCount.textContent = String(queue.length);
         queueBar.hidden = queue.length === 0;
         while (queueList.firstChild) queueList.removeChild(queueList.firstChild);
-        queue.forEach(function (text) {
-          var item = document.createElement('div');
-          item.className = 'queue-item';
-          item.textContent = text;
-          queueList.appendChild(item);
+        queue.forEach(function (item) {
+          var row = document.createElement('div');
+          row.className = 'queue-item';
+          row.textContent = item.text;
+          queueList.appendChild(row);
         });
         positionScrollBtn();
       }
 
-      function enqueueMessage(text) {
-        queue.push(text);
+      function enqueueMessage(text, row) {
+        queue.push({ text: text, row: row && row.isConnected ? row : null });
         renderQueue();
+      }
+
+      function dropQueuedRows() {
+        queue.forEach(function (item) {
+          if (item.row && item.row.parentNode) item.row.parentNode.removeChild(item.row);
+        });
+      }
+
+      // Steering is two-step: the server saves and queues the message right
+      // away, but the model only reads it at the start of the next round.
+      // These markers keep the optimistic bubble honest about those states so
+      // "sent" never looks like "the model has seen it".
+      var steerMarkers = [];
+      var steerDelivered = {};
+
+      var STEER_STATUS_KEYS = {
+        sending: 'chat.steerSending',
+        pending: 'chat.steerPending',
+        queued: 'chat.steerQueued',
+        'in-context': 'chat.steerInContext',
+        waiting: 'chat.steerWaiting',
+        failed: 'chat.steerFailed',
+      };
+
+      function setSteerStatus(row, state) {
+        if (!row || !row.isConnected) return;
+        var status = row.querySelector('.msg-steer-status');
+        if (!status) {
+          status = document.createElement('span');
+          status.className = 'msg-steer-status';
+          status.setAttribute('role', 'status');
+          var meta = row.querySelector('.msg-meta');
+          if (meta) row.insertBefore(status, meta);
+          else row.appendChild(status);
+        }
+        var key = STEER_STATUS_KEYS[state] || STEER_STATUS_KEYS.pending;
+        status.textContent = translate(key);
+        status.setAttribute('data-state', state);
+        row.setAttribute('data-steer-state', state);
+      }
+
+      function removeSteerMarker(marker) {
+        var index = steerMarkers.indexOf(marker);
+        if (index >= 0) steerMarkers.splice(index, 1);
+      }
+
+      function markSteerDelivered(event) {
+        if (!event) return;
+        if (event.messageId) steerDelivered[event.messageId] = true;
+        var marker = null;
+        if (event.messageId) {
+          marker = steerMarkers.find(function (candidate) {
+            return !candidate.settled && candidate.messageId === event.messageId;
+          }) || null;
+        }
+        if (!marker && event.content != null) {
+          marker = steerMarkers.find(function (candidate) {
+            return !candidate.settled && !candidate.messageId && !candidate.delivered && candidate.content === event.content;
+          }) || null;
+        }
+        if (!marker) return;
+        marker.delivered = true;
+        if (event.messageId && !marker.messageId) {
+          marker.messageId = event.messageId;
+          marker.row.setAttribute('data-message-id', event.messageId);
+        }
+        setSteerStatus(marker.row, 'in-context');
+        removeSteerMarker(marker);
+      }
+
+      // The turn can end before the queued message is read. It is already
+      // saved in the conversation, so it belongs to the next turn; say that
+      // instead of leaving a spinner up forever.
+      function settleSteerMarkers() {
+        steerMarkers.slice().forEach(function (marker) {
+          if (marker.delivered) return;
+          marker.settled = true;
+          setSteerStatus(marker.row, 'waiting');
+        });
+        steerMarkers = steerMarkers.filter(function (marker) { return !marker.delivered && !marker.settled; });
       }
 
       function onBotDone() {
         isResponding = false;
         setComposerToolLock(false);
+        // Any steer that never made it into a model round is saved for the
+        // next one, so it must stop looking like it is about to be read.
+        settleSteerMarkers();
         // The latest prompt can be edited again once its answer is complete.
         refreshEdit();
         // The server stamps the conversation while the turn runs, so the
@@ -4331,7 +4442,7 @@
         if (queue.length) {
           var next = queue.shift();
           renderQueue();
-          handleUserMessage(next);
+          handleUserMessage(next.text, { row: next.row });
         } else {
           if (followOutput) scrollPageBottom(false);
           updateScrollBtn();
@@ -4346,7 +4457,8 @@
 
       queueEdit.addEventListener('click', function () {
         if (!queue.length) return;
-        input.value = queue.join('\n');
+        input.value = queue.map(function (item) { return item.text; }).join('\n');
+        dropQueuedRows();
         queue = [];
         renderQueue();
         autosizeInput();
@@ -4354,6 +4466,7 @@
       });
 
       queueForget.addEventListener('click', function () {
+        dropQueuedRows();
         queue = [];
         renderQueue();
       });
@@ -6460,6 +6573,7 @@
         wrap.appendChild(makeMeta(text, time));
         messages.appendChild(wrap);
         chatWrap.scrollTop = chatWrap.scrollHeight;
+        return wrap;
       }
 
       function renderQuestionCard(container, questions, onSubmit) {
@@ -6867,11 +6981,17 @@
             return;
           }
           if (event.type === 'context') {
-            // The server's reading of the prompt it is about to send. It
-            // arrives before each round and after every tool result, which is
-            // exactly where the meter used to sit still: the answer that
-            // would have moved it had not been written yet.
+            // The provider's usage report for the round that just finished.
+            // It is the real prompt size, not an estimate made before the
+            // call, so it lands when the API answers rather than when the
+            // next round is about to be sent.
             setLiveContextPrompt(event.context);
+            return;
+          }
+          if (event.type === 'steer') {
+            // The server has just pushed this message into the prompt of the
+            // next model round: it is no longer merely queued.
+            markSteerDelivered(event);
             return;
           }
           if (event.type === 'tool_start') {
@@ -6898,6 +7018,9 @@
               finishToolStep(doneStep, event);
             }
             addLiveContextTool(event, doneKey);
+            // Unlock between tool rounds so the composer stays usable for steering.
+            // (The next tool_start will re-apply the running state if needed.)
+            setComposerToolLock(false);
             if (followOutput) scrollPageBottom(false);
             return;
           }
@@ -7014,6 +7137,7 @@
             // The answer is over the moment the stream has delivered it:
             // this row fades out of the menu now, and the title job behind it
             // brings its own up if this was a brand-new chat.
+            settleSteerMarkers();
             closeAnswerOp();
             if (wasNewConversation && assistantMessageId && event.conversationId) {
               requestTitle({
@@ -7028,6 +7152,7 @@
             return;
           }
           if (event.type === 'error') {
+            settleSteerMarkers();
             var streamError = new Error(event.error || 'request_failed');
             streamError.conversationId = event.conversationId || null;
             streamError.assistantMessageId = event.assistantMessageId || null;
@@ -7119,16 +7244,104 @@
           });
       }
 
-      function handleUserMessage(value) {
+      function steerActiveTurn(text, marker) {
+        if (!currentConversationId) {
+          enqueueMessage(text, marker && marker.row);
+          if (marker) {
+            marker.settled = true;
+            setSteerStatus(marker.row, 'queued');
+            removeSteerMarker(marker);
+          }
+          return;
+        }
+        if (marker) setSteerStatus(marker.row, 'sending');
+        fetch('/api/chat/steer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: currentConversationId, message: text }),
+        })
+          .then(function (response) {
+            if (response.status === 409) {
+              // The turn finished between our check and the request: keep
+              // the row, but let the normal send path own it.
+              if (marker) {
+                marker.settled = true;
+                removeSteerMarker(marker);
+              }
+              if (!isResponding) {
+                handleUserMessage(text, { row: marker && marker.row });
+              } else {
+                enqueueMessage(text, marker && marker.row);
+                setSteerStatus(marker && marker.row, 'queued');
+              }
+              return null;
+            }
+            if (!response.ok) return response.json().then(function (data) {
+              throw new Error((data && data.error) || 'request_failed');
+            });
+            return response.json();
+          })
+          .then(function (data) {
+            // The turn can finish between the POST and this response. The
+            // "waiting for the next turn" state is the honest one then.
+            if (!marker || marker.settled || marker.delivered) return;
+            if (!data || !data.messageId) {
+              setSteerStatus(marker.row, 'pending');
+              return;
+            }
+            marker.messageId = data.messageId;
+            marker.row.setAttribute('data-message-id', data.messageId);
+            if (steerDelivered[data.messageId]) {
+              marker.delivered = true;
+              setSteerStatus(marker.row, 'in-context');
+              removeSteerMarker(marker);
+            } else {
+              setSteerStatus(marker.row, 'pending');
+            }
+          })
+          .catch(function () {
+            if (!marker) return;
+            if (marker.settled) {
+              // The turn ended before the request failed, so this message
+              // never reached the server even though the turn is over.
+              setSteerStatus(marker.row, 'failed');
+              return;
+            }
+            removeSteerMarker(marker);
+            // A local queue entry is clearer than a bubble that will never
+            // reach the model, and the row is reused when it is sent.
+            if (isResponding) {
+              setSteerStatus(marker.row, 'queued');
+              enqueueMessage(text, marker.row);
+            } else {
+              setSteerStatus(marker.row, 'failed');
+            }
+          });
+      }
+
+      function handleUserMessage(value, options) {
+        options = options || {};
         // A send dismisses an inline edit the same way changing the subject
         // would: the draft was never committed, so the old prompt stays.
         if (activeMessageEditor) closeMessageEditor();
         // Writing in a chat moves it to the top of the history list.
         promoteHistoryItem(currentConversationId);
         if (isResponding) {
-          enqueueMessage(value);
+          // Steer the running turn: show the message now and inject it into
+          // the model context on the next round/tool step.
+          var sentAtNow = new Date();
+          noteMessageTime(sentAtNow, 'user');
+          var steerRow = addBubble(value, 'user', sentAtNow);
+          var marker = { row: steerRow, content: value, messageId: null, delivered: false, settled: false };
+          steerMarkers.push(marker);
+          setSteerStatus(steerRow, 'sending');
+          refreshEdit();
           input.value = '';
           autosizeInput();
+          scrollPageBottom(false);
+          updateScrollBtn();
+          hideFollowup();
+          steerActiveTurn(value, marker);
           return;
         }
         isResponding = true;
@@ -7139,7 +7352,14 @@
         if (currentConversationId) delete conversationCache[currentConversationId];
         var sentAt = new Date();
         noteMessageTime(sentAt, 'user');
-        addBubble(value, 'user', sentAt);
+        var row = options.row && options.row.isConnected
+          ? options.row
+          : addBubble(value, 'user', sentAt);
+        // A row that was waiting in the local queue is being sent for real
+        // now: the steering status no longer applies to it.
+        var staleStatus = row.querySelector('.msg-steer-status');
+        if (staleStatus) staleStatus.remove();
+        row.removeAttribute('data-steer-state');
         refreshEdit();
         input.value = '';
         autosizeInput();
@@ -8010,6 +8230,12 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'chat.simplified': 'Existed for',
           'chat.action': 'action',
           'chat.actions': 'actions',
+          'chat.steerSending': 'Sending…',
+          'chat.steerPending': 'Queued — joins the next model round',
+          'chat.steerQueued': 'Queued — sends after this reply',
+          'chat.steerInContext': 'In context',
+          'chat.steerWaiting': 'Saved — waits for the next turn',
+          'chat.steerFailed': 'Not delivered',
           'question.back': '← Back',
           'question.skip': 'Skip',
           'question.next': 'Next →',
@@ -8311,6 +8537,12 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'chat.simplified': 'Existent',
           'chat.action': 'acțiune',
           'chat.actions': 'acțiuni',
+          'chat.steerSending': 'Se trimite…',
+          'chat.steerPending': 'În așteptare — intră în următorul pas al modelului',
+          'chat.steerQueued': 'În coadă — se trimite după acest răspuns',
+          'chat.steerInContext': 'În context',
+          'chat.steerWaiting': 'Salvat — așteaptă următorul răspuns',
+          'chat.steerFailed': 'Netrimis',
           'question.back': '← Înapoi',
           'question.skip': 'Sari peste',
           'question.next': 'Următorul →',
@@ -8471,6 +8703,12 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'chat.simplified': 'मौजूदा',
           'chat.action': 'क्रिया',
           'chat.actions': 'क्रियाएँ',
+          'chat.steerSending': 'भेजा जा रहा है…',
+          'chat.steerPending': 'कतार में — अगले मॉडल चरण में जाएगा',
+          'chat.steerQueued': 'कतार में — इस उत्तर के बाद भेजा जाएगा',
+          'chat.steerInContext': 'संदर्भ में',
+          'chat.steerWaiting': 'सहेजा गया — अगले उत्तर की प्रतीक्षा',
+          'chat.steerFailed': 'नहीं भेजा गया',
           'question.back': '← पीछे',
           'question.skip': 'छोड़ें',
           'question.next': 'अगला →',
