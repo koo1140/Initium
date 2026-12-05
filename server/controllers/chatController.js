@@ -225,6 +225,13 @@ async function sendMessage(req, res, next) {
   const answerActivityId = crypto.randomUUID();
   const answerUsage = { inputTokens: 0, outputTokens: 0 };
   const answerContext = { messages: 0, omitted: 0, maxTokens: MAX_CONTEXT_TOKENS };
+  // Usage above is the cost of the turn: every round's prompt is added in.
+  // The meter asks a different question (how full is the window right now),
+  // so the last prompt reading and the call that consumed it are kept apart
+  // from that sum. Otherwise the pill jumps when the reply is saved.
+  let promptReadingGeneration = 0;
+  let lastPromptReading = null;
+  let lastRoundUsage = { inputTokens: 0, outputTokens: 0, generation: -1 };
   let answerMessageId = null;
   // Usage is keyed by provider and effective model so the account page can
   // show exactly which model spent the tokens. Existing `cloud` rows keep
@@ -237,12 +244,48 @@ async function sendMessage(req, res, next) {
   }
 
   function addAnswerUsage(usage) {
-    answerUsage.inputTokens += Math.max(0, Number(usage && usage.inputTokens) || 0);
-    answerUsage.outputTokens += Math.max(0, Number(usage && usage.outputTokens) || 0);
+    const inputTokens = Math.max(0, Number(usage && usage.inputTokens) || 0);
+    const outputTokens = Math.max(0, Number(usage && usage.outputTokens) || 0);
+    // This call consumed the prompt sendLiveContext just described (a
+    // duplicate reading keeps that generation). The next round replaces it.
+    lastRoundUsage = {
+      inputTokens,
+      outputTokens,
+      generation: promptReadingGeneration,
+    };
+    answerUsage.inputTokens += inputTokens;
+    answerUsage.outputTokens += outputTokens;
     addCloudUsage(usage);
   }
 
+  // Tool arguments and results are prompt material on the next round, so the
+  // context chart shows them as their own slice. Storing the estimate with
+  // the row keeps older and newer records comparable even though the details
+  // are bounded before they reach the browser. The live reading below uses
+  // the same count, so the meter does not jump when the row is saved.
+  function traceToolTokens() {
+    return trace.reduce((total, entry) => (
+      entry.type === 'tool' && entry.call
+        ? total + usageService.estimateTokens({ args: entry.call.args, result: entry.call.result })
+        : total
+    ), 0);
+  }
+
+  // Copy the last live reading onto the row the meter falls back to. The
+  // usage totals stay the sum of every round (that is what the turn cost);
+  // these fields are the window, so clearing the live reading does not jump
+  // the pill from "the prompt just sent" to "every prompt this turn".
+  function stampContextWindow() {
+    if (!lastPromptReading) return;
+    answerContext.windowInput = lastPromptReading.inputTokens;
+    answerContext.windowTool = lastPromptReading.toolTokens;
+    if (lastRoundUsage.generation === lastPromptReading.generation) {
+      answerContext.windowOutput = lastRoundUsage.outputTokens;
+    }
+  }
+
   function answerActivityDetails(extra) {
+    stampContextWindow();
     const tools = trace
       .filter((entry) => entry.type === 'tool' && entry.call)
       .map((entry) => ({
@@ -251,14 +294,7 @@ async function sendMessage(req, res, next) {
         result: entry.call.result,
         durationMs: entry.call.durationMs,
       }));
-    // Tool arguments and results are prompt material on the next round, so
-    // the context chart shows them as their own slice. Storing the estimate
-    // with the row keeps older and newer records comparable even though the
-    // details are bounded before they reach the browser.
-    const toolTokens = tools.reduce(
-      (total, tool) => total + usageService.estimateTokens({ args: tool.args, result: tool.result }),
-      0,
-    );
+    const toolTokens = traceToolTokens();
     return {
       messageId: answerMessageId,
       retry: requestedRetry
@@ -292,6 +328,55 @@ async function sendMessage(req, res, next) {
       // keep going: the reply is still saved for the conversation.
       clientGone = true;
     }
+  }
+
+  // The header meter's live reading. It is an absolute measurement of the
+  // prompt as it stands right now - the same text the next model call will
+  // send - rather than a delta the browser has to add to a finished answer,
+  // so the meter is already at its real value when a tool call ends and the
+  // next round starts. The tool payloads are reported on their own slice;
+  // the browser keeps counting the text still streaming into the bubble on
+  // top of this, because those characters are not in a prompt yet.
+  let lastLiveContext = '';
+  function sendLiveContext(messages, tools) {
+    const messageCount = Array.isArray(messages) ? messages.length : 0;
+    let promptTokens;
+    let toolTokens;
+    try {
+      promptTokens = usageService.estimateTokens({ messages, tools });
+      toolTokens = Math.min(promptTokens, traceToolTokens());
+    } catch (error) {
+      // A meter reading must not fail the turn. The browser keeps the last
+      // good reading, and the saved row simply has no window snapshot.
+      console.error('Failed to measure live context:', error.message);
+      return;
+    }
+    const inputTokens = Math.max(0, promptTokens - toolTokens);
+    // The end of a tool step and the start of the next round describe the
+    // same prompt, so the second reading would only repeat the first. The
+    // browser paints the same numbers either way; skipping the duplicate
+    // keeps one reading per actual change in the stream. The generation is
+    // left alone too, so the model call that follows still belongs to the
+    // reading the browser already has.
+    const signature = `${promptTokens}:${toolTokens}:${messageCount}`;
+    if (signature === lastLiveContext) return;
+    lastLiveContext = signature;
+    promptReadingGeneration += 1;
+    lastPromptReading = {
+      inputTokens,
+      toolTokens,
+      generation: promptReadingGeneration,
+    };
+    sendEvent({
+      type: 'context',
+      conversationId: activeConversationId,
+      context: {
+        inputTokens,
+        toolTokens,
+        maxTokens: MAX_CONTEXT_TOKENS,
+        messages: messageCount,
+      },
+    });
   }
 
   function endResponse() {
@@ -484,6 +569,10 @@ async function sendMessage(req, res, next) {
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       sendEvent({ type: 'thinking', phase: round + 1, label: 'Existing', conversationId: activeConversationId });
+      // The prompt for this round is the meter's number from here on: it is
+      // already bigger than the last answer's, so the pill moves the moment
+      // the previous tool call closed rather than after the next reply.
+      sendLiveContext(modelMessages, forceFinalAnswer ? undefined : TOOL_DEFINITIONS);
       const reply = await createChatCompletion({
         provider: chatModel.provider,
         model: chatModel.modelId,
@@ -552,15 +641,20 @@ async function sendMessage(req, res, next) {
         trace.push({ type: 'tool', call: toolCall });
         sendEvent({ type: 'tool_done', index, round: round + 1, ...toolCall, conversationId: activeConversationId });
 
-        if (!argsError && isTerminalTool(name)) {
-          return await finishWithQuestion(toolCall, toolCalls);
-        }
-
         modelMessages.push({
           role: 'tool',
           tool_call_id: call.id,
           content: JSON.stringify(result),
         });
+        // The result is prompt material from this instant: report the prompt
+        // as it now stands, so the meter grows with each finished tool call.
+        // Terminal tools end the turn after this, but the reading still keeps
+        // the meter honest for the moment the question is on screen.
+        sendLiveContext(modelMessages, forceFinalAnswer ? undefined : TOOL_DEFINITIONS);
+
+        if (!argsError && isTerminalTool(name)) {
+          return await finishWithQuestion(toolCall, toolCalls);
+        }
       }
 
       if (sawRepeat) {
@@ -572,13 +666,18 @@ async function sendMessage(req, res, next) {
       }
     }
 
+    const finalMessages = [...modelMessages, {
+      role: 'system',
+      content: 'You have reached the tool call limit for this turn. Answer the user now in plain text from the tool results above. Do not call any tools.',
+    }];
+    // This call sits outside the round loop. Without a reading here the meter
+    // would keep the previous prompt — tools still included, this instruction
+    // missing — while the model answers from a different one.
+    sendLiveContext(finalMessages, undefined);
     const finalReply = await createChatCompletion({
       provider: chatModel.provider,
       model: chatModel.modelId,
-      messages: [...modelMessages, {
-        role: 'system',
-        content: 'You have reached the tool call limit for this turn. Answer the user now in plain text from the tool results above. Do not call any tools.',
-      }],
+      messages: finalMessages,
       tools: undefined,
       sessionId: activeConversationId,
       onUsage: addAnswerUsage,

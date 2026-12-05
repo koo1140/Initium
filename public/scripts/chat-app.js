@@ -992,6 +992,12 @@
       }
 
       function contextLimitFor(answer) {
+        // A running turn reports the window it is actually sending against.
+        // An older answer's stored budget must not keep the denominator stale
+        // for the rest of the turn.
+        if (liveContext && liveContext.prompt && liveContext.prompt.max > 0) {
+          return liveContext.prompt.max;
+        }
         var fromAnswer = answer && answer.details && answer.details.context
           ? Number(answer.details.context.maxTokens)
           : NaN;
@@ -1000,15 +1006,71 @@
         return isFinite(fromConversation) && fromConversation > 0 ? fromConversation : 100000;
       }
 
+      // Usage totals on an answer are the sum of every model call in the turn.
+      // That is the cost, not the window. Newer rows also store the last prompt
+      // the meter painted, so the pill does not jump when the reply lands.
+      // Older rows have no snapshot and keep the usage-based reading.
+      function contextWindowReading(answer) {
+        var context = answer && answer.details && answer.details.context;
+        if (!context || typeof context !== 'object') return null;
+        var input = Number(context.windowInput);
+        var tool = Number(context.windowTool);
+        if (!isFinite(input) && !isFinite(tool)) return null;
+        return {
+          input: Math.max(0, isFinite(input) ? input : 0),
+          tool: Math.max(0, isFinite(tool) ? tool : 0),
+          output: isFinite(Number(context.windowOutput)) ? Math.max(0, Number(context.windowOutput)) : null,
+        };
+      }
+
       // The turn that is running right now. The meter's base reading is the
       // newest finished answer, so without this it would sit perfectly still
       // while the tool trace under the last message grew, and only jump once
-      // the reply landed. These live numbers are estimates, made with the
-      // same one-token-per-four-characters rule the server uses: the tool
-      // payloads as each step finishes, and the text still streaming into
-      // the bubble.
+      // the reply landed. These live numbers are the server's own reading of
+      // the prompt it is about to send, plus the text still streaming into the
+      // bubble.
       var liveContext = null;
       var liveContextFrame = null;
+      // The reading has two sources, and they never overlap:
+      //   - `prompt` is the server's own measurement of the prompt it is about
+      //     to send (a `context` event, sent before each model round and again
+      //     after every tool result). It is absolute, so the meter is already
+      //     right between tool calls instead of only at the end of the turn.
+      //   - the characters still streaming into the bubble, which no prompt
+      //     contains yet. A new prompt reading starts them over, because by
+      //     then the previous round's text is part of that prompt.
+      // Until a `context` event arrives - or against a server that never sends
+      // one - the input and tool numbers are estimated locally with the same
+      // one-token-per-four-characters rule the server uses.
+      function setLiveContextPrompt(context) {
+        if (!liveContext || !context || typeof context !== 'object') return;
+        var inputTokens = Number(context.inputTokens);
+        var toolTokens = Number(context.toolTokens);
+        var hasInput = isFinite(inputTokens);
+        var hasTool = isFinite(toolTokens);
+        // A reading with no numbers must not wipe the text already streaming.
+        if (!hasInput && !hasTool) return;
+        var nextInput = Math.max(0, hasInput ? inputTokens : 0);
+        var nextTool = Math.max(0, hasTool ? toolTokens : 0);
+        var maxTokens = Number(context.maxTokens);
+        var nextMax = isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 0;
+        if (nextMax) contextWindowTokens = nextMax;
+        var previous = liveContext.prompt;
+        // A repeated reading (the server skipped a duplicate, or a replay
+        // arrived late) is the same prompt. Restarting the stream count would
+        // drop characters that are not in that prompt yet.
+        var changed = !previous || previous.input !== nextInput || previous.tool !== nextTool;
+        liveContext.prompt = {
+          input: nextInput,
+          tool: nextTool,
+          max: nextMax || (previous && previous.max) || 0,
+        };
+        if (changed) {
+          liveContext.output = 0;
+          liveContext.outputChars = 0;
+        }
+        scheduleLiveContextPaint();
+      }
 
       // The reading belongs to one view: a stream that outlives its chat (the
       // user moved on while it was still running) must not keep feeding - or
@@ -1023,6 +1085,7 @@
           output: 0,
           outputChars: 0,
           counted: {},
+          prompt: null,
         };
         scheduleLiveContextPaint();
       }
@@ -1116,9 +1179,25 @@
         // inside inputTotal. Pulling them out keeps the stacked bar honest.
         var tool = answer ? Math.min(inputTotal, contextToolTokens(answer)) : 0;
         var input = Math.max(0, inputTotal - tool);
-        // While a turn runs, the trace and the streaming reply are context the
-        // newest answer row cannot know about yet.
-        if (liveContext) {
+        var windowReading = contextWindowReading(answer);
+        if (windowReading) {
+          input = windowReading.input;
+          tool = windowReading.tool;
+          if (windowReading.output != null) output = windowReading.output;
+        }
+        // While a turn runs the meter follows the live reading instead. The
+        // server's measurement of the prompt it is about to send is the actual
+        // window contents, and it already contains the conversation - the
+        // answer row read above included - so it replaces that row rather than
+        // being added to it. Only the text still streaming into the bubble sits
+        // outside that prompt, which is why it is the one part kept on top.
+        if (liveContext && liveContext.prompt) {
+          input = liveContext.prompt.input;
+          tool = liveContext.prompt.tool;
+          output = liveContext.output;
+        } else if (liveContext) {
+          // No prompt reading yet (the first round is still being sent), so the
+          // local estimates stand in for it, on top of the last answer.
           input += liveContext.input;
           tool += liveContext.tool;
           output += liveContext.output;
@@ -6787,6 +6866,14 @@
             setThinkingPhase(event.label || 'Existing');
             return;
           }
+          if (event.type === 'context') {
+            // The server's reading of the prompt it is about to send. It
+            // arrives before each round and after every tool result, which is
+            // exactly where the meter used to sit still: the answer that
+            // would have moved it had not been written yet.
+            setLiveContextPrompt(event.context);
+            return;
+          }
           if (event.type === 'tool_start') {
             setComposerToolLock(true);
             if (event.name === 'ask_question' && chatInputArea) chatInputArea.classList.add('is-asking');
@@ -6816,11 +6903,19 @@
           }
           if (event.type === 'token') {
             replyReceived = true;
-            streamedAnswer = event.content || streamedAnswer + (event.token || '');
-            if (event.delta != null || event.token != null) {
-              addLiveContextOutput(event.delta != null ? event.delta : event.token);
-            } else if (event.content) {
+            // The server streams the new piece as `delta`. Older payloads used
+            // `token` for that piece, or `content` for the answer so far.
+            // Reading only `token` left the bubble empty until the reply event
+            // while the meter (which did read `delta`) ran ahead of it.
+            if (event.content) {
+              streamedAnswer = event.content;
               setLiveContextOutputText(event.content);
+            } else {
+              var piece = event.delta != null ? event.delta : event.token;
+              if (piece) {
+                streamedAnswer += String(piece);
+                addLiveContextOutput(piece);
+              }
             }
             stopThinking();
             scheduleStreamRender();
