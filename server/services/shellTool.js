@@ -14,12 +14,16 @@ const MAX_COMMAND_LENGTH = 4000;
 // Cap each stream separately so one flood of output cannot push the other
 // (usually the useful error text) out of the tool result.
 const MAX_STREAM_CHARS = 6000;
+const IS_WINDOWS = process.platform === 'win32';
+const WINDOWS_SHELL_HINT = 'This server runs Windows cmd.exe. Linux commands such as ls, pwd, grep, head, cat and 2>/dev/null do not exist here. Use dir, cd, type, findstr, where, or powershell -NoProfile -Command "...".';
+const WINDOWS_MISSING_COMMAND = /is not recognized as an internal or external command|cannot find the path specified/i;
 
 const SHELL_TOOL_DEFINITION = {
   type: 'function',
   function: {
     name: 'run_command',
-    description: 'Run a shell command on the server and return its output. Commands run non-interactively in the project workspace with a timeout; stdin is not connected, so do not use this for commands that prompt for input or for long-running servers. Use it to inspect files, run tests or builds, and operate on the project. Prefer read-only commands unless the user asked for a change.',
+    description: 'Run a shell command on the server and return its output. Commands run non-interactively in the project workspace with a timeout; stdin is not connected, so do not use this for commands that prompt for input or for long-running servers. Use it to inspect files, run tests or builds, and operate on the project. Prefer read-only commands unless the user asked for a change.'
+      + (IS_WINDOWS ? ` ${WINDOWS_SHELL_HINT}` : ''),
     parameters: {
       type: 'object',
       properties: {
@@ -182,6 +186,9 @@ function runShellCommand(args = {}) {
       };
       if (timedOut) result.error = `Command timed out after ${formatTimeout(timeoutMs)} seconds.`;
       if (spawnError) result.error = spawnError;
+      if (IS_WINDOWS && result.exitCode !== 0 && WINDOWS_MISSING_COMMAND.test(stderr)) {
+        result.hint = WINDOWS_SHELL_HINT;
+      }
       resolve(result);
     }
 

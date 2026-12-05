@@ -131,6 +131,57 @@ function estimateTokens(value) {
   return text ? Math.max(1, Math.ceil(text.length / 4)) : 0;
 }
 
+// Some models write their tool calls into the reply text as DSML markup
+// (<｜DSML｜ invoke ...>) instead of sending structured tool_calls. Those calls
+// would otherwise never run, so the markup is turned back into tool calls.
+const DSML_START = /<[｜|]DSML[｜|]/;
+// Closing tags are optional: models often drop them, and the next tag or the
+// end of the text then ends the block.
+const DSML_INVOKE = /<[｜|]DSML[｜|]\s*invoke\s+name="([^"]+)"\s*>([\s\S]*?)(?=<\/?[｜|]DSML[｜|]\s*(?:invoke|calls)\b|$)/g;
+const DSML_PARAMETER = /<[｜|]DSML[｜|]\s*parameter\s+name="([^"]+)"([^>]*)>([\s\S]*?)(?=<\/?[｜|]DSML[｜|]|$)/g;
+
+function parseDsmlToolCalls(text) {
+  const calls = [];
+  for (const invoke of text.matchAll(DSML_INVOKE)) {
+    const args = {};
+    for (const parameter of invoke[2].matchAll(DSML_PARAMETER)) {
+      const isString = !/string="false"/.test(parameter[2]);
+      const raw = parameter[3].trim();
+      let value = raw;
+      if (!isString) {
+        try { value = JSON.parse(raw); } catch { value = raw; }
+      }
+      args[parameter[1]] = value;
+    }
+    calls.push({ name: invoke[1], args });
+  }
+  return calls;
+}
+
+function stripDsml(text) {
+  const match = DSML_START.exec(text);
+  return (match ? text.slice(0, match.index) : text).trimEnd();
+}
+
+const RATE_LIMIT_RETRY_DELAYS_MS = [1500, 4000];
+const TRANSIENT_RETRY_DELAYS_MS = [1000, 3000];
+const TRANSIENT_STATUSES = new Set([500, 502, 503, 504]);
+
+// Decides whether a failed attempt is worth repeating and how long to wait.
+// Timeouts are not retried: each attempt can take two minutes.
+function retryDelayFor(error, attempt) {
+  if (error.code === 'TIMEOUT' || error.code === 'MODEL_UNAVAILABLE') return null;
+  if (error.upstreamStatus === 429) return RATE_LIMIT_RETRY_DELAYS_MS[attempt] ?? null;
+  if (error.code === 'EMPTY_RESPONSE' || TRANSIENT_STATUSES.has(error.upstreamStatus)) {
+    return TRANSIENT_RETRY_DELAYS_MS[attempt] ?? null;
+  }
+  return null;
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function unavailableError(reason, config) {
   const unavailable = new Error(`Cloud model unavailable: ${reason}`);
   unavailable.code = 'MODEL_UNAVAILABLE';
@@ -168,6 +219,7 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
     if (fetchError.name === 'AbortError') {
       const timeoutError = new Error('Model request timed out.');
       timeoutError.upstreamStatus = 503;
+      timeoutError.code = 'TIMEOUT';
       throw timeoutError;
     }
     // A DNS failure or refused connection (provider down, wrong host) is the
@@ -195,6 +247,19 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
   let content = '';
   let reportedUsage = null;
   const toolCalls = [];
+  let dsmlSeen = false;
+
+  // Providers normally send an index per tool call. When it is missing, a new
+  // id starts a new call; otherwise the fragment continues the latest call.
+  // Without this, two calls with no index get concatenated into broken JSON.
+  function toolCallIndex(toolCall) {
+    if (Number.isInteger(toolCall.index)) return toolCall.index;
+    if (toolCall.id) {
+      const existing = toolCalls.findIndex((call) => call && call.id === toolCall.id);
+      return existing === -1 ? toolCalls.length : existing;
+    }
+    return Math.max(0, toolCalls.length - 1);
+  }
 
   function processLine(line) {
     if (!line.startsWith('data:')) return;
@@ -204,8 +269,10 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
     let chunk;
     try {
       chunk = JSON.parse(payload);
-    } catch (error) {
-      throw new Error('Model stream contained invalid JSON.');
+    } catch {
+      // One malformed chunk should not cost the whole reply; the rest of the
+      // stream still carries the answer or the tool calls.
+      return;
     }
 
     if (chunk.usage && typeof chunk.usage === 'object') {
@@ -225,12 +292,13 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
 
     if (delta.content) {
       content += delta.content;
-      if (onToken) onToken(delta.content, content);
+      if (!dsmlSeen && DSML_START.test(content)) dsmlSeen = true;
+      if (onToken && !dsmlSeen) onToken(delta.content, content);
     }
 
     if (Array.isArray(delta.tool_calls)) {
       for (const toolCall of delta.tool_calls) {
-        const index = toolCall.index || 0;
+        const index = toolCallIndex(toolCall);
         if (!toolCalls[index]) {
           toolCalls[index] = {
             id: toolCall.id || '',
@@ -256,9 +324,35 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
   }
   if (buffer.trim()) processLine(buffer.trimEnd());
 
-  if (!content && !toolCalls.length) {
-    throw new Error('Model response had no message in choices.');
+  // Calls written as DSML text are real intent even when the model also sent
+  // structured calls. They run as tool steps, and the markup never reaches
+  // the reply text.
+  if (dsmlSeen) {
+    for (const recovered of parseDsmlToolCalls(content)) {
+      const argumentsText = JSON.stringify(recovered.args);
+      const duplicate = toolCalls.some((call) => call && call.function.name === recovered.name
+        && call.function.arguments === argumentsText);
+      if (duplicate) continue;
+      toolCalls.push({
+        id: `text-call-${toolCalls.length}`,
+        type: 'function',
+        function: { name: recovered.name, arguments: argumentsText },
+      });
+    }
+    content = stripDsml(content);
   }
+
+  if (!content && !toolCalls.length) {
+    const empty = new Error('Model response had no message in choices.');
+    empty.code = 'EMPTY_RESPONSE';
+    throw empty;
+  }
+  const compacted = toolCalls.filter(Boolean);
+  toolCalls.length = 0;
+  toolCalls.push(...compacted);
+  toolCalls.forEach((toolCall, position) => {
+    if (!toolCall.id) toolCall.id = `call_${position}_${Date.now()}`;
+  });
   if (onUsage) {
     await onUsage(reportedUsage || {
       inputTokens: estimateTokens({ messages, tools }),
@@ -280,16 +374,24 @@ async function createChatCompletion(options = {}) {
   const config = resolveProviderConfig(provider || 'opencode', model);
   if (config.reason) throw unavailableError(config.reason, config);
 
-  return runCompletion(config, {
-    ...completionOptions,
-    timeoutMs: CHAT_TIMEOUT_MS,
-    headers: {
-      'User-Agent': CHAT_USER_AGENT,
-      ...(config.provider === 'opencode' && completionOptions.sessionId
-        ? { 'x-opencode-session': completionOptions.sessionId }
-        : {}),
-    },
-  });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await runCompletion(config, {
+        ...completionOptions,
+        timeoutMs: CHAT_TIMEOUT_MS,
+        headers: {
+          'User-Agent': CHAT_USER_AGENT,
+          ...(config.provider === 'opencode' && completionOptions.sessionId
+            ? { 'x-opencode-session': completionOptions.sessionId }
+            : {}),
+        },
+      });
+    } catch (error) {
+      const delay = retryDelayFor(error, attempt);
+      if (delay === null) throw error;
+      await wait(delay);
+    }
+  }
 }
 
 module.exports = {
@@ -301,4 +403,6 @@ module.exports = {
   resolveChatModelConfig,
   resolveProviderConfig,
   deriveModelsUrl,
+  parseDsmlToolCalls,
+  stripDsml,
 };

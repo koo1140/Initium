@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { createChatCompletion } = require('../services/model');
 const modelSettings = require('../services/modelSettings');
 const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
-const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled } = require('../services/tools');
+const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled, resolveToolName, parseToolArguments, normalizeToolArgs } = require('../services/tools');
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
 const usageService = require('../services/usageService');
@@ -19,14 +19,14 @@ const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answe
   REPLY_SYNTAX_PROMPT;
 
 const MAX_MESSAGE_LENGTH = 4000;
-const MAX_TOOL_ROUNDS = 3;
+const MAX_TOOL_ROUNDS = 8;
 
 // Older turns are dropped from the model request once the conversation
 // grows past this budget. The reply and tool schemas need room too, so the
-// cap is deliberately below a typical 32k context window. Override with
+// cap sits below the model's full window. Override with
 // INITIUM_MAX_CONTEXT_TOKENS when pointing the app at a model with a
 // different window.
-const MAX_CONTEXT_TOKENS = Math.max(2000, Number(process.env.INITIUM_MAX_CONTEXT_TOKENS) || 24000);
+const MAX_CONTEXT_TOKENS = Math.max(2000, Number(process.env.INITIUM_MAX_CONTEXT_TOKENS) || 1000000);
 
 // Keep the most recent messages that fit, and report how many were left
 // out so the caller can tell the model why its memory starts mid-thread.
@@ -475,40 +475,34 @@ async function sendMessage(req, res, next) {
 
       let sawRepeat = false;
       for (const [index, call] of reply.tool_calls.entries()) {
-        // A model can emit a tool call whose arguments are not valid JSON,
-        // or not an object at all. That is a model mistake, not a server
-        // failure: report it back to the model as the tool result and let
-        // it try again or answer without the tool.
+        // Malformed arguments are repaired where possible. Anything still
+        // unusable goes back to the model as the tool result so it can send
+        // the call again, instead of failing the turn.
+        const name = resolveToolName(call.function.name);
         let args = {};
         let argsError = null;
-        try {
-          args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
-        } catch (error) {
-          argsError = 'The model sent malformed JSON for this tool call.';
-        }
-        if (!argsError && (!args || typeof args !== 'object' || Array.isArray(args))) {
-          argsError = 'The model sent tool arguments that were not an object.';
-          args = {};
-        }
+        const parsed = parseToolArguments(call.function.arguments);
+        if (parsed.error) argsError = parsed.error;
+        else args = normalizeToolArgs(name, parsed.args);
 
-        const callKey = call.function.name + ':' + JSON.stringify(args) + (argsError ? ':invalid' : '');
+        const callKey = name + ':' + JSON.stringify(args) + (argsError ? ':invalid' : '');
         if (seenCalls.has(callKey)) sawRepeat = true;
         seenCalls.add(callKey);
 
-        sendEvent({ type: 'tool_start', index, name: call.function.name, args, round: round + 1, invalid: Boolean(argsError) });
+        sendEvent({ type: 'tool_start', index, name, args, round: round + 1, invalid: Boolean(argsError) });
         const toolStartedAt = Date.now();
         let result;
         if (argsError) {
           result = { error: argsError };
         } else {
           try {
-            result = await runTool(call.function.name, args);
+            result = await runTool(name, args);
           } catch (toolError) {
             result = { error: toolError.message || 'The tool could not run.' };
           }
         }
         const toolCall = {
-          name: call.function.name,
+          name,
           args,
           result,
           durationMs: Date.now() - toolStartedAt,
@@ -517,7 +511,7 @@ async function sendMessage(req, res, next) {
         trace.push({ type: 'tool', call: toolCall });
         sendEvent({ type: 'tool_done', index, round: round + 1, ...toolCall });
 
-        if (!argsError && isTerminalTool(call.function.name)) {
+        if (!argsError && isTerminalTool(name)) {
           return await finishWithQuestion(toolCall, toolCalls);
         }
 
@@ -540,7 +534,10 @@ async function sendMessage(req, res, next) {
     const finalReply = await createChatCompletion({
       provider: chatModel.provider,
       model: chatModel.modelId,
-      messages: modelMessages,
+      messages: [...modelMessages, {
+        role: 'system',
+        content: 'The tool budget for this turn is used up. Answer the user now in plain text from the tool results above. Do not call any tools.',
+      }],
       tools: undefined,
       sessionId: activeConversationId,
       onUsage: addAnswerUsage,

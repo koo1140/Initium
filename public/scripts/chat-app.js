@@ -718,7 +718,7 @@
       // carries the server's current budget; activity rows repeat it for the
       // turn that produced them. The fallback matches the server default so
       // a brand-new chat has a sane denominator before its first answer.
-      var contextWindowTokens = 24000;
+      var contextWindowTokens = 1000000;
       // The operations running right now, in the order they started. They
       // are what the pill counts and what its menu lists: each carries its
       // own row, and a finished one drifts out rather than vanishing.
@@ -997,7 +997,7 @@
           : NaN;
         if (isFinite(fromAnswer) && fromAnswer > 0) return fromAnswer;
         var fromConversation = Number(contextWindowTokens);
-        return isFinite(fromConversation) && fromConversation > 0 ? fromConversation : 24000;
+        return isFinite(fromConversation) && fromConversation > 0 ? fromConversation : 100000;
       }
 
       function contextUsage() {

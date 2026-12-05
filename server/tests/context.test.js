@@ -27,5 +27,5 @@ test('trimHistoryToBudget keeps the newest turn even when it exceeds the budget'
 
 test('the configured default budget is sane', () => {
   assert.ok(MAX_CONTEXT_TOKENS >= 2000);
-  assert.ok(MAX_CONTEXT_TOKENS <= 200000);
+  assert.ok(MAX_CONTEXT_TOKENS <= 2000000);
 });

@@ -87,7 +87,11 @@ const TOOL_EXECUTORS = {
     return runShellCommand(args);
   },
   ask_question: async (args) => {
-    const questions = Array.isArray(args.questions) ? args.questions : [];
+    const raw = Array.isArray(args.questions) ? args.questions : [args.questions];
+    const questions = raw
+      .map((q) => (typeof q === 'string' ? { question: q } : q))
+      .filter((q) => q && typeof q.question === 'string' && q.question.trim());
+    if (!questions.length) throw new Error('ask_question needs at least one question in questions.');
     return {
       questions: questions
         .filter((q) => q && typeof q.question === 'string' && q.question.trim())
@@ -112,12 +116,104 @@ function isTerminalTool(name) {
   return TERMINAL_TOOLS.has(name);
 }
 
+function availableToolNames() {
+  return Object.keys(TOOL_EXECUTORS).filter((name) => name !== 'run_command' || isShellToolEnabled());
+}
+
+// Models sometimes wrap a valid name ("functions.get_time", "Get-Time",
+// "run-command"). Map those back to the real tool instead of failing the call.
+function resolveToolName(raw) {
+  const name = String(raw || '').trim();
+  if (TOOL_EXECUTORS[name]) return name;
+  const candidates = [name.toLowerCase(), name.toLowerCase().split(/[.:/]/).pop().replace(/-/g, '_')];
+  for (const candidate of candidates) {
+    const cleaned = candidate.replace(/[^a-z0-9_]/g, '');
+    if (TOOL_EXECUTORS[cleaned]) return cleaned;
+  }
+  return name;
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Turns the raw argument string of a tool call into an object. Common model
+// slips are repaired: code fences, leading prose, trailing commas and a
+// missing closing brace. Anything still unreadable returns an error the model
+// can act on.
+function parseToolArguments(raw) {
+  if (raw == null) return { args: {} };
+  if (isPlainObject(raw)) return { args: raw };
+  const text = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  if (!text) return { args: {} };
+
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  const attempts = [text];
+  if (start !== -1 && end > start) attempts.push(text.slice(start, end + 1));
+  if (start !== -1) attempts.push(`${text.slice(start)}}`);
+
+  for (const attempt of attempts) {
+    for (const variant of [attempt, attempt.replace(/,\s*([}\]])/g, '$1')]) {
+      try {
+        const parsed = JSON.parse(variant);
+        if (isPlainObject(parsed)) return { args: parsed };
+      } catch {
+        // Try the next repair.
+      }
+    }
+  }
+  return { error: 'The tool arguments were not a valid JSON object. Send the arguments again as a JSON object.' };
+}
+
+// Coerces values to the types declared in the tool schema ("5000" -> 5000,
+// "true" -> true, a single string -> ["..."]) so a type slip does not fail
+// the call.
+function normalizeToolArgs(name, args) {
+  const definition = TOOL_DEFINITIONS.find((tool) => tool.function.name === name);
+  const properties = definition && definition.function.parameters.properties;
+  if (!properties || !isPlainObject(args)) return args;
+  const normalized = { ...args };
+  for (const [key, schema] of Object.entries(properties)) {
+    const value = normalized[key];
+    if (value === undefined || value === null) continue;
+    if (schema.type === 'integer' || schema.type === 'number') {
+      if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) normalized[key] = Number(value);
+    } else if (schema.type === 'boolean') {
+      if (value === 'true') normalized[key] = true;
+      else if (value === 'false') normalized[key] = false;
+    } else if (schema.type === 'string') {
+      if (typeof value === 'number' || typeof value === 'boolean') normalized[key] = String(value);
+    } else if (schema.type === 'array' && !Array.isArray(value)) {
+      if (typeof value === 'string' && value.trim().startsWith('[')) {
+        try {
+          const parsed = JSON.parse(value);
+          if (Array.isArray(parsed)) normalized[key] = parsed;
+        } catch {
+          normalized[key] = [value];
+        }
+      } else {
+        normalized[key] = [value];
+      }
+    }
+  }
+  return normalized;
+}
+
 async function runTool(name, args) {
   const executor = TOOL_EXECUTORS[name];
   if (!executor) {
-    throw new Error(`Unknown tool: ${name}`);
+    throw new Error(`Unknown tool: ${name}. Available tools: ${availableToolNames().join(', ')}.`);
   }
   return executor(args);
 }
 
-module.exports = { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled };
+module.exports = {
+  TOOL_DEFINITIONS,
+  runTool,
+  isTerminalTool,
+  isShellToolEnabled,
+  resolveToolName,
+  parseToolArguments,
+  normalizeToolArgs,
+};
