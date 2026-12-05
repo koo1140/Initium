@@ -16,22 +16,88 @@ function deriveTitle(text) {
   return cleaned || 'New chat';
 }
 
+// A LIKE term is the user's text, not a pattern: %, _ and the escape
+// character itself have to be escaped so a query like "100%" only finds the
+// chats that actually contain those three characters.
+function escapeLikeTerm(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+
+// The exact place a message matched can be far down a long reply. Keep a
+// short window around it so the history navigator can show why the chat is
+// in the results without shipping the whole message to the browser.
+function buildSearchSnippet(content, query) {
+  const text = String(content || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const needle = String(query || '');
+  if (!needle) return text.length > 160 ? text.slice(0, 160) + '…' : text;
+  const index = text.toLocaleLowerCase().indexOf(needle.toLocaleLowerCase());
+  const start = index > 36 ? index - 36 : 0;
+  const end = Math.min(
+    text.length,
+    Math.max(start + 160, index >= 0 ? index + needle.length : 0)
+  );
+  let snippet = text.slice(start, end);
+  if (start > 0) snippet = '…' + snippet;
+  if (end < text.length) snippet += '…';
+  return snippet;
+}
+
 async function listConversations(userId, options = {}) {
   const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : null;
   const offset = Number.isInteger(options.offset) && options.offset > 0 ? options.offset : 0;
-  const args = [userId];
-  let sql = 'SELECT id, title, created_at, updated_at, operations FROM conversations WHERE user_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC';
+  const query = typeof options.query === 'string' ? options.query.trim().slice(0, 200) : '';
+  const mode = options.mode === 'title' || options.mode === 'content' ? options.mode : 'both';
+  const like = query ? `%${escapeLikeTerm(query)}%` : null;
+  const selectArgs = [];
+
+  let sql = 'SELECT c.id, c.title, c.created_at, c.updated_at, c.operations';
+  if (like && mode !== 'title') {
+    // The first matching message is enough to explain a content hit.
+    sql += ", (SELECT m.content FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ? ESCAPE '\\' ORDER BY m.created_at ASC, m.rowid ASC LIMIT 1) AS match_content";
+    selectArgs.push(like);
+  }
+
+  let where = 'c.user_id = ?';
+  const whereArgs = [userId];
+  if (like) {
+    if (mode === 'title') {
+      where += " AND c.title LIKE ? ESCAPE '\\'";
+      whereArgs.push(like);
+    } else if (mode === 'content') {
+      where += " AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ? ESCAPE '\\')";
+      whereArgs.push(like);
+    } else {
+      where += " AND (c.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ? ESCAPE '\\'))";
+      whereArgs.push(like, like);
+    }
+  }
+
+  sql += ' FROM conversations c WHERE ' + where + ' ORDER BY c.updated_at DESC, c.created_at DESC, c.id DESC';
+  const args = selectArgs.concat(whereArgs);
   if (limit) {
     sql += ' LIMIT ? OFFSET ?';
     args.push(limit, offset);
   }
+
   const result = await db.execute({ sql, args });
-  if (!limit) return { rows: result.rows, total: result.rows.length };
+  const rows = result.rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    operations: row.operations,
+    snippet: like && mode !== 'title' && row.match_content
+      ? buildSearchSnippet(row.match_content, query)
+      : '',
+  }));
+
+  if (!limit) return { rows, total: rows.length };
   const count = await db.execute({
-    sql: 'SELECT COUNT(*) AS total FROM conversations WHERE user_id = ?',
-    args: [userId],
+    sql: 'SELECT COUNT(*) AS total FROM conversations c WHERE ' + where,
+    args: whereArgs,
   });
-  return { rows: result.rows, total: Number(count.rows[0] && count.rows[0].total) || 0 };
+  return { rows, total: Number(count.rows[0] && count.rows[0].total) || 0 };
 }
 
 async function getConversation(userId, conversationId, options = {}) {
@@ -229,6 +295,48 @@ async function updateAssistantMessage(conversationId, messageId, content) {
   });
 }
 
+// Editing always works on the trailing user turn: only that message is
+// still coupled to a reply nobody has built on yet. The message keeps its
+// id, time and place in the transcript; the assistant reply it produced is
+// removed so the edited message can be answered again from a clean history.
+async function prepareEdit(conversationId, content) {
+  const result = await db.execute({
+    sql: 'SELECT id, role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC',
+    args: [conversationId],
+  });
+  const rows = result.rows;
+  let userIndex = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i].role === 'user') {
+      userIndex = i;
+      break;
+    }
+  }
+  if (userIndex === -1) return null;
+
+  const userMessageId = rows[userIndex].id;
+  const previousContent = rows[userIndex].content;
+  // Anything after the latest user message is the reply (or a failed reply)
+  // that belonged to the old wording. Leaving it in place would make the
+  // model answer the edited turn twice in a row.
+  const removedMessageIds = rows.slice(userIndex + 1).map((row) => row.id);
+
+  await db.execute({
+    sql: 'UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?',
+    args: [content, userMessageId, conversationId],
+  });
+
+  if (removedMessageIds.length) {
+    const placeholders = removedMessageIds.map(() => '?').join(', ');
+    await db.execute({
+      sql: `DELETE FROM messages WHERE conversation_id = ? AND id IN (${placeholders})`,
+      args: [conversationId, ...removedMessageIds],
+    });
+  }
+
+  return { userMessageId, previousContent, removedMessageIds };
+}
+
 async function prepareRetry(conversationId, assistantMessageId) {
   const result = await db.execute({
     sql: 'SELECT id, role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC',
@@ -334,6 +442,7 @@ module.exports = {
   saveMessage,
   updateLastAssistantMessage,
   updateAssistantMessage,
+  prepareEdit,
   prepareRetry,
   findUserMessageByClientRequestId,
   deleteConversation,

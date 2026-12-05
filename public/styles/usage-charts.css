@@ -18,6 +18,7 @@
   --uc-track: color-mix(in srgb, var(--fg-muted, #6b7280) 16%, var(--bg, transparent));
   --uc-empty-surface: var(--surface-raised, transparent);
   --uc-hover-surface: color-mix(in srgb, var(--chat-popover-surface, transparent) 58%, transparent);
+  --uc-band: color-mix(in srgb, var(--fg-muted, #6b7280) 9%, transparent);
 
   box-sizing: border-box;
   width: 100%;
@@ -32,6 +33,13 @@
 .uc-root *::before,
 .uc-root *::after {
   box-sizing: border-box;
+}
+
+/* Charts are one keyboard stop; focus paints only for keyboard users. */
+.uc-root:focus-visible {
+  outline: 2px solid var(--uc-accent);
+  outline-offset: 4px;
+  border-radius: 10px;
 }
 
 /* Responsive SVG: the viewBox scales the drawing to the mount width. */
@@ -102,6 +110,137 @@
   clip-path: inset(50%) !important;
   white-space: nowrap !important;
   border: 0 !important;
+}
+
+/* ------------------------------------------------------------------ *
+ * Hover tooltip
+ * ------------------------------------------------------------------ */
+
+/* Appended to <body>, so it inherits the app theme tokens directly. */
+.uc-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1200;
+  min-width: 132px;
+  max-width: min(300px, calc(100vw - 20px));
+  padding: 8px 10px;
+  border: 1px solid var(--outline-subtle, rgba(127, 127, 127, 0.3));
+  border-radius: 9px;
+  color: var(--fg, #111);
+  background: color-mix(in srgb, var(--bg, #fff) 97%, var(--fg, #111));
+  box-shadow: var(--chat-shadow-menu, 0 10px 28px rgba(0, 0, 0, 0.18));
+  font-family: var(--chat-font, inherit);
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(2px);
+  transition: opacity 0.1s ease, transform 0.1s ease, visibility 0.1s;
+}
+
+.uc-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.uc-tooltip-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--fg, #111);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.uc-tooltip-title-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.uc-tooltip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.uc-tooltip-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.uc-tooltip-swatch {
+  flex: 0 0 8px;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg, currentColor) 14%, transparent);
+}
+
+.uc-tooltip-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted, #6b7280);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uc-tooltip-value {
+  flex: 0 0 auto;
+  color: var(--fg, #111);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.uc-tooltip-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-bottom: 5px;
+  color: var(--fg, #111);
+  line-height: 1.2;
+}
+
+.uc-tooltip-hero-label {
+  color: var(--fg-muted, #6b7280);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.uc-tooltip-hero-value {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.uc-tooltip-share {
+  margin-left: 5px;
+  color: var(--fg-muted, #6b7280);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.uc-tooltip-detail {
+  margin-top: 1px;
+  color: var(--fg-muted, #6b7280);
+  font-size: 11px;
+}
+
+.uc-tooltip-foot {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--nav-border, rgba(127, 127, 127, 0.22));
+  color: var(--fg-muted, #6b7280);
+  font-size: 11px;
 }
 
 /* ------------------------------------------------------------------ *
@@ -187,6 +326,36 @@
   height: auto;
 }
 
+.uc-bar-segment {
+  transition: opacity 140ms ease;
+}
+
+/* Shared column band under the bars; moved to the active column. */
+.uc-bar-band {
+  fill: var(--uc-band);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.uc-bar-band.is-active {
+  opacity: 1;
+}
+
+/* Transparent full-column hit band; pointer-events makes it hittable. */
+.uc-bar-hit {
+  fill: transparent;
+  pointer-events: all;
+}
+
+.uc-bars.uc-is-hovering .uc-bar-segment {
+  opacity: 0.42;
+}
+
+.uc-bars.uc-is-hovering .uc-bar.is-active .uc-bar-segment {
+  opacity: 1;
+}
+
 /* ------------------------------------------------------------------ *
  * Donut
  * ------------------------------------------------------------------ */
@@ -214,6 +383,22 @@
 .uc-donut-segment {
   fill: none;
   stroke-width: 22;
+  transition: opacity 140ms ease;
+}
+
+/* Invisible wider stroke arcs: easier hover targets than the 22px ring. */
+.uc-donut-hit {
+  fill: none;
+  stroke: transparent;
+  pointer-events: stroke;
+}
+
+.uc-donut-svg.uc-is-hovering .uc-donut-segment {
+  opacity: 0.38;
+}
+
+.uc-donut-svg.uc-is-hovering .uc-donut-segment.is-active {
+  opacity: 1;
 }
 
 .uc-donut-value {
@@ -267,7 +452,8 @@
   transition: background-color 150ms ease;
 }
 
-.uc-hbar:hover {
+.uc-hbar:hover,
+.uc-hbar.is-active {
   background: var(--uc-hover-surface);
 }
 
@@ -360,7 +546,8 @@
   .uc-root,
   .uc-root *,
   .uc-root *::before,
-  .uc-root *::after {
+  .uc-root *::after,
+  .uc-tooltip {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;

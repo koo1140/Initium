@@ -342,4 +342,38 @@
     'actions.deleteCurrentDesc': 'Hapus obrolan ini secara permanen',
     'settings.languageAuto': 'Deteksi otomatis'
   });
+
+  // The title/content/both switch added to the history navigator. Kept in
+  // one table because every pack needs the same five labels.
+  var searchModeLabels = {
+    ro: { label: 'Caută în', title: 'Titlu', content: 'Conținut', both: 'Ambele', searching: 'Se caută…' },
+    hi: { label: 'इसमें खोजें', title: 'शीर्षक', content: 'सामग्री', both: 'दोनों', searching: 'खोजा जा रहा है…' },
+    es: { label: 'Buscar en', title: 'Título', content: 'Contenido', both: 'Ambos', searching: 'Buscando…' },
+    fr: { label: 'Rechercher dans', title: 'Titre', content: 'Contenu', both: 'Les deux', searching: 'Recherche…' },
+    de: { label: 'Suchen in', title: 'Titel', content: 'Inhalt', both: 'Beides', searching: 'Suche…' },
+    it: { label: 'Cerca in', title: 'Titolo', content: 'Contenuto', both: 'Entrambi', searching: 'Ricerca in corso…' },
+    pt: { label: 'Pesquisar em', title: 'Título', content: 'Conteúdo', both: 'Ambos', searching: 'Pesquisando…' },
+    nl: { label: 'Zoeken in', title: 'Titel', content: 'Inhoud', both: 'Beide', searching: 'Zoeken…' },
+    ru: { label: 'Искать в', title: 'Заголовок', content: 'Содержимое', both: 'Везде', searching: 'Поиск…' },
+    uk: { label: 'Шукати в', title: 'Заголовок', content: 'Вміст', both: 'Обидва', searching: 'Пошук…' },
+    pl: { label: 'Szukaj w', title: 'Tytuł', content: 'Treść', both: 'Oba', searching: 'Wyszukiwanie…' },
+    tr: { label: 'Ara', title: 'Başlık', content: 'İçerik', both: 'Her ikisi', searching: 'Aranıyor…' },
+    ar: { label: 'البحث في', title: 'العنوان', content: 'المحتوى', both: 'كلاهما', searching: 'جارٍ البحث…' },
+    he: { label: 'חיפוש ב', title: 'כותרת', content: 'תוכן', both: 'שניהם', searching: 'מחפש…' },
+    zh: { label: '搜索范围', title: '标题', content: '内容', both: '两者', searching: '正在搜索…' },
+    ja: { label: '検索対象', title: 'タイトル', content: '内容', both: '両方', searching: '検索中…' },
+    ko: { label: '검색 범위', title: '제목', content: '내용', both: '둘 다', searching: '검색 중…' },
+    vi: { label: 'Tìm trong', title: 'Tiêu đề', content: 'Nội dung', both: 'Cả hai', searching: 'Đang tìm…' },
+    id: { label: 'Cari di', title: 'Judul', content: 'Konten', both: 'Keduanya', searching: 'Mencari…' }
+  };
+  Object.keys(searchModeLabels).forEach(function (code) {
+    var labels = searchModeLabels[code];
+    languages[code] = Object.assign(languages[code] || {}, {
+      'historyNav.modeLabel': labels.label,
+      'historyNav.modeTitle': labels.title,
+      'historyNav.modeContent': labels.content,
+      'historyNav.modeBoth': labels.both,
+      'historyNav.searching': labels.searching
+    });
+  });
 })();

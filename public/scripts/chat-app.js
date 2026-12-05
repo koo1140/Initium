@@ -19,6 +19,7 @@
       var sidebarToggle = document.getElementById('sidebar-toggle');
       var sidebarToggleMobile = document.getElementById('sidebar-toggle-mobile');
       var sidebarBackdrop = document.getElementById('chat-sidebar-backdrop');
+      var sidebarSearchBtn = document.getElementById('sidebar-search-btn');
       var historyList = document.getElementById('history-list');
       var historyEmpty = document.getElementById('history-empty');
 
@@ -637,6 +638,17 @@
       var activityDetailStamp = document.getElementById('activity-detail-stamp');
       var activityDetailBody = document.getElementById('activity-detail-body');
 
+      // The message-level activity popup. It is the pill's menu narrowed to
+      // one turn: same surface, same rows, same detail popup - only the list
+      // is filtered to the assistant message the "View activity" button sits
+      // under. It is built on demand and parked in chatMain, where the pill's
+      // own menu lives, so both popups share one positioning system.
+      var turnActivityMenu = null;
+      var turnActivityMenuOpen = false;
+      var turnActivityAnchor = null;
+      var turnActivityRow = null;
+      var turnActivityPaint = '';
+
       // The two header pills are moved out of the 66px header strip and into
       // the chat main box, so they can be snapped to any corner of the
       // conversation area. The header stays as a spacer; the pills float
@@ -915,10 +927,16 @@
           var endDate = opsAsDate(finishedAt);
           durationMs = startDate && endDate ? Math.max(0, endDate.getTime() - startDate.getTime()) : 0;
         }
+        // Older answer rows were written before the message id had its own
+        // column, but the same id is already inside their details. Fall back
+        // to it so a reloaded turn can still find its activity.
+        var detailMessageId = record.details && typeof record.details === 'object'
+          ? record.details.messageId
+          : null;
         return {
           id: String(record.id || ('activity-' + Date.now() + '-' + Math.random().toString(36).slice(2))),
           conversationId: record.conversationId || record.conversation_id || null,
-          messageId: record.messageId || record.message_id || null,
+          messageId: record.messageId || record.message_id || detailMessageId || null,
           kind: record.kind,
           label: record.label || opsLabels[record.kind] || record.kind,
           status: record.status || 'success',
@@ -1196,10 +1214,247 @@
         });
       }
 
+      // One running operation as a menu row. Shared by the pill's full-chat
+      // menu and the per-turn popup under an assistant message.
+      function createActiveActivityRow(op) {
+        var row = document.createElement('div');
+        row.className = 'activity-item is-active' + (op.ended ? ' is-ending' : '');
+        row.setAttribute('data-status', 'running');
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
+        // Lucide's loader-circle, same spinner the pill itself carries.
+        row.innerHTML =
+          '<svg class="activity-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+          ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+        var name = document.createElement('span');
+        name.className = 'activity-name';
+        name.textContent = op.label;
+        var meta = document.createElement('span');
+        meta.className = 'activity-meta';
+        var time = document.createElement('span');
+        time.className = 'activity-time';
+        time.textContent = opsFormatClock(op.startedAt);
+        meta.appendChild(time);
+        row.appendChild(name);
+        row.appendChild(meta);
+        row.setAttribute('aria-label', op.label + ' · ' + activityStatusLabel('running'));
+        row.setAttribute('title', translate('activity.detail.open'));
+        row.addEventListener('click', function () {
+          lastActivityFocus = row;
+          openActivityDetail({
+            id: op.activityId || op.id,
+            kind: op.kind,
+            label: op.label,
+            status: 'running',
+            startedAt: new Date(op.startedAt).toISOString(),
+            finishedAt: null,
+            inputTokens: null,
+            outputTokens: null,
+            details: {},
+          });
+        });
+        row.addEventListener('keydown', function (event) {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          row.click();
+        });
+        return row;
+      }
+
+      // One archived operation as a menu row. Also shared by both popups.
+      function createHistoryActivityRow(entry) {
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'activity-item is-history';
+        row.setAttribute('data-status', entry.status || 'success');
+        row.innerHTML = activityStatusIcon(entry.status || 'success');
+        var name = document.createElement('span');
+        name.className = 'activity-name';
+        name.textContent = entry.label;
+        var meta = document.createElement('span');
+        meta.className = 'activity-meta';
+        var time = document.createElement('span');
+        time.className = 'activity-time';
+        time.textContent = opsFormatClock(entry.startedAt);
+        meta.appendChild(time);
+        var duration = document.createElement('span');
+        duration.className = 'activity-duration';
+        duration.textContent = opsFormatDuration(entry.durationMs);
+        meta.appendChild(duration);
+        row.appendChild(name);
+        row.appendChild(meta);
+        row.setAttribute('aria-label', entry.label + ' · ' + activityStatusLabel(entry.status || 'success') + ' · ' + opsFormatStamp(entry.startedAt));
+        row.setAttribute('title', translate('activity.detail.open'));
+        row.setAttribute('aria-haspopup', 'dialog');
+        row.addEventListener('click', function () {
+          lastActivityFocus = row;
+          openActivityDetail(entry);
+        });
+        return row;
+      }
+
+      // The per-turn popup is built once and refilled on demand. It shares
+      // .activity-menu with the pill's menu (surface, width, scrolling,
+      // animation) and adds a single "Activity log" heading above the rows.
+      function ensureTurnActivityMenu() {
+        if (turnActivityMenu && turnActivityMenu.isConnected) return turnActivityMenu;
+        if (!chatMain) return null;
+        turnActivityMenu = document.createElement('div');
+        turnActivityMenu.className = 'activity-menu activity-turn-menu';
+        turnActivityMenu.id = 'activity-turn-menu';
+        turnActivityMenu.hidden = true;
+        turnActivityMenu.setAttribute('role', 'dialog');
+        turnActivityMenu.innerHTML =
+          '<p class="activity-turn-heading" id="activity-turn-heading"></p>' +
+          '<div class="activity-list" id="activity-turn-list"></div>' +
+          '<p class="activity-empty" id="activity-turn-empty"></p>';
+        chatMain.appendChild(turnActivityMenu);
+        return turnActivityMenu;
+      }
+
+      function turnActivityMatches(entry, messageId) {
+        return Boolean(messageId && entry && entry.messageId &&
+          String(entry.messageId) === String(messageId));
+      }
+
+      // Everything the popup lists belongs to one assistant message: the
+      // answer record, the title job and any retry record all carry its id.
+      // A still-running operation is matched by the row it belongs to (the
+      // answer has no message id until the server has saved it).
+      function paintTurnActivityMenu() {
+        if (!turnActivityMenuOpen || !turnActivityRow) return;
+        var menu = ensureTurnActivityMenu();
+        if (!menu) return;
+        var messageId = turnActivityRow.getAttribute('data-assistant-message-id');
+        var active = opsActive.filter(function (op) {
+          if (op.ended) return false;
+          if (op.row === turnActivityRow) return true;
+          return turnActivityMatches({ messageId: op.messageId }, messageId);
+        });
+        var history = messageId
+          ? opsHistoryFor(currentConversationId).filter(function (entry) {
+              return turnActivityMatches(entry, messageId);
+            })
+          : [];
+        var signature = (messageId || '') + '|' + active.map(function (op) {
+          return op.id + ':' + op.kind + ':' + op.startedAt + ':' + (op.activityId || '');
+        }).join('|') + '#' + history.map(function (entry) {
+          return entry.id + ':' + entry.status + ':' + entry.startedAt + ':' + entry.finishedAt +
+            ':' + entry.inputTokens + ':' + entry.outputTokens;
+        }).join('|');
+        if (signature === turnActivityPaint) {
+          positionTurnActivityMenu();
+          return;
+        }
+        turnActivityPaint = signature;
+
+        var heading = menu.querySelector('#activity-turn-heading');
+        var list = menu.querySelector('#activity-turn-list');
+        var empty = menu.querySelector('#activity-turn-empty');
+
+        if (heading) heading.textContent = translate('activity.turn.title');
+        setHidden(empty, active.length > 0 || history.length > 0);
+        if (empty) empty.textContent = translate('activity.turn.empty');
+
+        if (list) {
+          list.textContent = '';
+          active.forEach(function (op) {
+            list.appendChild(createActiveActivityRow(op));
+          });
+          history.forEach(function (entry) {
+            list.appendChild(createHistoryActivityRow(entry));
+          });
+        }
+        positionTurnActivityMenu();
+      }
+
+      // Anchor the turn popup under its button, flipping above it when the
+      // bottom of the chat area is near, and keeping it inside the chat box.
+      function positionTurnActivityMenu() {
+        if (!turnActivityMenuOpen || !turnActivityMenu || !turnActivityAnchor || !chatMain) return;
+        if (!turnActivityAnchor.isConnected) {
+          closeTurnActivityMenu(false);
+          return;
+        }
+        var mainRect = chatMain.getBoundingClientRect();
+        var anchorRect = turnActivityAnchor.getBoundingClientRect();
+        // A message scrolled out of the chat area has no button to point at,
+        // so its popup goes away instead of pinning itself to an edge.
+        if (anchorRect.bottom < mainRect.top || anchorRect.top > mainRect.bottom) {
+          closeTurnActivityMenu(false);
+          return;
+        }
+        turnActivityMenu.style.maxHeight = Math.max(160, Math.min(440, chatMain.clientHeight - 24)) + 'px';
+        var menuWidth = turnActivityMenu.offsetWidth || 280;
+        var menuHeight = turnActivityMenu.offsetHeight || 0;
+        var left = anchorRect.left - mainRect.left;
+        if (left + menuWidth > chatMain.clientWidth - 12) {
+          left = Math.max(12, chatMain.clientWidth - menuWidth - 12);
+        }
+        left = Math.max(12, left);
+        var top = anchorRect.bottom - mainRect.top + 8;
+        if (top + menuHeight > chatMain.clientHeight - 12) {
+          top = Math.max(12, anchorRect.top - mainRect.top - menuHeight - 8);
+        }
+        turnActivityMenu.style.left = left + 'px';
+        turnActivityMenu.style.top = top + 'px';
+        turnActivityMenu.style.right = 'auto';
+      }
+
+      function closeTurnActivityMenu(restoreFocus) {
+        if (!turnActivityMenuOpen) return;
+        var anchor = turnActivityAnchor;
+        var row = turnActivityRow;
+        var focusInside = turnActivityMenu && turnActivityMenu.contains(document.activeElement);
+        turnActivityMenuOpen = false;
+        turnActivityAnchor = null;
+        turnActivityRow = null;
+        turnActivityPaint = '';
+        if (anchor) anchor.setAttribute('aria-expanded', 'false');
+        // Keep the message controls visible while its popup is open, even
+        // when the pointer leaves the message to reach the menu.
+        if (row) row.classList.remove('is-activity-open');
+        if (turnActivityMenu) setHidden(turnActivityMenu, true);
+        if (restoreFocus !== false && focusInside && anchor && anchor.isConnected) {
+          anchor.focus({ preventScroll: true });
+        }
+      }
+
+      function openTurnActivityMenu(row, anchor) {
+        var menu = ensureTurnActivityMenu();
+        if (!menu) return;
+        if (turnActivityMenuOpen && turnActivityAnchor === anchor) {
+          closeTurnActivityMenu(false);
+          return;
+        }
+        closeTurnActivityMenu(false);
+        turnActivityRow = row;
+        turnActivityAnchor = anchor;
+        turnActivityMenuOpen = true;
+        turnActivityPaint = '';
+        if (row) row.classList.add('is-activity-open');
+        menu.setAttribute('aria-label', translate('activity.turn.title'));
+        paintTurnActivityMenu();
+        setHidden(menu, false);
+        if (anchor) anchor.setAttribute('aria-expanded', 'true');
+        menu.scrollTop = 0;
+        positionTurnActivityMenu();
+        var firstRow = menu.querySelector('.activity-item');
+        if (firstRow) firstRow.focus({ preventScroll: true });
+      }
+
+      // Scroll and resize move the button, so the popup follows it instead of
+      // drifting away from the message it belongs to.
+      chatWrap.addEventListener('scroll', positionTurnActivityMenu);
+      window.addEventListener('resize', positionTurnActivityMenu);
+
       // The floating menu: running tasks at the top, completed work below,
       // newest first. The whole panel scrolls when a turn has run many jobs,
       // so the active section never gets pushed off the top.
       function paintOpsMenu() {
+        // Keep an open per-turn popup live while the turn is still working.
+        paintTurnActivityMenu();
         if (!activityActiveList && !activityHistoryList) return;
         var history = opsHistoryFor(currentConversationId);
         var signature = currentConversationId + '|' + opsActive.map(function (op) {
@@ -1214,49 +1469,7 @@
         if (activityActiveList) {
           activityActiveList.textContent = '';
           opsActive.forEach(function (op) {
-            var row = document.createElement('div');
-            row.className = 'activity-item is-active' + (op.ended ? ' is-ending' : '');
-            row.setAttribute('data-status', 'running');
-            row.setAttribute('role', 'button');
-            row.setAttribute('tabindex', '0');
-            // Lucide's loader-circle, same spinner the pill itself carries.
-            row.innerHTML =
-              '<svg class="activity-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
-              ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-              '<path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
-            var name = document.createElement('span');
-            name.className = 'activity-name';
-            name.textContent = op.label;
-            var meta = document.createElement('span');
-            meta.className = 'activity-meta';
-            var time = document.createElement('span');
-            time.className = 'activity-time';
-            time.textContent = opsFormatClock(op.startedAt);
-            meta.appendChild(time);
-            row.appendChild(name);
-            row.appendChild(meta);
-            row.setAttribute('aria-label', op.label + ' · ' + activityStatusLabel('running'));
-            row.setAttribute('title', translate('activity.detail.open'));
-            row.addEventListener('click', function () {
-              lastActivityFocus = row;
-              openActivityDetail({
-                id: op.activityId || op.id,
-                kind: op.kind,
-                label: op.label,
-                status: 'running',
-                startedAt: new Date(op.startedAt).toISOString(),
-                finishedAt: null,
-                inputTokens: null,
-                outputTokens: null,
-                details: {},
-              });
-            });
-            row.addEventListener('keydown', function (event) {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              row.click();
-            });
-            activityActiveList.appendChild(row);
+            activityActiveList.appendChild(createActiveActivityRow(op));
           });
         }
         setHidden(activityEmpty, opsActive.length > 0);
@@ -1277,34 +1490,7 @@
               activityHistoryList.appendChild(separator);
             }
             previousStartedAt = startedAt;
-            var row = document.createElement('button');
-            row.type = 'button';
-            row.className = 'activity-item is-history';
-            row.setAttribute('data-status', entry.status || 'success');
-            row.innerHTML = activityStatusIcon(entry.status || 'success');
-            var name = document.createElement('span');
-            name.className = 'activity-name';
-            name.textContent = entry.label;
-            var meta = document.createElement('span');
-            meta.className = 'activity-meta';
-            var time = document.createElement('span');
-            time.className = 'activity-time';
-            time.textContent = opsFormatClock(entry.startedAt);
-            meta.appendChild(time);
-            var duration = document.createElement('span');
-            duration.className = 'activity-duration';
-            duration.textContent = opsFormatDuration(entry.durationMs);
-            meta.appendChild(duration);
-            row.appendChild(name);
-            row.appendChild(meta);
-            row.setAttribute('aria-label', entry.label + ' · ' + activityStatusLabel(entry.status || 'success') + ' · ' + opsFormatStamp(entry.startedAt));
-            row.setAttribute('title', translate('activity.detail.open'));
-            row.setAttribute('aria-haspopup', 'dialog');
-            row.addEventListener('click', function () {
-              lastActivityFocus = row;
-              openActivityDetail(entry);
-            });
-            activityHistoryList.appendChild(row);
+            activityHistoryList.appendChild(createHistoryActivityRow(entry));
           });
         }
         setHidden(activityHistoryEmpty, history.length > 0);
@@ -1390,6 +1576,11 @@
           label: opsLabels[kind] || kind,
           startedAt: isNaN(startedAt) ? Date.now() : startedAt,
           conversationId: conversationId || currentConversationId || null,
+          // The assistant message this work belongs to, when it is known.
+          // The answer operation learns its row before the server has named
+          // the saved message; the title and retry jobs arrive with an id.
+          messageId: meta.messageId || null,
+          row: meta.row || null,
         };
         // The row joins the list before the count is bumped, so the
         // repaint inside opsCount sees the work as running and lets the
@@ -1426,7 +1617,8 @@
               history.unshift({
                 id: recordId,
                 conversationId: op.conversationId || currentConversationId || null,
-                messageId: null,
+                messageId: op.messageId ||
+                  (op.row && op.row.getAttribute('data-assistant-message-id')) || null,
                 kind: op.kind,
                 label: op.label,
                 status: 'success',
@@ -1573,6 +1765,17 @@
         });
       }
       document.addEventListener('click', function (event) {
+        // The per-turn popup has its own anchor (the message's button) and
+        // shares the detail popup, so it answers to the same outside-click
+        // rules as the pill menu.
+        if (turnActivityMenuOpen) {
+          var insideTurnMenu = turnActivityMenu && turnActivityMenu.contains(event.target);
+          var insideTurnAnchor = turnActivityAnchor && turnActivityAnchor.contains(event.target);
+          var insideTurnDetail = activityDetail && activityDetail.contains(event.target);
+          if (!insideTurnMenu && !insideTurnAnchor && !insideTurnDetail) {
+            closeTurnActivityMenu(false);
+          }
+        }
         if (!opsMenuOpen) return;
         var insideMenu = activityMenu && activityMenu.contains(event.target);
         var insidePill = activityToggle && activityToggle.contains(event.target);
@@ -1580,8 +1783,12 @@
         if (!insideMenu && !insidePill && !insideDetail) setOpsMenuOpen(false);
       });
       document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && opsMenuOpen) setOpsMenuOpen(false);
+        // Close the details card first: it hands focus back to the row that
+        // opened it, so closing the menu underneath can then restore focus
+        // to the button the row was reached from.
         if (event.key === 'Escape' && activityDetail && !activityDetail.hasAttribute('hidden')) closeActivityDetail();
+        if (event.key === 'Escape' && turnActivityMenuOpen) closeTurnActivityMenu();
+        if (event.key === 'Escape' && opsMenuOpen) setOpsMenuOpen(false);
       });
 
       // ---------- Corner-snapping pills ----------
@@ -1610,28 +1817,47 @@
         }
       }
 
+      function clonePillLayout(layout) {
+        return {
+          left: layout.left,
+          activity: layout.activity,
+          order: layout.order.slice(),
+          stack: layout.stack,
+        };
+      }
+
+      function applyPillLayout(layout) {
+        pillLayout.left = layout.left;
+        pillLayout.activity = layout.activity;
+        pillLayout.order = layout.order.slice();
+        pillLayout.stack = layout.stack;
+      }
+
       // The slot each pill occupies, in chat-main coordinates. The two pills
       // share a corner by stacking vertically: order[0] sits nearest the
       // corner, order[1] just inside it. Bottom corners stack upward so the
       // group grows away from the composer instead of into it.
-      function pillSlot(name) {
+      // A layout can be passed in to measure a prospective drop without
+      // committing it (the drag preview does exactly that).
+      function pillSlot(name, layout) {
         var pill = pillElement(name);
         if (!pill || !chatMain) return null;
+        layout = layout || pillLayout;
         var width = pill.offsetWidth || 0;
         var height = pill.offsetHeight || 0;
         var corner = desktopPillLayout()
-          ? pillLayout[name]
+          ? layout[name]
           : (name === 'left' ? 'tl' : 'tr');
-        var sameCorner = desktopPillLayout() && pillLayout.left === pillLayout.activity;
-        var index = sameCorner ? Math.max(0, pillLayout.order.indexOf(name)) : 0;
-        var stack = sameCorner ? pillLayout.stack : 'rows';
+        var sameCorner = desktopPillLayout() && layout.left === layout.activity;
+        var index = sameCorner ? Math.max(0, layout.order.indexOf(name)) : 0;
+        var stack = sameCorner ? layout.stack : 'rows';
         var gap = 8;
         var sidePad = desktopPillLayout() ? 16 : 12;
         var topPad = desktopPillLayout() ? 14 : 12;
         var bottomPad = desktopPillLayout() ? 14 : 12;
         var inlineOffset = 0;
         if (stack === 'inline' && index > 0) {
-          pillLayout.order.slice(0, index).forEach(function (otherName) {
+          layout.order.slice(0, index).forEach(function (otherName) {
             var other = pillElement(otherName);
             inlineOffset += (other ? other.offsetWidth : 0) + gap;
           });
@@ -1649,6 +1875,62 @@
           y = chatMain.clientHeight - bottomPad - height - (stack === 'rows' ? index * (height + gap) : 0);
         }
         return { x: Math.max(8, x), y: Math.max(8, y), corner: corner };
+      }
+
+      // What a drop at this point would do, worked out without saving
+      // anything: the corner it would take and the layout that would put it
+      // there. The drag preview and the actual release both read this, so
+      // the ghost cannot promise one slot while the pill lands in another.
+      function resolvePillDrop(name, centerX, centerY, width, height, startLayout) {
+        // Brought back onto the slot it started in: restore the exact
+        // layout the drag began with. Recomputing it would read that spot
+        // as a drop onto the sibling whenever the two share a corner, and
+        // could flip their order or stack even though the pill came home.
+        if (startLayout) {
+          var home = pillSlot(name, startLayout);
+          if (home && Math.hypot(
+            centerX - (home.x + width / 2),
+            centerY - (home.y + height / 2)
+          ) <= 24) {
+            return { corner: home.corner, layout: clonePillLayout(startLayout), slot: home };
+          }
+        }
+
+        var best = null;
+        PILL_CORNERS.forEach(function (corner) {
+          var cornerX = corner.charAt(1) === 'l' ? 16 + width / 2 : chatMain.clientWidth - 18 - width / 2;
+          var bottomPad = 14;
+          var cornerY = corner.charAt(0) === 't' ? 14 + height / 2 : chatMain.clientHeight - bottomPad - height / 2;
+          var distance = Math.hypot(centerX - cornerX, centerY - cornerY);
+          if (!best || distance < best.distance) best = { corner: corner, distance: distance };
+        });
+        var layout = clonePillLayout(pillLayout);
+        if (!best) return { corner: null, layout: layout, slot: null };
+        var otherName = name === 'left' ? 'activity' : 'left';
+        var other = pillElement(otherName);
+        if (other && desktopPillLayout() && best.corner === layout[otherName]) {
+          var otherRect = other.getBoundingClientRect();
+          var mainRect = chatMain.getBoundingClientRect();
+          var otherCenterX = otherRect.left + otherRect.width / 2 - mainRect.left;
+          var otherCenterY = otherRect.top + otherRect.height / 2 - mainRect.top;
+          var dx = centerX - otherCenterX;
+          var dy = centerY - otherCenterY;
+          // Inline is the easy/expected result when dropping one pill onto
+          // the other. Rows need a deliberate vertical drop above or below.
+          var useInline = Math.abs(dy) < 24 || Math.abs(dx) >= Math.abs(dy);
+          layout.stack = useInline ? 'inline' : 'rows';
+          var closerToCorner;
+          if (useInline) {
+            closerToCorner = best.corner.charAt(1) === 'l' ? dx <= 0 : dx >= 0;
+          } else {
+            closerToCorner = best.corner.charAt(0) === 't' ? dy <= 0 : dy >= 0;
+          }
+          layout.order = closerToCorner
+            ? [name, otherName]
+            : [otherName, name];
+        }
+        layout[name] = best.corner;
+        return { corner: best.corner, layout: layout, slot: pillSlot(name, layout) };
       }
 
       // A pill in a bottom corner must not sit on top of the composer, so
@@ -1724,6 +2006,40 @@
         requestAnimationFrame(frame);
       }
 
+      // The ghost slot shown while dragging. It is created on the first
+      // drag and then reused; it always takes the pill's footprint, so the
+      // outline is exactly where the pill will sit after the snap.
+      var pillDropPreview = null;
+      var pillDropPreviewSignature = '';
+
+      function hidePillDropPreview() {
+        if (pillDropPreview) pillDropPreview.classList.remove('is-visible');
+        pillDropPreviewSignature = '';
+      }
+
+      function showPillDropPreview(drop, width, height) {
+        if (!drop || !drop.corner || !drop.slot) {
+          hidePillDropPreview();
+          return;
+        }
+        if (!pillDropPreview) {
+          pillDropPreview = document.createElement('div');
+          pillDropPreview.className = 'pill-drop-preview';
+          pillDropPreview.setAttribute('aria-hidden', 'true');
+          chatMain.appendChild(pillDropPreview);
+        }
+        var signature = drop.corner + ':' + drop.slot.x + ':' + drop.slot.y + ':' + width + ':' + height;
+        if (signature !== pillDropPreviewSignature) {
+          pillDropPreviewSignature = signature;
+          pillDropPreview.style.left = drop.slot.x + 'px';
+          pillDropPreview.style.top = drop.slot.y + 'px';
+          pillDropPreview.style.width = width + 'px';
+          pillDropPreview.style.height = height + 'px';
+          pillDropPreview.setAttribute('data-corner', drop.corner);
+        }
+        pillDropPreview.classList.add('is-visible');
+      }
+
       var pillDrag = null;
       var pillSuppressClickUntil = 0;
 
@@ -1736,56 +2052,22 @@
           cancelAnimationFrame(drag.frame);
           drag.frame = null;
         }
+        hidePillDropPreview();
         if (!drag.moved) {
           drag.pill.style.transform = '';
           return;
         }
-        // Nearest corner by the centre the user actually let go at. The
-        // corner anchors use the same composer offset as pillSlot().
+        // Resolve the drop from the point the pill was being taken to (the
+        // damped target), not only from the frame it was released on, so a
+        // quick flick still lands where the preview pointed. The preview
+        // has been showing this same result throughout the drag.
         var mainRect = chatMain.getBoundingClientRect();
-        var rect = drag.pill.getBoundingClientRect();
-        // Use where the pointer was taking the pill (the damped target),
-        // not only where the spring happens to be on the release frame, so
-        // a quick flick still snaps to the corner the user aimed at.
+        var width = drag.pill.offsetWidth || drag.startRect.width;
+        var height = drag.pill.offsetHeight || drag.startRect.height;
         var centerX = drag.startRect.left - mainRect.left + drag.startRect.width / 2 + drag.targetX;
         var centerY = drag.startRect.top - mainRect.top + drag.startRect.height / 2 + drag.targetY;
-        var best = null;
-        PILL_CORNERS.forEach(function (corner) {
-          var probe = pillSlot(drag.name);
-          if (!probe) return;
-          var pillW = rect.width;
-          var pillH = rect.height;
-          var cornerX = corner.charAt(1) === 'l' ? 16 + pillW / 2 : chatMain.clientWidth - 18 - pillW / 2;
-          var bottomPad = 14;
-          var cornerY = corner.charAt(0) === 't' ? 14 + pillH / 2 : chatMain.clientHeight - bottomPad - pillH / 2;
-          var distance = Math.hypot(centerX - cornerX, centerY - cornerY);
-          if (!best || distance < best.distance) best = { corner: corner, distance: distance };
-        });
-        if (best) {
-          var otherName = drag.name === 'left' ? 'activity' : 'left';
-          var other = pillElement(otherName);
-          if (other && desktopPillLayout() && best.corner === pillLayout[otherName]) {
-            var otherRect = other.getBoundingClientRect();
-            var otherCenterX = otherRect.left + otherRect.width / 2 - mainRect.left;
-            var otherCenterY = otherRect.top + otherRect.height / 2 - mainRect.top;
-            var dx = centerX - otherCenterX;
-            var dy = centerY - otherCenterY;
-            // Inline is the easy/expected result when dropping one pill onto
-            // the other. Rows need a deliberate vertical drop above or below.
-            var useInline = Math.abs(dy) < 24 || Math.abs(dx) >= Math.abs(dy);
-            pillLayout.stack = useInline ? 'inline' : 'rows';
-            var closerToCorner;
-            if (useInline) {
-              closerToCorner = best.corner.charAt(1) === 'l' ? dx <= 0 : dx >= 0;
-            } else {
-              closerToCorner = best.corner.charAt(0) === 't' ? dy <= 0 : dy >= 0;
-            }
-            pillLayout.order = closerToCorner
-              ? [drag.name, otherName]
-              : [otherName, drag.name];
-          }
-          pillLayout[drag.name] = best.corner;
-        }
+        var drop = resolvePillDrop(drag.name, centerX, centerY, width, height, drag.startLayout);
+        if (drop.corner) applyPillLayout(drop.layout);
         var oldLeft = drag.pill.offsetLeft;
         var oldTop = drag.pill.offsetTop;
         savePillLayout();
@@ -1808,6 +2090,7 @@
             if (event.target.closest('.chat-top-title.is-scrollable')) return;
             if (pillDrag) return;
             if (opsMenuOpen) setOpsMenuOpen(false);
+            hidePillDropPreview();
             pillDrag = {
               pill: pill,
               name: pillNameFor(pill),
@@ -1815,6 +2098,7 @@
               startX: event.clientX,
               startY: event.clientY,
               startRect: pill.getBoundingClientRect(),
+              startLayout: clonePillLayout(pillLayout),
               x: 0,
               y: 0,
               targetX: 0,
@@ -1843,6 +2127,19 @@
               pillDrag.y += (pillDrag.targetY - pillDrag.y) * 0.38;
               pillDrag.pill.style.transform = 'translate3d(' + pillDrag.x + 'px, ' +
                 pillDrag.y + 'px, 0) scale(1.022)';
+              // The same calculation the release will run, so the ghost is
+              // the true landing slot - including the corner and whether the
+              // two pills end up inline or stacked.
+              var mainRect = chatMain.getBoundingClientRect();
+              var width = pillDrag.pill.offsetWidth || pillDrag.startRect.width;
+              var height = pillDrag.pill.offsetHeight || pillDrag.startRect.height;
+              var centerX = pillDrag.startRect.left - mainRect.left + pillDrag.startRect.width / 2 + pillDrag.targetX;
+              var centerY = pillDrag.startRect.top - mainRect.top + pillDrag.startRect.height / 2 + pillDrag.targetY;
+              showPillDropPreview(
+                resolvePillDrop(pillDrag.name, centerX, centerY, width, height, pillDrag.startLayout),
+                width,
+                height
+              );
               pillDrag.frame = requestAnimationFrame(tick);
             };
             pillDrag.frame = requestAnimationFrame(tick);
@@ -2143,20 +2440,18 @@
         }
         if (openHistoryMenu) {
           openHistoryMenu.menu.classList.remove('is-open');
-          openHistoryMenu.toggle.setAttribute('aria-expanded', 'false');
           openHistoryMenu.item.classList.remove('is-options-open');
         }
         openHistoryMenu = null;
       }
 
-      function openHistoryMenuFor(item, menu, toggle, focusFirst) {
+      function openHistoryMenuFor(item, menu, focusFirst) {
         if (openHistoryMenu && openHistoryMenu.menu === menu) return;
         closeHistoryMenu();
         menu.classList.add('is-open');
-        toggle.setAttribute('aria-expanded', 'true');
         item.classList.add('is-options-open');
-        openHistoryMenu = { menu: menu, toggle: toggle, item: item };
-        placeHistoryMenu(menu, toggle);
+        openHistoryMenu = { menu: menu, item: item };
+        placeHistoryMenu(menu, item);
         if (focusFirst) {
           var first = menu.querySelector('button');
           if (first) first.focus();
@@ -2188,9 +2483,9 @@
           && sidebarRect.right + 8 + 260 + 12 <= window.innerWidth);
       }
 
-      function placeHistoryMenu(menu, toggle) {
+      function placeHistoryMenu(menu, item) {
         var sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
-        var triggerRect = toggle.getBoundingClientRect();
+        var rowRect = item.getBoundingClientRect();
         var gutter = 12;
         var gap = 8;
         var width = menu.offsetWidth || 260;
@@ -2206,44 +2501,58 @@
           // hover: the list stays readable while the actions are up.
           left = sidebarRect.right + gap;
         } else {
-          left = Math.max(gutter, Math.min(window.innerWidth - width - gutter, triggerRect.right - width));
+          left = Math.max(gutter, Math.min(window.innerWidth - width - gutter, rowRect.right - width));
         }
-        var row = toggle.closest('.history-item');
-        var anchorTop = row ? row.getBoundingClientRect().top : triggerRect.top;
-        var top = Math.max(gutter, Math.min(window.innerHeight - height - gutter, anchorTop));
+        var top = Math.max(gutter, Math.min(window.innerHeight - height - gutter, rowRect.top));
         menu.style.left = left + 'px';
         menu.style.top = top + 'px';
       }
       document.addEventListener('click', function (event) {
         if (!openHistoryMenu) return;
-        if (openHistoryMenu.menu.contains(event.target) || openHistoryMenu.toggle.contains(event.target)) return;
+        if (openHistoryMenu.menu.contains(event.target) || openHistoryMenu.item.contains(event.target)) return;
         closeHistoryMenu();
       });
       document.addEventListener('keydown', function (event) {
         if (event.key !== 'Escape' || !openHistoryMenu) return;
+        var restoreFocus = openHistoryMenu.menu.contains(document.activeElement);
+        var trigger = openHistoryMenu.item;
         closeHistoryMenu();
+        // A menu opened from the keyboard owns focus while it is up; send it
+        // back to the row instead of leaving it on a hidden button.
+        if (restoreFocus) trigger.focus();
       });
       if (historyList) historyList.addEventListener('scroll', closeHistoryMenu, { passive: true });
       window.addEventListener('resize', closeHistoryMenu);
 
       /* ---------- Navigate chat history ----------
-         A lightweight command palette launched from the "+" carousel. It
-         loads the account's conversations, filters them by title as you type,
-         and opens the chosen one. Keyboard: type to filter, ArrowDown/Up to
-         walk the results, Enter to open, Escape to close. */
+         A lightweight command palette launched from the sidebar search field
+         or the "+" carousel. It searches the account's chats by title, by
+         message content, or both, and opens the chosen one. Keyboard: type to
+         search, ArrowDown/Up to walk the results, Enter to open, Escape to
+         close. */
       var historyNavOverlay = document.getElementById('history-nav-overlay');
       var historyNavSearch = document.getElementById('history-nav-search');
+      var historyNavModes = document.getElementById('history-nav-modes');
       var historyNavList = document.getElementById('history-nav-list');
       var historyNavEmpty = document.getElementById('history-nav-empty');
       var historyNavStatus = document.getElementById('history-nav-status');
       var historyNavClose = document.getElementById('history-nav-close');
+      var historyNavModeButtons = historyNavModes
+        ? Array.prototype.slice.call(historyNavModes.querySelectorAll('[data-history-mode]'))
+        : [];
       var historyNavOpen = false;
       var historyNavItems = [];
       var historyNavRequest = 0;
+      var historyNavMode = 'both';
+      var historyNavSearchTimer = null;
 
       function hideHistoryNavigator() {
         historyNavOpen = false;
         historyNavRequest += 1;
+        if (historyNavSearchTimer) {
+          clearTimeout(historyNavSearchTimer);
+          historyNavSearchTimer = null;
+        }
         if (historyNavOverlay) {
           historyNavOverlay.classList.remove('is-visible');
           historyNavOverlay.hidden = true;
@@ -2260,15 +2569,25 @@
         return String((item && item.title) || '').trim() || translate('actions.newChat');
       }
 
+      function setHistoryNavMode(mode, focusButton) {
+        if (mode !== 'title' && mode !== 'content' && mode !== 'both') return;
+        var changed = historyNavMode !== mode;
+        historyNavMode = mode;
+        historyNavModeButtons.forEach(function (button) {
+          var active = button.getAttribute('data-history-mode') === mode;
+          button.classList.toggle('is-active', active);
+          button.setAttribute('aria-checked', active ? 'true' : 'false');
+          button.tabIndex = active ? 0 : -1;
+          if (active && focusButton) button.focus();
+        });
+        if (changed && historyNavSearch && historyNavSearch.value.trim()) loadHistoryNavigator();
+      }
+
       function renderHistoryNavigator() {
         if (!historyNavList) return;
-        var query = historyNavSearch ? historyNavSearch.value.trim().toLowerCase() : '';
-        var filtered = historyNavItems.filter(function (item) {
-          return historyNavItemLabel(item).toLowerCase().indexOf(query) !== -1;
-        });
         historyNavList.innerHTML = '';
-        if (historyNavEmpty) historyNavEmpty.hidden = filtered.length > 0;
-        filtered.forEach(function (item) {
+        if (historyNavEmpty) historyNavEmpty.hidden = historyNavItems.length > 0;
+        historyNavItems.forEach(function (item) {
           var button = document.createElement('button');
           button.type = 'button';
           button.className = 'history-nav-item' + (item.id === currentConversationId ? ' is-current' : '');
@@ -2280,6 +2599,12 @@
           title.className = 'history-nav-item-title';
           title.textContent = historyNavItemLabel(item);
           button.appendChild(title);
+          if (item.snippet) {
+            var snippet = document.createElement('span');
+            snippet.className = 'history-nav-item-snippet';
+            snippet.textContent = item.snippet;
+            button.appendChild(snippet);
+          }
           var meta = document.createElement('span');
           meta.className = 'history-nav-item-meta';
           var parts = [];
@@ -2297,8 +2622,17 @@
 
       function loadHistoryNavigator() {
         var requestId = ++historyNavRequest;
-        if (historyNavStatus) historyNavStatus.textContent = translate('historyNav.loading');
-        fetch('/api/chat/conversations?limit=100&offset=0')
+        var query = historyNavSearch ? historyNavSearch.value.trim() : '';
+        var url = '/api/chat/conversations?limit=100&offset=0';
+        if (query) {
+          url += '&q=' + encodeURIComponent(query) + '&mode=' + encodeURIComponent(historyNavMode);
+        }
+        if (historyNavStatus) {
+          historyNavStatus.textContent = query
+            ? translate('historyNav.searching')
+            : translate('historyNav.loading');
+        }
+        fetch(url)
           .then(function (response) {
             if (!response.ok) throw new Error('history_unavailable');
             return response.json();
@@ -2315,6 +2649,14 @@
             if (historyNavStatus) historyNavStatus.textContent = translate('historyNav.loadError');
             renderHistoryNavigator();
           });
+      }
+
+      function scheduleHistoryNavigatorLoad() {
+        if (historyNavSearchTimer) clearTimeout(historyNavSearchTimer);
+        historyNavSearchTimer = setTimeout(function () {
+          historyNavSearchTimer = null;
+          loadHistoryNavigator();
+        }, 160);
       }
 
       function openHistoryNavigator() {
@@ -2340,17 +2682,45 @@
       }
 
       if (historyNavOverlay) {
+        if (sidebarSearchBtn) {
+          sidebarSearchBtn.addEventListener('click', function () {
+            closeMobileSidebar();
+            openHistoryNavigator();
+          });
+        }
         if (historyNavClose) historyNavClose.addEventListener('click', closeHistoryNavigator);
         historyNavOverlay.addEventListener('click', function (event) {
           if (event.target === historyNavOverlay) closeHistoryNavigator();
         });
+        if (historyNavModes) {
+          historyNavModes.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-history-mode]');
+            if (button) setHistoryNavMode(button.getAttribute('data-history-mode'), false);
+          });
+          historyNavModes.addEventListener('keydown', function (event) {
+            var index = historyNavModeButtons.indexOf(document.activeElement);
+            if (index === -1) return;
+            var next = null;
+            if (event.key === 'ArrowRight') next = (index + 1) % historyNavModeButtons.length;
+            else if (event.key === 'ArrowLeft') next = (index - 1 + historyNavModeButtons.length) % historyNavModeButtons.length;
+            if (next === null) return;
+            event.preventDefault();
+            setHistoryNavMode(historyNavModeButtons[next].getAttribute('data-history-mode'), true);
+          });
+        }
         if (historyNavSearch) {
-          historyNavSearch.addEventListener('input', renderHistoryNavigator);
+          historyNavSearch.addEventListener('input', scheduleHistoryNavigatorLoad);
           historyNavSearch.addEventListener('keydown', function (event) {
             if (event.key === 'ArrowDown' && historyNavList) {
               event.preventDefault();
               var first = historyNavList.querySelector('.history-nav-item');
               if (first) first.focus();
+            } else if (event.key === 'Enter') {
+              var firstMatch = historyNavList && historyNavList.querySelector('.history-nav-item');
+              if (firstMatch) {
+                event.preventDefault();
+                firstMatch.click();
+              }
             }
           });
         }
@@ -2595,13 +2965,11 @@
         if (!conversationId || typeof title !== 'string' || !title) return;
         conversationTitles[conversationId] = title;
 
-        // Sidebar rows: the visible title and the toggle's accessible name.
+        // Sidebar rows: the visible title.
         historyList.querySelectorAll('.history-item').forEach(function (item) {
           if (item.getAttribute('data-id') !== conversationId) return;
           var titleEl = item.querySelector('.history-item-title');
           if (titleEl) titleEl.textContent = title;
-          var toggle = item.querySelector('.history-item-menu-toggle');
-          if (toggle) toggle.setAttribute('aria-label', 'Chat options for ' + title);
         });
 
         // The row's options popup is appended to document.body, so it is not
@@ -2664,16 +3032,6 @@
         title.textContent = displayTitle;
         item.appendChild(title);
 
-        var menuToggle = document.createElement('button');
-        menuToggle.type = 'button';
-        menuToggle.className = 'history-item-menu-toggle';
-        menuToggle.setAttribute('aria-label', 'Chat options for ' + displayTitle);
-        menuToggle.setAttribute('aria-haspopup', 'menu');
-        menuToggle.setAttribute('aria-expanded', 'false');
-        // The row opens this popup on hover; the shared tooltip would fight
-        // that gesture with a label, so this control opts out of it.
-        menuToggle.setAttribute('data-no-tooltip', '');
-        menuToggle.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="8" cy="13" r="1.2"/></svg>';
         var actionMenu = document.createElement('div');
         actionMenu.className = 'history-item-menu';
         actionMenu.setAttribute('data-conversation-id', conversation.id);
@@ -2719,24 +3077,15 @@
         actionMenu.appendChild(renameBtn);
         actionMenu.appendChild(del);
         document.body.appendChild(actionMenu);
-        item.appendChild(menuToggle);
-        menuToggle.addEventListener('click', function (event) {
-          event.stopPropagation();
-          var shouldOpen = !actionMenu.classList.contains('is-open');
-          closeHistoryMenu();
-          if (!shouldOpen) return;
-          openHistoryMenuFor(item, actionMenu, menuToggle, false);
-        });
-        // Hover opens the same popup the dots open, so the pointer does not
-        // have to hunt for the small button. It waits a beat so merely
-        // dragging across the list does not strobe every row's popup, and it
-        // closes late enough to let the pointer travel into the popup.
+        // Hover opens the popup straight from the row. It waits a beat so
+        // merely dragging across the list does not strobe every row's popup,
+        // and it closes late enough to let the pointer travel into the popup.
         item.addEventListener('pointerenter', function (event) {
           if (event.pointerType === 'touch') return;
           if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
           // On a narrow window the popup cannot sit beside the sidebar; it
           // would cover the row that is being hovered and swallow the click.
-          // There the dots (or keyboard focus) remain the way to open it.
+          // There the context menu (or keyboard) remains the way to open it.
           if (!historyMenuCanFloat()) return;
           cancelHistoryClose();
           if (historyHoverTimer) clearTimeout(historyHoverTimer);
@@ -2744,7 +3093,7 @@
             historyHoverTimer = null;
             if (!item.isConnected || !item.matches(':hover')) return;
             if (openHistoryMenu && openHistoryMenu.item === item) return;
-            openHistoryMenuFor(item, actionMenu, menuToggle, false);
+            openHistoryMenuFor(item, actionMenu, false);
           }, 110);
         });
         item.addEventListener('pointerleave', function (event) {
@@ -2761,6 +3110,12 @@
         actionMenu.addEventListener('pointerleave', function () {
           scheduleHistoryClose();
         });
+        // The row no longer carries its own options button, so a right-click
+        // (or a touch long-press) opens the same popup.
+        item.addEventListener('contextmenu', function (event) {
+          event.preventDefault();
+          openHistoryMenuFor(item, actionMenu, false);
+        });
         item.addEventListener('click', function (event) {
           if (event.target.closest('button')) return;
           closeHistoryMenu();
@@ -2768,6 +3123,11 @@
         });
         item.addEventListener('keydown', function (event) {
           if (event.target !== item) return;
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            openHistoryMenuFor(item, actionMenu, true);
+            return;
+          }
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             openConversation(conversation.id, { title: currentTitleFor(conversation.id) });
@@ -3174,7 +3534,7 @@
         div.className = 'chat-bubble bot';
         div.innerHTML = renderMarkdown(msg.content);
         content.appendChild(div);
-        content.appendChild(makeMeta(msg.content, formatTime(parseServerDate(msg.createdAt)), true));
+        content.appendChild(makeMeta(msg.content, formatTime(parseServerDate(msg.createdAt)), true, row));
         row.appendChild(logo);
         row.appendChild(content);
         messages.appendChild(row);
@@ -3262,6 +3622,7 @@
           chatWrap.classList.add('has-messages');
           hasEnteredactivity = true;
           refreshRetry();
+          refreshEdit();
         }
         setActiveHistoryItem(conversationId);
         closeMobileSidebar();
@@ -3276,6 +3637,9 @@
 
       function openConversation(conversationId, options) {
         closeHistoryMenu();
+        // An inline edit belongs to the chat that is being left; it must not
+        // survive into another conversation's transcript.
+        if (activeMessageEditor) closeMessageEditor();
         if (settingsOpen) closeSettings();
         var pushState = !options || options.pushState !== false;
         var knownTitle = options && options.title;
@@ -3415,6 +3779,8 @@
       function onBotDone() {
         isResponding = false;
         setComposerToolLock(false);
+        // The latest prompt can be edited again once its answer is complete.
+        refreshEdit();
         // The server stamps the conversation while the turn runs, so the
         // history is re-read here: the chat that was just used is now the
         // most recently used one and belongs on top of the list.
@@ -3478,6 +3844,7 @@
       var viewGeneration = 0;
 
       function resetChatView() {
+        if (activeMessageEditor) closeMessageEditor();
         messages.innerHTML = '';
         resetMessageTimeGap();
         var d = document.createElement('div');
@@ -3489,6 +3856,7 @@
         empty = d;
         chatWrap.classList.remove('has-messages');
         hasEnteredactivity = false;
+        closeTurnActivityMenu(false);
         hideFollowup();
         if (typeof questionDock !== 'undefined' && questionDock) {
           questionDock.classList.remove('is-active');
@@ -5081,6 +5449,7 @@
                     id: opsBegin(event.kind, options.conversationId, {
                       activityId: event.activityId,
                       startedAt: event.startedAt,
+                      messageId: options.assistantMessageId,
                     }),
                     activityId: event.activityId,
                     completed: false,
@@ -5144,6 +5513,10 @@
 
       var META_COPY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="5" y="3" width="8" height="10" rx="1.5" stroke="currentColor"/><path d="M3 10V2.8A.8.8 0 0 1 3.8 2H10" stroke="currentColor"/></svg>';
       var META_RETRY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M13 7a5 5 0 0 0-8.8-2L3 6M3 3v3h3M3 9a5 5 0 0 0 8.8 2L13 10m0 3v-3h-3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      // Lucide's activity pulse: the same shape as the header pill's idea,
+      // so the message button reads as "this turn's work".
+      var META_ACTIVITY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M1.5 8h3l2-5 3 10 2-5h3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      var META_EDIT_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="m9.7 3.1 3.2 3.2M3 13l.8-3.1L11.6 2a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2l-7.8 7.8L3 13Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
       function makeMetaButton(extraClass, label, icon, onClick) {
         var btn = document.createElement('button');
@@ -5156,8 +5529,10 @@
       }
 
       // Time, copy and (on the latest reply) retry are laid out directly
-      // under the message - there is no options menu to open.
-      function makeMeta(text, time, stripHighlights) {
+      // under the message - there is no options menu to open. Assistant
+      // messages also get a "View activity" button that opens the same
+      // activity menu, narrowed to the work that produced this message.
+      function makeMeta(text, time, stripHighlights, row) {
         var meta = document.createElement('div');
         meta.className = 'msg-meta';
         var timeEl = document.createElement('span');
@@ -5168,6 +5543,19 @@
           copyText(stripHighlights ? stripHighlightMarkers(text) : text, copyBtn);
         });
         meta.appendChild(copyBtn);
+        if (row) {
+          var activityBtn = makeMetaButton(
+            'meta-activity',
+            translate('activity.turn.open'),
+            META_ACTIVITY_ICON,
+            function () {
+              openTurnActivityMenu(row, activityBtn);
+            });
+          activityBtn.setAttribute('aria-haspopup', 'dialog');
+          activityBtn.setAttribute('aria-expanded', 'false');
+          activityBtn.setAttribute('aria-controls', 'activity-turn-menu');
+          meta.appendChild(activityBtn);
+        }
         return meta;
       }
 
@@ -5187,6 +5575,167 @@
             if (meta) meta.appendChild(makeRetryButton(row));
           }
         });
+      }
+
+      /* ---------- Editing the latest user message ----------
+         Only the newest user turn offers Edit: older turns already have
+         replies built on top of them, so rewriting one would leave the rest
+         of the conversation describing a prompt that was never sent. The
+         button opens an inline editor instead of reusing the composer, and
+         saving sends the corrected wording as that same turn again - the
+         server rewrites the message and answers it fresh. */
+      var activeMessageEditor = null;
+
+      function refreshEdit() {
+        var rows = messages.querySelectorAll('.msg-user');
+        rows.forEach(function (row) {
+          var old = row.querySelector('.meta-edit');
+          if (old) old.remove();
+        });
+        if (!rows.length) return;
+        var latest = rows[rows.length - 1];
+        // While the row is being edited its meta row is hidden, and the
+        // editor owns the only controls that should be reachable.
+        if (latest.classList.contains('is-editing')) return;
+        var meta = latest.querySelector('.msg-meta');
+        if (!meta) return;
+        var editBtn = makeMetaButton('meta-edit', translate('chat.edit'), META_EDIT_ICON, function () {
+          editLatestUserMessage(latest);
+        });
+        // The answer for this turn has to be finished before the prompt it
+        // is answering can be replaced, and an unsaved first message has no
+        // database row to edit yet.
+        editBtn.disabled = isResponding || !currentConversationId;
+        meta.appendChild(editBtn);
+      }
+
+      function closeMessageEditor() {
+        var editor = activeMessageEditor;
+        if (!editor) return;
+        activeMessageEditor = null;
+        editor.row.classList.remove('is-editing');
+        editor.bubble.hidden = false;
+        if (editor.wrap.parentNode) editor.wrap.parentNode.removeChild(editor.wrap);
+        refreshEdit();
+      }
+
+      function autosizeMessageEditor(textarea) {
+        textarea.style.height = 'auto';
+        textarea.style.height = Math.min(textarea.scrollHeight, 200) + 'px';
+      }
+
+      function editLatestUserMessage(row) {
+        if (isResponding || !currentConversationId || !row || row.classList.contains('is-editing')) return;
+        var userRows = messages.querySelectorAll('.msg-user');
+        if (!userRows.length || userRows[userRows.length - 1] !== row) return;
+        var bubble = row.querySelector('.chat-bubble.user');
+        var meta = row.querySelector('.msg-meta');
+        if (!bubble) return;
+        if (activeMessageEditor) closeMessageEditor();
+
+        var original = bubble.textContent;
+        var wrap = document.createElement('div');
+        wrap.className = 'msg-edit';
+
+        var textarea = document.createElement('textarea');
+        textarea.className = 'msg-edit-input';
+        textarea.rows = 1;
+        textarea.maxLength = 4000;
+        textarea.value = original;
+        textarea.setAttribute('aria-label', translate('chat.editMessage'));
+        textarea.addEventListener('input', function () { autosizeMessageEditor(textarea); });
+
+        var actions = document.createElement('div');
+        actions.className = 'msg-edit-actions';
+
+        var cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'msg-edit-btn msg-edit-cancel';
+        cancelBtn.textContent = translate('chat.cancel');
+        cancelBtn.addEventListener('click', function () { closeMessageEditor(); });
+
+        var saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'msg-edit-btn msg-edit-save';
+        saveBtn.textContent = translate('chat.save');
+        saveBtn.addEventListener('click', function () { commitEdit(); });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(saveBtn);
+        wrap.appendChild(textarea);
+        wrap.appendChild(actions);
+
+        function commitEdit() {
+          var value = textarea.value.trim();
+          if (!value) {
+            textarea.focus();
+            return;
+          }
+          if (value === original) {
+            closeMessageEditor();
+            return;
+          }
+
+          // Commit the new wording to the row, then take the old answer out
+          // of the transcript before the replacement starts streaming.
+          activeMessageEditor = null;
+          row.classList.remove('is-editing');
+          bubble.hidden = false;
+          if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          bubble.textContent = value;
+          closeTurnActivityMenu(false);
+
+          if (meta && meta.parentNode) {
+            var timeEl = meta.querySelector('.msg-time');
+            var timeText = timeEl ? timeEl.textContent : formatTime(new Date());
+            meta.parentNode.replaceChild(makeMeta(value, timeText), meta);
+          }
+
+          var following = row.nextElementSibling;
+          while (following) {
+            var next = following.nextElementSibling;
+            if (following.classList.contains('bot-row')) following.remove();
+            following = next;
+          }
+
+          hideFollowup();
+          setSuggestions([]);
+          if (questionDock) {
+            questionDock.classList.remove('is-active');
+            questionDock.innerHTML = '';
+          }
+          if (chatInputArea) chatInputArea.classList.remove('is-asking');
+
+          isResponding = true;
+          followOutput = false;
+          if (currentConversationId) delete conversationCache[currentConversationId];
+          refreshRetry();
+          refreshEdit();
+          sendBotReply(value, { edit: true });
+        }
+
+        textarea.addEventListener('keydown', function (event) {
+          if (event.isComposing) return;
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            closeMessageEditor();
+            return;
+          }
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            commitEdit();
+          }
+        });
+
+        row.classList.add('is-editing');
+        bubble.hidden = true;
+        row.insertBefore(wrap, meta || null);
+        activeMessageEditor = { row: row, bubble: bubble, wrap: wrap };
+        var editBtn = row.querySelector('.meta-edit');
+        if (editBtn) editBtn.remove();
+        autosizeMessageEditor(textarea);
+        textarea.focus();
+        textarea.setSelectionRange(original.length, original.length);
       }
 
       /* ---- Hover bands around the messages --------------------------------
@@ -5330,7 +5879,9 @@
       function retryResponse(row) {
         var sourceMessage = row.getAttribute('data-source');
         if (!sourceMessage) return;
+        if (activeMessageEditor) closeMessageEditor();
         var assistantMessageId = row.getAttribute('data-assistant-message-id');
+        closeTurnActivityMenu(false);
         row.remove();
         if (questionDock) {
           questionDock.classList.remove('is-active');
@@ -5338,6 +5889,7 @@
         }
         if (chatInputArea) chatInputArea.classList.remove('is-asking');
         isResponding = true;
+        refreshEdit();
         // Same as a fresh send: a retry does not arm the follow either.
         followOutput = false;
         if (currentConversationId) delete conversationCache[currentConversationId];
@@ -5598,6 +6150,7 @@
         options = options || {};
         var retryOf = options.retryOf || null;
         var retryRequest = Boolean(options.retry || retryOf);
+        var editRequest = Boolean(options.edit);
         var clientRequestId = options.clientRequestId || createRequestId();
         hideFollowup();
         setSuggestions([]);
@@ -5661,7 +6214,7 @@
         // the menu with its own spinner and counts towards the chat. A title
         // job may follow for a new chat, and this one fades out the moment
         // the reply itself is in.
-        var answerOpId = opsBegin('answer');
+        var answerOpId = opsBegin('answer', null, { row: row });
         var answerOpOpen = true;
         var answerActivityRecord = null;
         function closeAnswerOp(record) {
@@ -5814,7 +6367,7 @@
             // its >> line and sent the candidates alongside the clean reply.
             setSuggestions(event.suggestions || []);
             renderCompletedReply(answer);
-            content.appendChild(makeMeta(answer, formatTime(new Date()), true));
+            content.appendChild(makeMeta(answer, formatTime(new Date()), true, row));
             refreshRetry();
             typewriterDone = true;
             maybeShowFollowup();
@@ -5844,7 +6397,7 @@
               ? 'I have a few questions before continuing — see below.'
               : 'I have a question before continuing — see below.';
             typewriteText(div, qSummary, function () {
-              content.appendChild(makeMeta(qSummary, formatTime(new Date())));
+              content.appendChild(makeMeta(qSummary, formatTime(new Date()), false, row));
               refreshRetry();
               typewriterDone = true;
               maybeShowFollowup();
@@ -5896,6 +6449,7 @@
               conversationId: currentConversationId,
               retry: retryRequest,
               retryOf: retryOf,
+              edit: editRequest,
               clientRequestId: clientRequestId,
             }),
           })
@@ -5960,7 +6514,7 @@
             }
             var message = requestFailedMessage(error);
             typewriteText(div, message, function () {
-              content.appendChild(makeMeta(message, formatTime(new Date())));
+              content.appendChild(makeMeta(message, formatTime(new Date()), false, row));
               refreshRetry();
               completeResponse();
             }, function () { return requestGeneration !== viewGeneration; });
@@ -5968,6 +6522,9 @@
       }
 
       function handleUserMessage(value) {
+        // A send dismisses an inline edit the same way changing the subject
+        // would: the draft was never committed, so the old prompt stays.
+        if (activeMessageEditor) closeMessageEditor();
         // Writing in a chat moves it to the top of the history list.
         promoteHistoryItem(currentConversationId);
         if (isResponding) {
@@ -5985,6 +6542,7 @@
         var sentAt = new Date();
         noteMessageTime(sentAt, 'user');
         addBubble(value, 'user', sentAt);
+        refreshEdit();
         input.value = '';
         autosizeInput();
         scrollPageBottom(false);
@@ -6781,6 +7339,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.history': 'History',
           'activity.noActive': 'No activity',
           'activity.noHistory': 'No completed tasks yet.',
+          'activity.turn.title': 'Activity log',
+          'activity.turn.open': 'View activity',
+          'activity.turn.empty': 'No activity recorded for this turn.',
           'empty.title': 'Initium',
           'empty.subtitle': 'Artificial General Intelligence',
           'pull.newChat': 'New chat',
@@ -6832,6 +7393,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'chat.retry': 'Retry',
           'chat.copy': 'Copy',
           'chat.copied': 'Copied',
+          'chat.edit': 'Edit',
+          'chat.editMessage': 'Edit message',
+          'chat.save': 'Save',
+          'chat.cancel': 'Cancel',
           'chat.loadEarlier': 'Load earlier messages',
           'chat.loadingEarlier': 'Loading earlier messages…',
           'chat.simplified': 'Existed for',
@@ -6916,6 +7481,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'models.openCode': 'OpenCode Go',
           'models.openRouter': 'OpenRouter',
           'identity.memberSince': 'Member since {date}',
+          'identity.online': 'Online',
           'identity.chats': 'Chats',
           'identity.messages': 'Messages',
           'identity.updatePhoto': 'Update photo',
@@ -6979,6 +7545,11 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'historyNav.desc': 'Search your saved chats and jump straight to one.',
           'historyNav.close': 'Close chat history',
           'historyNav.search': 'Search chats',
+          'historyNav.modeLabel': 'Search in',
+          'historyNav.modeTitle': 'Title',
+          'historyNav.modeContent': 'Content',
+          'historyNav.modeBoth': 'Both',
+          'historyNav.searching': 'Searching…',
           'historyNav.empty': 'No chats found.',
           'historyNav.loading': 'Loading chats…',
           'historyNav.loadError': 'Could not load your chats. Please try again.',
@@ -7087,6 +7658,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'chat.retry': 'Reîncearcă',
           'chat.copy': 'Copiază',
           'chat.copied': 'Copiat',
+          'chat.edit': 'Editează',
+          'chat.editMessage': 'Editează mesajul',
+          'chat.save': 'Salvează',
+          'chat.cancel': 'Anulează',
           'chat.loadEarlier': 'Încarcă mesajele anterioare',
           'chat.loadingEarlier': 'Se încarcă mesajele anterioare…',
           'chat.simplified': 'Existent',
@@ -7235,6 +7810,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'chat.retry': 'फिर से कोशिश करें',
           'chat.copy': 'कॉपी करें',
           'chat.copied': 'कॉपी किया गया',
+          'chat.edit': 'संपादित करें',
+          'chat.editMessage': 'संदेश संपादित करें',
+          'chat.save': 'सहेजें',
+          'chat.cancel': 'रद्द करें',
           'chat.loadEarlier': 'पहले के संदेश लोड करें',
           'chat.loadingEarlier': 'पहले के संदेश लोड हो रहे हैं…',
           'chat.simplified': 'मौजूदा',
@@ -7524,6 +8103,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
             { name: translate('usage.outputTokensShort'), values: outputValues, color: 'var(--accent-text)' }
           ],
           formatter: formatTokenCount,
+          totalLabel: translate('usage.total'),
           ariaLabel: translate('usage.last14Days'),
           emptyText: translate('usage.empty')
         });
@@ -7537,6 +8117,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           centerValue: formatTokenCount(totalTokens),
           centerLabel: translate('usage.totalTokens'),
           formatter: formatTokenCount,
+          percentOfTotal: translate('usage.percentOfTotal'),
           ariaLabel: translate('usage.splitTitle'),
           emptyText: translate('usage.empty')
         });
@@ -7556,12 +8137,13 @@ var accountToggleBtn = document.getElementById('account-toggle');
               label: taskLabels[entry.kind] || entry.kind || translate('usage.otherTasks'),
               value: usageTotal(entry),
               color: index === 0 ? 'var(--accent)' : 'var(--accent-text)',
-              detail: formatTokenCount(entry.count) + ' × ' + translate('usage.tokensSuffix')
+              detail: formatTokenCount(entry.count) + ' ' + translate('usage.aiTasks')
             };
           });
         window.InitiumCharts.horizontalBars(usageTaskChart, {
           items: taskItems,
           formatter: formatTokenCount,
+          percentOfTotal: translate('usage.percentOfTotal'),
           ariaLabel: translate('usage.byTaskTitle'),
           emptyText: translate('usage.empty')
         });
@@ -7580,12 +8162,15 @@ var accountToggleBtn = document.getElementById('account-toggle');
               label: label,
               value: usageTotal(entry),
               color: index === 0 ? 'var(--accent)' : (index === 1 ? 'var(--accent-text)' : 'var(--fg-muted)'),
-              detail: formatTokenCount(entry.inputTokens) + ' / ' + formatTokenCount(entry.outputTokens)
+              detail: formatTokenCount(entry.inputTokens) + ' / ' + formatTokenCount(entry.outputTokens),
+              tooltipDetail: translate('usage.inputTokensShort') + ': ' + formatTokenCount(entry.inputTokens) +
+                ' · ' + translate('usage.outputTokensShort') + ': ' + formatTokenCount(entry.outputTokens)
             };
           });
         window.InitiumCharts.horizontalBars(usageModelChart, {
           items: modelItems,
           formatter: formatTokenCount,
+          percentOfTotal: translate('usage.percentOfTotal'),
           ariaLabel: translate('usage.byModelTitle'),
           emptyText: translate('usage.empty')
         });

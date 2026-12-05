@@ -176,12 +176,16 @@ async function sendMessage(req, res, next) {
     ? rawClientRequestId
     : null;
   const requestedRetry = Boolean(retryOf) || Boolean(req.body && req.body.retry === true);
+  const isEdit = !requestedRetry && Boolean(req.body && req.body.edit === true);
   let isRetry = requestedRetry;
   let trimmedMessage = '';
   if (!isRetry) {
     const validationError = validateMessage(message);
     if (validationError) return res.status(400).json({ error: validationError });
     trimmedMessage = message.trim();
+  }
+  if (isEdit && !conversationId) {
+    return res.status(400).json({ error: 'conversationId is required to edit a message.' });
   }
 
   let activeConversationId = conversationId;
@@ -354,13 +358,20 @@ async function sendMessage(req, res, next) {
 
     // Retry works on the turn that is already in the database: the trailing
     // assistant message is removed, the user message that produced it is
-    // reused, and nothing is inserted twice. A normal send still saves the
-    // user message before the model call.
+    // reused, and nothing is inserted twice. An edit rewrites that same user
+    // message in place and drops the old reply, so the next answer starts
+    // from the corrected wording. A normal send still saves the user message
+    // before the model call.
     let modelHistory;
     if (isRetry) {
       const retry = await conversations.prepareRetry(activeConversationId, retryOf || null);
       if (!retry) return res.status(409).json({ error: 'This reply can no longer be retried.' });
       trimmedMessage = retry.userMessage;
+      modelHistory = await conversations.getConversationHistory(activeConversationId);
+    } else if (isEdit) {
+      const edited = await conversations.prepareEdit(activeConversationId, trimmedMessage);
+      if (!edited) return res.status(409).json({ error: 'This message can no longer be edited.' });
+      await conversations.touchConversation(activeConversationId);
       modelHistory = await conversations.getConversationHistory(activeConversationId);
     } else {
       modelHistory = await conversations.getConversationHistory(activeConversationId);
@@ -779,9 +790,20 @@ async function listConversations(req, res, next) {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, Number(req.query.limit) || 1)) : null;
     const offset = Math.max(0, Number(req.query.offset) || 0);
-    const { rows, total } = await conversations.listConversations(req.user.id, { limit, offset });
+    const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
+    const mode = req.query.mode === 'title' || req.query.mode === 'content' || req.query.mode === 'both'
+      ? req.query.mode
+      : 'both';
+    const { rows, total } = await conversations.listConversations(req.user.id, { limit, offset, query, mode });
     res.json({
-      conversations: rows.map((row) => ({ id: row.id, title: row.title, createdAt: row.created_at, updatedAt: row.updated_at, operations: Number(row.operations) || 0 })),
+      conversations: rows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        operations: Number(row.operations) || 0,
+        snippet: row.snippet || '',
+      })),
       total,
       hasMore: limit ? offset + rows.length < total : false,
     });

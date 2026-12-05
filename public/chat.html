@@ -11,8 +11,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261204-1">
-<link rel="stylesheet" href="/styles/usage-charts.css?v=20261204-1">
+<link rel="stylesheet" href="/styles/chat.css?v=20261205-5">
+<link rel="stylesheet" href="/styles/usage-charts.css?v=20261205-3">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
   <div class="chat-shell">
@@ -42,6 +42,13 @@
            kind of control altogether. -->
       <div class="chat-sidebar-utils">
         <p class="history-section-label" data-i18n="sidebar.utilities">Utilities</p>
+        <!-- A search field that is really a button: typing happens in the
+             history navigator it opens, which owns the input, the search-mode
+             switch and the result list. -->
+        <button class="sidebar-search-btn" id="sidebar-search-btn" type="button" aria-haspopup="dialog" aria-controls="history-nav-overlay" aria-label="Search chats" title="Search chats" data-i18n-aria-label="historyNav.search" data-i18n-title="historyNav.search">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span class="sidebar-search-label" data-i18n="historyNav.search">Search chats</span>
+        </button>
         <button class="new-chat-btn new-chat-btn--util" id="new-chat-btn-util" type="button" aria-label="Start new chat" title="Start new chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
           <span class="new-chat-label" data-i18n="sidebar.chat">Chat</span>
@@ -414,28 +421,26 @@
       <div class="settings-identity">
         <div class="settings-identity-avatar-wrap">
           <span class="settings-identity-avatar" id="settings-avatar">…</span>
-          <span class="settings-identity-camera" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.7h4a1.5 1.5 0 0 1 1.2.7L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
-          </span>
+          <span class="settings-identity-status" aria-hidden="true" title="Online" data-i18n-title="identity.online"></span>
         </div>
         <div class="settings-identity-text">
           <p class="settings-identity-kicker" data-i18n="sidebar.account">Account</p>
           <p class="settings-identity-name" id="settings-username">Loading account</p>
           <p class="settings-identity-label" id="settings-account-type">Standard basic</p>
           <p class="settings-identity-since" id="settings-member-since"></p>
-          <div class="settings-identity-stats" aria-label="Account statistics">
-            <div><strong id="settings-stat-chats">—</strong><span data-i18n="identity.chats">Chats</span></div>
-            <div><strong id="settings-stat-messages">—</strong><span data-i18n="identity.messages">Messages</span></div>
-            <div><strong id="settings-stat-tokens">—</strong><span data-i18n="usage.totalTokens">Total tokens</span></div>
+          <div class="settings-identity-photo">
+            <button class="btn btn-primary settings-photo-btn" id="profile-image-upload" type="button" title="Update photo" data-i18n-title="settings.updatePhoto">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.7h4a1.5 1.5 0 0 1 1.2.7L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
+              <span data-i18n="settings.updatePhoto">Update photo</span>
+            </button>
+            <button class="btn btn-outline account-row-danger settings-remove-photo" id="profile-image-remove" type="button" title="Remove photo" data-i18n-title="settings.removePhoto"><span data-i18n="settings.removePhoto">Remove photo</span></button>
+            <span class="settings-profile-status" id="profile-image-status" aria-live="polite"></span>
           </div>
         </div>
-        <div class="settings-identity-photo">
-          <button class="btn btn-primary settings-photo-btn" id="profile-image-upload" type="button" title="Update photo" data-i18n-title="settings.updatePhoto">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.7h4a1.5 1.5 0 0 1 1.2.7L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
-            <span data-i18n="settings.updatePhoto">Update photo</span>
-          </button>
-          <button class="btn btn-outline account-row-danger settings-remove-photo" id="profile-image-remove" type="button" title="Remove photo" data-i18n-title="settings.removePhoto"><span data-i18n="settings.removePhoto">Remove photo</span></button>
-          <span class="settings-profile-status" id="profile-image-status" aria-live="polite"></span>
+        <div class="settings-identity-stats" aria-label="Account statistics">
+          <div><strong id="settings-stat-chats">—</strong><span data-i18n="identity.chats">Chats</span></div>
+          <div><strong id="settings-stat-messages">—</strong><span data-i18n="identity.messages">Messages</span></div>
+          <div><strong id="settings-stat-tokens">—</strong><span data-i18n="usage.totalTokens">Total tokens</span></div>
         </div>
       </div>
 
@@ -667,6 +672,14 @@
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <input id="history-nav-search" type="search" autocomplete="off" placeholder="Search chats" data-i18n-placeholder="historyNav.search">
       </label>
+      <div class="history-nav-mode-row">
+        <span class="history-nav-mode-label" data-i18n="historyNav.modeLabel">Search in</span>
+        <div class="history-nav-modes" id="history-nav-modes" role="radiogroup" aria-label="Search in" data-i18n-aria-label="historyNav.modeLabel">
+          <button class="history-nav-mode" type="button" role="radio" aria-checked="false" tabindex="-1" data-history-mode="title" data-i18n="historyNav.modeTitle">Title</button>
+          <button class="history-nav-mode" type="button" role="radio" aria-checked="false" tabindex="-1" data-history-mode="content" data-i18n="historyNav.modeContent">Content</button>
+          <button class="history-nav-mode is-active" type="button" role="radio" aria-checked="true" tabindex="0" data-history-mode="both" data-i18n="historyNav.modeBoth">Both</button>
+        </div>
+      </div>
       <div class="history-nav-list" id="history-nav-list" role="listbox" aria-label="Chat history"></div>
       <p class="history-nav-empty" id="history-nav-empty" data-i18n="historyNav.empty" hidden>No chats found.</p>
       <p class="history-nav-status" id="history-nav-status" aria-live="polite"></p>
@@ -745,9 +758,9 @@
 
   <script src="/scripts/syntax-highlight.js"></script>
   <script src="/scripts/orbit-mark.js?v=20261128-14"></script>
-  <script src="/scripts/languages.js?v=20261204-1"></script>
-  <script src="/scripts/languages-extra.js?v=20261204-2"></script>
-  <script src="/scripts/usage-charts.js?v=20261204-1"></script>
-  <script src="/scripts/chat-app.js?v=20261204-1"></script>
+  <script src="/scripts/languages.js?v=20261205-1"></script>
+  <script src="/scripts/languages-extra.js?v=20261205-1"></script>
+  <script src="/scripts/usage-charts.js?v=20261205-3"></script>
+  <script src="/scripts/chat-app.js?v=20261205-4"></script>
 </body>
 </html>

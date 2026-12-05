@@ -294,6 +294,28 @@
     z-index: 900;
   }
 
+  /* The landing slot shown while a pill is dragged: a dashed footprint at
+     the exact spot the pill will snap to, under the pill itself but above
+     the conversation. Its size and position are written by the drag loop
+     from the same drop calculation the release uses. */
+  .pill-drop-preview {
+    position: absolute;
+    z-index: 24;
+    border: 1.5px dashed color-mix(in srgb, var(--fg-muted) 52%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--chat-top-control) 55%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bg) 28%, transparent);
+    opacity: 0;
+    transform: scale(0.9);
+    transition: opacity 0.16s ease, transform 0.18s ease;
+    pointer-events: none;
+  }
+
+  .pill-drop-preview.is-visible {
+    opacity: 1;
+    transform: scale(1);
+  }
+
   .chat-top-actions:has(.is-open) { z-index: 1000; }
 
   /* Left-hand pill mirroring .chat-top-actions: holds the sidebar toggle
@@ -323,7 +345,13 @@
        selectable text - keep the cursor uniform across both pills. */
     cursor: default;
     user-select: none;
-    padding: 0 8px 0 3px;
+    /* The box stops short of the pill's right rim. An overflowing title is
+       clipped by its scrolling box, and that clip has to land on the pill's
+       surface: without the inset the last glyph ran straight into the
+       border. The margin also disappears with the box when there is no
+       title, so an empty pill stays a plain circle. */
+    margin-right: 8px;
+    padding: 0 0 0 5px;
     /* Static label: exactly one line that grows sideways as far as the
        pill allows. A longer string is never shortened with an ellipsis -
        it overflows this box, which then scrolls sideways (wheel, trackpad,
@@ -357,6 +385,10 @@
   /* Keep the sidebar toggle visible inside the pill at all times. */
   .chat-top-left .sidebar-toggle-mobile {
     display: inline-flex;
+    /* The title is the flexible scrollbox next to it. Without a fixed
+       basis the toggle shrinks with it - a long title turned the 48px
+       circle into a 38px oval - so the control keeps its full square. */
+    flex: 0 0 48px;
   }
 
   .chat-top-action {
@@ -636,6 +668,32 @@
     color: var(--fg-muted);
   }
   .activity-empty[hidden] { display: none; }
+
+  /* ---------- Per-turn activity popup ----------
+     The "View activity" button under an assistant message opens the same
+     menu surface as the header pill, filled with only that turn's rows. It
+     is positioned by the script under the button (or above it when there is
+     no room below), so it follows the message instead of the header. */
+  .activity-turn-menu {
+    width: 280px;
+    transform-origin: top left;
+  }
+  .activity-turn-menu[hidden] { display: none; }
+
+  .activity-turn-heading {
+    margin: 4px 10px 6px;
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+
+  /* The per-turn empty note is a full sentence; unlike the pill menu's short
+     labels it has to wrap inside the narrow popup instead of being clipped. */
+  .activity-turn-menu .activity-empty {
+    white-space: normal;
+    line-height: 1.45;
+  }
 
   /* ---------- Activity detail popup ----------
      One row from the activity menu, opened. The card is a fixed overlay so
@@ -2103,7 +2161,9 @@
 
   .msg-meta {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
+    row-gap: 4px;
     align-items: center;
     margin-top: 6px;
     font-size: 11.5px;
@@ -2174,13 +2234,114 @@
     }
 
     .bot-row.is-hovered .msg-meta,
+    .bot-row.is-activity-open .msg-meta,
     .msg-user.is-hovered .msg-meta,
     .msg-meta:focus-within {
-      max-height: 28px;
+      /* Room for two lines: the actions wrap instead of running out of the
+         message column on a narrow desktop window. */
+      max-height: 56px;
       margin-top: 3px;
       padding: 3px 0;
       opacity: 1;
       pointer-events: auto;
+    }
+  }
+
+  .meta-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+    pointer-events: none;
+  }
+
+  /* ---------- Editing the latest user message ----------
+     The bubble turns into a textarea with Save/Cancel underneath, so the
+     edited wording keeps the time and position of the message it replaces.
+     The row is widened while editing: the bubble was only as wide as its
+     text, which is the wrong shape for a multi-line control. */
+  .msg-user.is-editing {
+    width: min(560px, 100%);
+    max-width: 75%;
+  }
+
+  .msg-user.is-editing .msg-meta {
+    display: none;
+  }
+
+  .msg-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    width: 100%;
+  }
+
+  .msg-edit-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    max-height: 200px;
+    padding: var(--user-bubble-pad-block) var(--user-bubble-pad-inline);
+    border: 1.5px solid var(--accent);
+    border-radius: 16px;
+    background: var(--user-bubble-bg, var(--chat-input-surface));
+    color: var(--fg);
+    font: inherit;
+    font-size: 14.5px;
+    line-height: 1.55;
+    resize: none;
+    overflow-y: auto;
+    outline: none;
+    transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+
+  .msg-edit-input:focus {
+    box-shadow: 0 0 0 3px var(--chat-accent-soft);
+  }
+
+  .msg-edit-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .msg-edit-btn {
+    padding: 7px 14px;
+    border: 1px solid var(--btn-outline-border-strong);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .msg-edit-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+
+  .msg-edit-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .msg-edit-save {
+    border-color: var(--accent-text);
+    background: var(--accent-text);
+    color: var(--bg);
+  }
+
+  .msg-edit-save:hover {
+    border-color: var(--accent-text-hover);
+    background: var(--accent-text-hover);
+    color: var(--bg);
+  }
+
+  @media (max-width: 860px) {
+    .msg-user.is-editing {
+      width: 100%;
+      max-width: 100%;
     }
   }
 
@@ -3313,6 +3474,53 @@
     align-items: center;
   }
 
+  /* ---------- Sidebar chat search ----------
+     The field is a button: clicking it opens the history navigator, which
+     owns the real input, the search-mode switch and the result list. */
+  .sidebar-search-btn {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 36px;
+    flex-shrink: 0;
+    margin: 0 0 10px;
+    padding: 0 10px;
+    border: 1px solid var(--nav-border);
+    border-radius: 8px;
+    background: var(--chat-row-surface);
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .sidebar-search-btn:hover {
+    background: var(--chat-row-surface-hover);
+    color: var(--fg);
+  }
+
+  .sidebar-search-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .sidebar-search-btn svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+
+  .sidebar-search-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* align-items:center only centres boxes. The wordmark's glyph centre (cap
      top to the p/y descenders) sits below its line-box centre, while the dot
      art and the collapse icon are already on their box centre. Lift the word
@@ -3492,8 +3700,7 @@
   }
 
   .history-item-rename,
-  .history-item-delete,
-  .history-item-menu-toggle {
+  .history-item-delete {
     flex-shrink: 0;
     display: none;
     align-items: center;
@@ -3508,17 +3715,6 @@
     margin-left: 2px;
   }
 
-  .history-item-menu-toggle {
-    display: inline-flex;
-    width: 25px;
-    height: 25px;
-    margin-left: 0;
-    border-radius: 7px;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .history-item-menu-toggle svg { width: 15px; height: 15px; }
-  .history-item-menu-toggle:hover { background: var(--chat-surface-hover); color: var(--fg); }
-  .history-item-menu-toggle[aria-expanded="true"] { background: var(--chat-surface-hover); color: var(--fg); }
   .history-item-menu {
     position: fixed;
     z-index: 1100;
@@ -3601,11 +3797,34 @@
     background: var(--bg);
     color: var(--fg-muted);
     flex-shrink: 0;
+    /* The field is already marked by its border turning accent while the
+       input owns focus; a second ring around the label reads as noise. */
+    outline: none;
   }
-  .history-nav-search-wrap:focus-within { border-color: var(--accent); }
+  .history-nav-search-wrap:focus,
+  .history-nav-search-wrap:focus-within { border-color: var(--accent); outline: none; }
   .history-nav-search-wrap svg { flex: none; width: 17px; height: 17px; }
   .history-nav-search-wrap input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
   .history-nav-search-wrap input::placeholder { color: var(--fg-muted); }
+  .history-nav-mode-row { display: flex; align-items: center; gap: 10px; margin-top: 9px; flex-shrink: 0; }
+  .history-nav-mode-label { color: var(--fg-muted); font-size: 11px; font-weight: 650; letter-spacing: 0.02em; }
+  .history-nav-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--chat-row-surface); }
+  .history-nav-mode {
+    min-height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .history-nav-mode:hover { color: var(--fg); }
+  .history-nav-mode.is-active { background: var(--bg); color: var(--fg); }
+  .history-nav-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .history-nav-list { display: flex; flex-direction: column; gap: 3px; margin: 12px -4px 0; padding: 0 4px; overflow-y: auto; scrollbar-width: thin; }
   .history-nav-item {
     display: flex;
@@ -3626,6 +3845,16 @@
   .history-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .history-nav-item.is-current { background: var(--chat-accent-soft); border-color: color-mix(in srgb, var(--accent) 24%, transparent); }
   .history-nav-item-title { width: 100%; overflow: hidden; color: var(--fg); font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .history-nav-item-snippet {
+    display: -webkit-box;
+    width: 100%;
+    overflow: hidden;
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
   .history-nav-item-meta { width: 100%; overflow: hidden; color: var(--fg-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
   .history-nav-empty { margin: 18px 0 4px; color: var(--fg-muted); font-size: 12.5px; text-align: center; }
   .history-nav-status { min-height: 16px; margin-top: 8px; color: var(--fg-muted); font-size: 11.5px; text-align: center; }
@@ -3751,15 +3980,12 @@
 
   /* ---------- Desktop: flat sidebar rows ----------
      On a pointer-driven screen the sidebar rows read better flat: the
-     new-chat row and the conversation rows carry no fill at rest, the
-     surface only shows up under the pointer, and the row's options
-     button waits for the hover too instead of sitting on every single
-     row all day.
+     new-chat row and the conversation rows carry no fill at rest, and
+     the surface only shows up under the pointer.
 
-     The phone keeps the filled rows and the always-there button: there
-     is no pointer to hover with, so both affordances have to be
-     permanent there. That is why this block is desktop-only - the base
-     rules above stay the phone's rules. */
+     The phone keeps the filled rows: there is no pointer to hover with,
+     so the fill has to be permanent there. That is why this block is
+     desktop-only - the base rules above stay the phone's rules. */
   @media (min-width: 861px) {
     .new-chat-btn--util {
       background: transparent;
@@ -3767,20 +3993,6 @@
 
     .history-item {
       background: transparent;
-    }
-
-    /* The options button is invisible until the row is pointed at, but
-       it must stay visible for as long as it holds the open menu, and
-       for keyboard users it appears as soon as the row takes focus -
-       otherwise there would be a tab stop with nothing on screen. */
-    .history-item-menu-toggle {
-      display: none;
-    }
-
-    .history-item:hover .history-item-menu-toggle,
-    .history-item:focus-within .history-item-menu-toggle,
-    .history-item-menu-toggle[aria-expanded="true"] {
-      display: inline-flex;
     }
   }
 
@@ -4422,22 +4634,18 @@
     box-shadow: 0 0 0 3px var(--surface-raised), 0 0 0 4px var(--nav-border);
   }
 
-  .settings-identity-camera {
+  .settings-identity-status {
     position: absolute;
     right: -2px;
     bottom: -2px;
-    display: grid;
-    place-items: center;
     width: 22px;
     height: 22px;
     border: 2px solid var(--surface-raised);
     border-radius: 50%;
-    background: var(--fg);
-    color: var(--bg);
+    background: var(--chat-success);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--chat-success) 35%, transparent);
     pointer-events: none;
   }
-
-  .settings-identity-camera svg { width: 11px; height: 11px; }
 
   .settings-identity-text {
     min-width: 0;
@@ -4480,58 +4688,72 @@
   .settings-identity-stats {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 20px;
-    margin-top: 10px;
+    justify-content: flex-end;
+    gap: 12px 32px;
+    margin: 0;
+    margin-inline-start: auto;
+    flex-shrink: 0;
+    text-align: right;
   }
 
   .settings-identity-stats div {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    align-items: flex-end;
+    gap: 3px;
   }
 
   .settings-identity-stats strong {
     color: var(--fg);
-    font-size: 13.5px;
+    font-size: 24px;
     font-weight: 650;
+    line-height: 1.05;
+    letter-spacing: -0.01em;
     font-variant-numeric: tabular-nums;
   }
 
   .settings-identity-stats span {
     color: var(--fg-muted);
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.04em;
     text-transform: uppercase;
   }
 
   .settings-identity-photo {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 8px;
-    margin-left: auto;
-    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-top: 12px;
   }
 
   .settings-identity-photo input { display: none; }
 
-  .settings-photo-btn {
-    min-height: 36px;
-    padding: 7px 14px;
-    font-size: 12.5px;
-    font-weight: 600;
-    border-radius: 9px;
+  .settings-identity-photo .btn { flex: 0 0 auto; }
+
+  .settings-identity-photo .settings-profile-status {
+    flex-basis: 100%;
+    max-width: none;
+    text-align: left;
   }
 
-  .settings-photo-btn svg { width: 15px; height: 15px; }
+  .settings-photo-btn {
+    min-height: 32px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 8px;
+  }
+
+  .settings-photo-btn svg { width: 13px; height: 13px; }
 
   .settings-remove-photo {
-    min-height: 30px;
-    padding: 4px 10px;
+    min-height: 26px;
+    padding: 3px 8px;
     border: 0;
     background: transparent;
     color: var(--fg-muted);
-    font-size: 11.5px;
+    font-size: 11px;
   }
 
   .settings-remove-photo:hover { background: var(--chat-surface-hover); color: var(--chat-danger); }
@@ -4732,15 +4954,10 @@
       flex-wrap: wrap;
     }
 
-    /* The photo actions sit below the identity line with a plain gap, no
-       separator rule: on a phone the card is one column and the line read
-       as a stray divider. */
+    /* The photo actions sit below the identity line with a plain gap. */
     .settings-identity-photo {
-      margin-left: 0;
       width: 100%;
-      align-items: stretch;
-      padding-top: 10px;
-      border-top: 0;
+      margin-left: 0;
     }
 
     .settings-profile-controls,
@@ -5441,8 +5658,10 @@
     .settings-identity-avatar-wrap,
     .settings-identity-avatar { width: 56px; height: 56px; }
     .settings-identity-avatar { font-size: 19px; }
-    .settings-identity-photo { width: 100%; margin-left: 0; align-items: flex-start; flex-direction: row; flex-wrap: wrap; }
+    .settings-identity-photo { width: 100%; margin-left: 0; align-items: center; }
     .settings-identity-photo .settings-profile-status { width: 100%; max-width: none; text-align: left; }
+    .settings-identity-stats { width: 100%; margin: 4px 0 0; justify-content: flex-start; text-align: left; }
+    .settings-identity-stats div { align-items: flex-start; }
     .settings-content { display: block; width: 100%; padding: 20px 18px calc(28px + env(safe-area-inset-bottom)); }
     .settings-sidebar { position: static; margin-bottom: 20px; }
     .settings-nav { display: flex; overflow-x: auto; gap: 6px; margin-top: 10px; padding-bottom: 3px; }
@@ -5594,7 +5813,6 @@
   html[dir="rtl"] .settings-model-badge { margin-left: 0; margin-right: auto; }
   html[dir="rtl"] .settings-model-icon { direction: ltr; }
   html[dir="rtl"] .settings-model-current { text-align: right; }
-  html[dir="rtl"] .settings-identity-photo { align-items: flex-start; }
   html[dir="rtl"] .history-item-title { text-align: right; }
   html[dir="rtl"] .msg-user { align-items: flex-start; }
   html[dir="rtl"] .chat-time-gap { direction: ltr; }

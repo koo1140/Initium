@@ -16,6 +16,7 @@
  *     options.ariaLabel string              Optional accessible summary.
  *     options.emptyText string              Optional empty-state message.
  *     options.legend    boolean             Default true; series key.
+ *     options.totalLabel string             Optional tooltip total label.
  *
  *   window.InitiumCharts.donut(container, options)
  *     options.segments   [{ label, value, color? }]
@@ -25,12 +26,29 @@
  *     options.ariaLabel  string
  *     options.emptyText  string             Shown in the centre when total = 0.
  *     options.legend     boolean            Default true; under-ring legend.
+ *     options.percentOfTotal string         Optional tooltip share template;
+ *                       "{percent}" is replaced (e.g. "{percent}% of total").
  *
  *   window.InitiumCharts.horizontalBars(container, options)
- *     options.items      [{ label, value, color?, detail? }]
+ *     options.items      [{ label, value, color?, detail?, tooltipDetail? }]
+ *                       "detail" is shown in the row; "tooltipDetail" is the
+ *                       optional richer text shown only in the tooltip.
  *     options.formatter  (value) => string
  *     options.ariaLabel  string
  *     options.emptyText  string
+ *     options.percentOfTotal string         Optional tooltip share template.
+ *
+ * Interactions:
+ *   Bar columns, ring segments and horizontal rows show a styled tooltip with
+ *   the item's details (the stacked chart aggregates a whole column). The
+ *   tooltip is anchored to the hovered data instead of following the pointer,
+ *   has a short hide delay so moving between targets does not flicker, and is
+ *   shared by every chart on the page. Touch taps pin the tooltip; pressing
+ *   Escape, scrolling, resizing or tapping elsewhere dismisses it.
+ *
+ *   Each chart is also a single keyboard stop: arrow keys (or Home/End) move
+ *   through its data points, Escape dismisses the tooltip, and a visually
+ *   hidden live region announces the selected values.
  *
  * Behaviour notes:
  *   - Containers are optional: a missing/invalid container is a safe no-op.
@@ -42,11 +60,11 @@
  *   - Colours come from CSS custom properties, so the same markup follows the
  *     light/dark theme. Fills inherit the app's --accent / --accent-text and
  *     text inherits --fg / --fg-muted via the stylesheet.
- *   - Every chart has an accessible image summary (role="img", aria-label and
- *     <title>); the bar and donut renderers also emit a visually hidden list
- *     with the full per-item values. Horizontal bars use visible list
- *     semantics (ul/li + role="list"/"listitem").
- *   - No entrance animation. The stylesheet's only transition (row hover) is
+ *   - Every chart has an accessible image summary (role="img" + aria-label);
+ *     the bar and donut renderers also emit a visually hidden list with the
+ *     full per-item values. Horizontal bars use visible list semantics
+ *     (ul/li + role="list"/"listitem").
+ *   - No entrance animation. Hover transitions and the tooltip fade are
  *     disabled under prefers-reduced-motion.
  *   - The stacked chart measures its mount and, where ResizeObserver exists,
  *     re-renders on width changes so axis type does not shrink with the SVG.
@@ -333,6 +351,375 @@
     return list;
   }
 
+  /* ------------------------------------------------------------------ *
+   * Tooltip + chart interaction
+   * ------------------------------------------------------------------ */
+
+  var tooltipEl = null;
+  var tooltipHideTimer = 0;
+  var tooltipDeactivate = null;
+
+  function ensureTooltip() {
+    if (tooltipEl && tooltipEl.parentNode === document.body) return tooltipEl;
+    if (!document.body) return null;
+    tooltipEl = createHtml('div', 'uc-tooltip');
+    tooltipEl.setAttribute('role', 'tooltip');
+    tooltipEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(tooltipEl);
+    return tooltipEl;
+  }
+
+  function clearTooltipHide() {
+    if (!tooltipHideTimer) return;
+    try {
+      window.clearTimeout(tooltipHideTimer);
+    } catch (error) {
+      /* Ignore: the timer may already have fired. */
+    }
+    tooltipHideTimer = 0;
+  }
+
+  function deactivateTooltipTarget() {
+    var deactivate = tooltipDeactivate;
+    tooltipDeactivate = null;
+    if (typeof deactivate === 'function') deactivate();
+  }
+
+  function hideTooltip() {
+    clearTooltipHide();
+    deactivateTooltipTarget();
+    if (!tooltipEl) return;
+    tooltipEl.classList.remove('is-visible');
+    tooltipEl.setAttribute('aria-hidden', 'true');
+  }
+
+  function scheduleTooltipHide() {
+    clearTooltipHide();
+    tooltipHideTimer = window.setTimeout(function () {
+      tooltipHideTimer = 0;
+      hideTooltip();
+    }, 120);
+  }
+
+  function setTooltipTarget(deactivate) {
+    tooltipDeactivate = typeof deactivate === 'function' ? deactivate : null;
+  }
+
+  function shareText(value, total, template) {
+    var percent = percentText(value, total);
+    var text = typeof template === 'string' ? template.replace(/^\s+|\s+$/g, '') : '';
+    if (!text) return percent;
+    if (text.indexOf('{percent}') === -1) return text;
+    return text.split('{percent}').join(percent.replace('%', ''));
+  }
+
+  function tooltipRow(entry) {
+    var row = createHtml('div', 'uc-tooltip-row');
+    if (entry.color) {
+      var swatch = createHtml('span', 'uc-tooltip-swatch');
+      swatch.style.backgroundColor = entry.color;
+      swatch.setAttribute('aria-hidden', 'true');
+      row.appendChild(swatch);
+    }
+    var label = createHtml('span', 'uc-tooltip-label');
+    label.textContent = textOf(entry.label);
+    var value = createHtml('span', 'uc-tooltip-value');
+    value.textContent = textOf(entry.value);
+    if (entry.share) {
+      var share = createHtml('span', 'uc-tooltip-share');
+      share.textContent = textOf(entry.share);
+      value.appendChild(share);
+    }
+    row.appendChild(label);
+    row.appendChild(value);
+    return row;
+  }
+
+  function fillTooltip(details) {
+    var tooltip = ensureTooltip();
+    if (!tooltip || !details) return null;
+    clearNode(tooltip);
+
+    var title = createHtml('div', 'uc-tooltip-title');
+    if (details.color) {
+      var swatch = createHtml('span', 'uc-tooltip-swatch');
+      swatch.style.backgroundColor = details.color;
+      swatch.setAttribute('aria-hidden', 'true');
+      title.appendChild(swatch);
+    }
+    var titleText = createHtml('span', 'uc-tooltip-title-text');
+    titleText.textContent = textOf(details.title);
+    title.appendChild(titleText);
+    tooltip.appendChild(title);
+
+    if (details.value !== null && details.value !== undefined && details.value !== '') {
+      var hero = createHtml('div', 'uc-tooltip-hero');
+      if (details.heroLabel) {
+        var heroLabel = createHtml('span', 'uc-tooltip-hero-label');
+        heroLabel.textContent = textOf(details.heroLabel);
+        hero.appendChild(heroLabel);
+      }
+      var heroValue = createHtml('span', 'uc-tooltip-hero-value');
+      heroValue.textContent = textOf(details.value);
+      hero.appendChild(heroValue);
+      tooltip.appendChild(hero);
+    }
+
+    if (Array.isArray(details.rows) && details.rows.length) {
+      var rows = createHtml('div', 'uc-tooltip-rows');
+      for (var i = 0; i < details.rows.length; i++) {
+        if (details.rows[i]) rows.appendChild(tooltipRow(details.rows[i]));
+      }
+      tooltip.appendChild(rows);
+    }
+
+    if (details.detail) {
+      var detail = createHtml('div', 'uc-tooltip-detail');
+      detail.textContent = textOf(details.detail);
+      tooltip.appendChild(detail);
+    }
+
+    if (details.foot) {
+      var foot = createHtml('div', 'uc-tooltip-foot');
+      foot.textContent = textOf(details.foot);
+      tooltip.appendChild(foot);
+    }
+
+    return tooltip;
+  }
+
+  function tooltipText(details) {
+    if (!details) return '';
+    var parts = [];
+    if (details.title) parts.push(textOf(details.title));
+    if (details.value !== null && details.value !== undefined && details.value !== '') {
+      parts.push(details.heroLabel ? textOf(details.heroLabel) + ' ' + textOf(details.value) : textOf(details.value));
+    }
+    if (Array.isArray(details.rows)) {
+      for (var i = 0; i < details.rows.length; i++) {
+        var row = details.rows[i];
+        if (!row) continue;
+        var rowText = textOf(row.label);
+        if (row.value !== null && row.value !== undefined && row.value !== '') {
+          rowText += (rowText ? ' ' : '') + textOf(row.value);
+        }
+        if (row.share) rowText += ' ' + textOf(row.share);
+        if (rowText) parts.push(rowText);
+      }
+    }
+    if (details.detail) parts.push(textOf(details.detail));
+    if (details.foot) parts.push(textOf(details.foot));
+    return parts.join('. ');
+  }
+
+  function positionTooltip(tooltip, anchor, placement) {
+    var gutter = 10;
+    var gap = 10;
+    var viewWidth = window.innerWidth || 0;
+    var viewHeight = window.innerHeight || 0;
+    var width = tooltip.offsetWidth;
+    var height = tooltip.offsetHeight;
+    var side = placement || 'top';
+    var left;
+    var top;
+
+    if (side === 'left' || side === 'right') {
+      left = side === 'right' ? anchor.right + gap : anchor.left - width - gap;
+      if (left < gutter || left + width > viewWidth - gutter) {
+        side = side === 'right' ? 'left' : 'right';
+        left = side === 'right' ? anchor.right + gap : anchor.left - width - gap;
+      }
+      top = anchor.top + anchor.height / 2 - height / 2;
+    } else {
+      top = side === 'bottom' ? anchor.bottom + gap : anchor.top - height - gap;
+      if (top < gutter || top + height > viewHeight - gutter) {
+        side = side === 'bottom' ? 'top' : 'bottom';
+        top = side === 'bottom' ? anchor.bottom + gap : anchor.top - height - gap;
+      }
+      left = anchor.left + anchor.width / 2 - width / 2;
+    }
+
+    left = Math.max(gutter, Math.min(viewWidth - width - gutter, left));
+    top = Math.max(gutter, Math.min(viewHeight - height - gutter, top));
+    tooltip.style.left = Math.round(left) + 'px';
+    tooltip.style.top = Math.round(top) + 'px';
+  }
+
+  function showTooltip(details, anchor, placement) {
+    if (!details || !anchor) return;
+    clearTooltipHide();
+    deactivateTooltipTarget();
+    var tooltip = fillTooltip(details);
+    if (!tooltip) return;
+    /* One layout read per show; anchored positioning avoids pointermove reads. */
+    positionTooltip(tooltip, anchor, placement);
+    tooltip.classList.add('is-visible');
+    tooltip.setAttribute('aria-hidden', 'false');
+  }
+
+  function svgAnchorRect(svg, x, y, width, height, viewWidth, viewHeight) {
+    var rect = svg.getBoundingClientRect();
+    var scaleX = viewWidth > 0 ? rect.width / viewWidth : 1;
+    var scaleY = viewHeight > 0 ? rect.height / viewHeight : 1;
+    var left = rect.left + x * scaleX;
+    var top = rect.top + y * scaleY;
+    return {
+      left: left,
+      top: top,
+      right: left + width * scaleX,
+      bottom: top + height * scaleY,
+      width: width * scaleX,
+      height: height * scaleY
+    };
+  }
+
+  /*
+   * One controller per chart. It owns hover, touch pinning and keyboard
+   * navigation, while the tooltip element and hide timer stay shared.
+   */
+  function createChartInteraction(root, items, options) {
+    if (!root || !Array.isArray(items) || !items.length) return null;
+    options = options || {};
+    var activeIndex = -1;
+    var keyboardIndex = -1;
+    var touchPinned = false;
+    var source = '';
+    var label = labelOf(options.label, '');
+
+    var live = createHtml('span', 'uc-sr-only');
+    live.setAttribute('aria-live', 'polite');
+    live.setAttribute('aria-atomic', 'true');
+    root.appendChild(live);
+    root.setAttribute('tabindex', '0');
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Escape');
+    if (label) root.setAttribute('aria-label', label);
+
+    function itemAt(index) {
+      return items[index] || null;
+    }
+
+    function detailsFor(item) {
+      return typeof item.details === 'function' ? item.details() : item.details;
+    }
+
+    function anchorFor(item) {
+      return typeof item.anchor === 'function' ? item.anchor() : item.anchor;
+    }
+
+    function placementFor(item) {
+      var placement = typeof item.placement === 'function' ? item.placement() : item.placement;
+      return placement || options.placement || 'top';
+    }
+
+    function setActive(index, active) {
+      var item = itemAt(index);
+      if (item && typeof item.setActive === 'function') item.setActive(active);
+    }
+
+    function show(index, nextSource) {
+      var item = itemAt(index);
+      if (!item) return;
+      var details = detailsFor(item);
+      var anchor = anchorFor(item);
+      if (!details || !anchor) return;
+      /* Deactivate the previous item before adopting the new state; its
+         teardown clears source/pinned flags that we set below. */
+      deactivateTooltipTarget();
+      activeIndex = index;
+      keyboardIndex = index;
+      source = nextSource;
+      showTooltip(details, anchor, placementFor(item));
+      touchPinned = nextSource === 'touch';
+      setActive(index, true);
+      setTooltipTarget(function () {
+        setActive(index, false);
+        if (activeIndex === index) activeIndex = -1;
+        touchPinned = false;
+        source = '';
+      });
+      if (nextSource === 'keyboard') live.textContent = tooltipText(details);
+    }
+
+    function scheduleHide() {
+      if (touchPinned) return;
+      scheduleTooltipHide();
+    }
+
+    function focusIsVisible() {
+      try {
+        return typeof root.matches !== 'function' || root.matches(':focus-visible');
+      } catch (error) {
+        return true;
+      }
+    }
+
+    for (var i = 0; i < items.length; i++) {
+      (function (index, item) {
+        var element = item.element;
+        if (!element) return;
+        element.addEventListener('pointerenter', function (event) {
+          if (event.pointerType === 'touch') return;
+          show(index, 'mouse');
+        });
+        element.addEventListener('pointerleave', function (event) {
+          if (event.pointerType === 'touch') return;
+          if (activeIndex === index) scheduleHide();
+        });
+        element.addEventListener('pointerup', function (event) {
+          if (event.pointerType !== 'touch') return;
+          show(index, 'touch');
+        });
+      })(i, items[i]);
+    }
+
+    root.addEventListener('focus', function () {
+      if (!focusIsVisible()) return;
+      show(keyboardIndex < 0 ? 0 : keyboardIndex, 'keyboard');
+    });
+    root.addEventListener('blur', function () {
+      if (source === 'keyboard') hideTooltip();
+    });
+    root.addEventListener('keydown', function (event) {
+      var key = event.key;
+      var next = -1;
+      if (key === 'Escape' || key === 'Esc') {
+        hideTooltip();
+        return;
+      }
+      if (key === 'Home') next = 0;
+      else if (key === 'End') next = items.length - 1;
+      else if (key === 'ArrowRight' || key === 'ArrowDown') {
+        next = keyboardIndex < 0 ? 0 : (keyboardIndex + 1) % items.length;
+      } else if (key === 'ArrowLeft' || key === 'ArrowUp') {
+        next = keyboardIndex < 0 ? 0 : (keyboardIndex - 1 + items.length) % items.length;
+      } else {
+        return;
+      }
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      show(next, 'keyboard');
+    });
+
+    return { show: show, hide: hideTooltip };
+  }
+
+  if (document.addEventListener) {
+    document.addEventListener('pointerdown', function () {
+      hideTooltip();
+    }, true);
+    document.addEventListener('pointercancel', function () {
+      hideTooltip();
+    }, true);
+    document.addEventListener('keydown', function (event) {
+      if (event && (event.key === 'Escape' || event.key === 'Esc')) hideTooltip();
+    });
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('scroll', hideTooltip, true);
+    window.addEventListener('resize', hideTooltip);
+    window.addEventListener('blur', hideTooltip);
+  }
+
   function topRoundedPath(x, y, width, height, radius) {
     var r = Math.max(0, Math.min(radius, width / 2, height));
     var bottom = y + height;
@@ -351,8 +738,10 @@
   function stackedBars(container, options) {
     if (!isContainer(container)) return;
     disconnectResize(container);
+    hideTooltip();
     options = options || {};
     var formatter = typeof options.formatter === 'function' ? options.formatter : null;
+    var totalLabel = labelOf(options.totalLabel, 'Total');
 
     var rawLabels = Array.isArray(options.labels) ? options.labels : [];
     var labels = [];
@@ -473,8 +862,17 @@
       ));
     }
 
+    var hoverBand = createSvgNode('rect', 'uc-bar-band');
+    hoverBand.setAttribute('x', svgNumber(plotLeft));
+    hoverBand.setAttribute('y', svgNumber(plotTop));
+    hoverBand.setAttribute('width', svgNumber(bandWidth));
+    hoverBand.setAttribute('height', svgNumber(plotHeight));
+    hoverBand.setAttribute('rx', '6');
+    svg.appendChild(hoverBand);
+
     var barsGroup = createSvgNode('g', 'uc-bars-series');
     svg.appendChild(barsGroup);
+    var barGroups = [];
 
     for (i = 0; i < labels.length; i++) {
       var gap = Math.min(10, Math.max(2, bandWidth * 0.26));
@@ -507,14 +905,71 @@
             shape.setAttribute('height', svgNumber(segmentHeight));
           }
           shape.setAttribute('fill', series[j].color);
-          var segmentTitle = createSvgNode('title');
-          segmentTitle.textContent = labels[i] + ' - ' + series[j].name + ': ' + formatValue(segmentValue, formatter);
-          shape.appendChild(segmentTitle);
           barGroup.appendChild(shape);
         }
         runningTotal += segmentValue;
       }
       barsGroup.appendChild(barGroup);
+      barGroups.push(barGroup);
+    }
+
+    /*
+     * A transparent hit band per column makes the whole day hoverable,
+     * including its x-axis label. Activation dims the other columns, shows a
+     * subtle column band and anchors the tooltip above the stack.
+     */
+    var hitGroup = createSvgNode('g', 'uc-bar-hits');
+    hitGroup.setAttribute('aria-hidden', 'true');
+    svg.appendChild(hitGroup);
+    var interactionItems = [];
+    for (i = 0; i < labels.length; i++) {
+      (function (index, barGroup) {
+        var bandX = plotLeft + bandWidth * index;
+        var hit = createSvgNode('rect', 'uc-bar-hit');
+        hit.setAttribute('x', svgNumber(bandX));
+        hit.setAttribute('y', svgNumber(plotTop - 6));
+        hit.setAttribute('width', svgNumber(bandWidth));
+        hit.setAttribute('height', svgNumber(plotHeight + 30));
+        hit.setAttribute('rx', '6');
+        hitGroup.appendChild(hit);
+        interactionItems.push({
+          element: hit,
+          details: function () {
+            var rows = [];
+            for (var s = 0; s < series.length; s++) {
+              rows.push({
+                label: series[s].name,
+                value: formatValue(series[s].values[index], formatter),
+                share: percentText(series[s].values[index], totals[index]),
+                color: series[s].color
+              });
+            }
+            return {
+              title: labels[index],
+              heroLabel: totalLabel,
+              value: formatValue(totals[index], formatter),
+              rows: rows
+            };
+          },
+          anchor: function () {
+            /* A point at the top of the stack: the tooltip sits above it and
+               flips below the same point near the viewport edge. */
+            var topY = yFor(totals[index]);
+            return svgAnchorRect(svg, bandX, topY, bandWidth, 0, width, height);
+          },
+          setActive: function (active) {
+            barGroup.classList.toggle('is-active', active);
+            svg.classList.toggle('uc-is-hovering', active);
+            if (active) {
+              hoverBand.setAttribute('x', svgNumber(bandX));
+              hoverBand.setAttribute('width', svgNumber(bandWidth));
+              hoverBand.classList.add('is-active');
+            } else {
+              hoverBand.classList.remove('is-active');
+            }
+          }
+        });
+      })(i, barGroups[i]);
     }
 
     var hiddenList = createHiddenList();
@@ -539,6 +994,11 @@
       root.appendChild(createLegend('uc-legend--series', legendEntries));
     }
 
+    createChartInteraction(root, interactionItems, {
+      label: aria,
+      placement: 'top'
+    });
+
     observeResize(container, function () {
       stackedBars(container, options);
     });
@@ -551,6 +1011,7 @@
   function donut(container, options) {
     if (!isContainer(container)) return;
     disconnectResize(container);
+    hideTooltip();
     options = options || {};
     var formatter = typeof options.formatter === 'function' ? options.formatter : null;
 
@@ -615,6 +1076,7 @@
 
     var cumulative = 0;
     var gap = positiveSegments > 1 ? 4 : 0;
+    var arcRecords = [];
     for (i = 0; i < segments.length; i++) {
       var segment = segments[i];
       var segmentLength = total > 0 ? (segment.value / total) * circumference : 0;
@@ -633,13 +1095,59 @@
         arc.setAttribute('stroke-linecap', 'butt');
         arc.setAttribute('stroke-dasharray', svgNumber(visibleLength) + ' ' + svgNumber(circumference));
         arc.setAttribute('stroke-dashoffset', svgNumber(-start));
-        var segmentTitle = createSvgNode('title');
-        segmentTitle.textContent = segment.label + ': ' + formatValue(segment.value, formatter) +
-          ' (' + percentText(segment.value, total) + ')';
-        arc.appendChild(segmentTitle);
         segmentGroup.appendChild(arc);
+        arcRecords.push({ arc: arc, segment: segment, start: start, length: visibleLength });
       }
       cumulative += segmentLength;
+    }
+
+    /*
+     * Invisible, slightly wider arcs make the thin ring easier to hit and
+     * leave the painted arc free to dim while a sibling is hovered.
+     */
+    var donutHits = createSvgNode('g', 'uc-donut-hits');
+    donutHits.setAttribute('aria-hidden', 'true');
+    segmentGroup.appendChild(donutHits);
+    for (i = 0; i < arcRecords.length; i++) {
+      (function (record) {
+        var hit = createSvgNode('circle', 'uc-donut-hit');
+        hit.setAttribute('cx', String(center));
+        hit.setAttribute('cy', String(center));
+        hit.setAttribute('r', String(radius));
+        hit.setAttribute('fill', 'none');
+        hit.setAttribute('stroke-width', String(strokeWidth + 12));
+        hit.setAttribute('stroke-dasharray', svgNumber(record.length) + ' ' + svgNumber(circumference));
+        hit.setAttribute('stroke-dashoffset', svgNumber(-record.start));
+        donutHits.appendChild(hit);
+        record.hit = hit;
+      })(arcRecords[i]);
+    }
+
+    function donutValueClass(valueText) {
+      var valueClass = 'uc-donut-value';
+      if (valueText.length > 13) valueClass += ' uc-donut-value--tiny';
+      else if (valueText.length > 8) valueClass += ' uc-donut-value--small';
+      else if (valueText.length > 5) valueClass += ' uc-donut-value--medium';
+      return valueClass;
+    }
+
+    function arcMidAngle(record) {
+      return ((record.start + record.length / 2) / circumference) * Math.PI * 2 - Math.PI / 2;
+    }
+
+    function arcAnchor(record) {
+      var angle = arcMidAngle(record);
+      var x = center + Math.cos(angle) * radius;
+      var y = center + Math.sin(angle) * radius;
+      return svgAnchorRect(svg, x, y, 0, 0, 200, 200);
+    }
+
+    function arcPlacement(record) {
+      var angle = arcMidAngle(record);
+      var cos = Math.cos(angle);
+      var sin = Math.sin(angle);
+      if (Math.abs(cos) < 0.35) return sin < 0 ? 'top' : 'bottom';
+      return cos > 0 ? 'right' : 'left';
     }
 
     var centerValueText = total > 0
@@ -648,16 +1156,54 @@
         : formatValue(total, formatter))
       : '0';
     var centerLabelText = total > 0 ? labelOf(options.centerLabel, 'Total') : emptyLabel;
-    var valueClass = 'uc-donut-value';
-    if (centerValueText.length > 13) valueClass += ' uc-donut-value--tiny';
-    else if (centerValueText.length > 8) valueClass += ' uc-donut-value--small';
-    else if (centerValueText.length > 5) valueClass += ' uc-donut-value--medium';
-    var centerValue = createSvgText(valueClass, center, 92, centerValueText, 'middle');
+    var centerValue = createSvgText(donutValueClass(centerValueText), center, 92, centerValueText, 'middle');
     centerValue.setAttribute('dominant-baseline', 'central');
     svg.appendChild(centerValue);
     var centerLabel = createSvgText('uc-donut-label', center, 116, centerLabelText, 'middle');
     centerLabel.setAttribute('dominant-baseline', 'central');
     svg.appendChild(centerLabel);
+
+    function setDonutCenter(valueText, labelText) {
+      centerValue.textContent = valueText;
+      centerValue.setAttribute('class', donutValueClass(valueText));
+      centerLabel.textContent = labelText;
+    }
+
+    function resetDonutCenter() {
+      setDonutCenter(centerValueText, centerLabelText);
+    }
+
+    var interactionItems = [];
+    for (i = 0; i < arcRecords.length; i++) {
+      (function (record) {
+        interactionItems.push({
+          element: record.hit,
+          details: function () {
+            return {
+              title: record.segment.label,
+              color: record.segment.color,
+              value: formatValue(record.segment.value, formatter),
+              foot: shareText(record.segment.value, total, options.percentOfTotal)
+            };
+          },
+          anchor: function () {
+            return arcAnchor(record);
+          },
+          placement: function () {
+            return arcPlacement(record);
+          },
+          setActive: function (active) {
+            svg.classList.toggle('uc-is-hovering', active);
+            record.arc.classList.toggle('is-active', active);
+            if (active) {
+              setDonutCenter(formatValue(record.segment.value, formatter), record.segment.label);
+            } else {
+              resetDonutCenter();
+            }
+          }
+        });
+      })(arcRecords[i]);
+    }
 
     if (segments.length) {
       var hiddenList = createHiddenList();
@@ -684,6 +1230,10 @@
       }
       root.appendChild(createLegend('uc-legend--donut', legendEntries));
     }
+
+    createChartInteraction(root, interactionItems, {
+      label: aria
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -693,12 +1243,14 @@
   function horizontalBars(container, options) {
     if (!isContainer(container)) return;
     disconnectResize(container);
+    hideTooltip();
     options = options || {};
     var formatter = typeof options.formatter === 'function' ? options.formatter : null;
 
     var rawItems = Array.isArray(options.items) ? options.items : [];
     var items = [];
     var maxValue = 0;
+    var totalValue = 0;
     var i;
     for (i = 0; i < rawItems.length; i++) {
       var raw = rawItems[i] || {};
@@ -708,8 +1260,10 @@
         label: labelOf(raw.label, 'Item ' + (i + 1)),
         value: value,
         color: safeColor(raw.color, fallbackColor),
-        detail: labelOf(raw.detail, '')
+        detail: labelOf(raw.detail, ''),
+        tooltipDetail: labelOf(raw.tooltipDetail, '')
       });
+      totalValue += value;
       if (value > maxValue) maxValue = value;
     }
 
@@ -734,42 +1288,78 @@
     list.setAttribute('aria-label', aria);
     root.appendChild(list);
 
+    var interactionItems = [];
     for (i = 0; i < items.length; i++) {
-      var item = items[i];
-      var row = createHtml('li', 'uc-hbar');
-      row.setAttribute('role', 'listitem');
+      (function (item) {
+        var row = createHtml('li', 'uc-hbar');
+        row.setAttribute('role', 'listitem');
 
-      var head = createHtml('div', 'uc-hbar-head');
-      var label = createHtml('span', 'uc-hbar-label');
-      label.textContent = item.label;
-      label.setAttribute('title', item.label);
-      head.appendChild(label);
+        var head = createHtml('div', 'uc-hbar-head');
+        var label = createHtml('span', 'uc-hbar-label');
+        label.textContent = item.label;
+        head.appendChild(label);
 
-      var side = createHtml('span', 'uc-hbar-side');
-      if (item.detail) {
-        var detail = createHtml('span', 'uc-hbar-detail');
-        detail.textContent = item.detail;
-        detail.setAttribute('title', item.detail);
-        side.appendChild(detail);
-      }
-      var valueText = createHtml('span', 'uc-hbar-value');
-      valueText.textContent = formatValue(item.value, formatter);
-      side.appendChild(valueText);
-      head.appendChild(side);
-      row.appendChild(head);
+        var side = createHtml('span', 'uc-hbar-side');
+        if (item.detail) {
+          var detail = createHtml('span', 'uc-hbar-detail');
+          detail.textContent = item.detail;
+          side.appendChild(detail);
+        }
+        var valueText = createHtml('span', 'uc-hbar-value');
+        valueText.textContent = formatValue(item.value, formatter);
+        side.appendChild(valueText);
+        head.appendChild(side);
+        row.appendChild(head);
 
-      var track = createHtml('div', 'uc-hbar-track');
-      track.setAttribute('aria-hidden', 'true');
-      if (item.value > 0) {
-        var fill = createHtml('div', 'uc-hbar-fill');
-        fill.style.width = svgNumber((item.value / maxValue) * 100) + '%';
-        fill.style.backgroundColor = item.color;
-        track.appendChild(fill);
-      }
-      row.appendChild(track);
+        var track = createHtml('div', 'uc-hbar-track');
+        track.setAttribute('aria-hidden', 'true');
+        var fill = null;
+        if (item.value > 0) {
+          fill = createHtml('div', 'uc-hbar-fill');
+          fill.style.width = svgNumber((item.value / maxValue) * 100) + '%';
+          fill.style.backgroundColor = item.color;
+          track.appendChild(fill);
+        }
+        row.appendChild(track);
 
-      list.appendChild(row);
+        interactionItems.push({
+          element: row,
+          details: function () {
+            return {
+              title: item.label,
+              color: item.color,
+              value: formatValue(item.value, formatter),
+              detail: item.tooltipDetail || item.detail,
+              foot: shareText(item.value, totalValue, options.percentOfTotal)
+            };
+          },
+          anchor: function () {
+            var rowRect = row.getBoundingClientRect();
+            var endX = rowRect.left;
+            if (fill) endX = fill.getBoundingClientRect().right;
+            else if (track) endX = track.getBoundingClientRect().left;
+            return {
+              left: endX,
+              right: endX,
+              top: rowRect.top,
+              bottom: rowRect.bottom,
+              width: 0,
+              height: rowRect.height
+            };
+          },
+          setActive: function (active) {
+            row.classList.toggle('is-active', active);
+          }
+        });
+
+        list.appendChild(row);
+      })(items[i]);
     }
+
+    createChartInteraction(root, interactionItems, {
+      label: aria,
+      placement: 'top'
+    });
   }
 
   window.InitiumCharts = {
