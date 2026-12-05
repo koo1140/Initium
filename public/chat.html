@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261205-5">
+<link rel="stylesheet" href="/styles/chat.css?v=20261205-14">
 <link rel="stylesheet" href="/styles/usage-charts.css?v=20261205-3">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
@@ -98,16 +98,16 @@
                pill holds nothing but the sidebar toggle. -->
           <span class="chat-top-title" id="chat-top-title"></span>
         </div>
-        <!-- The operation pill, the only control on the right of the header -
+        <!-- The activity pill, the only control on the right of the header -
              it simply inherits the base .chat-top-actions anchoring (top:14 /
-             right:18) instead of centring itself. It shows both states side
-             by side while the assistant works - "<loader> 2 Tasks" with the
-             check-check tally right after it - and once nothing is running
-             only the tally is left: "<check-check> 4". Clicking it opens the
-             floating activity menu below, which lists the operations running
-             right now. With no chat open there is nothing to count at all,
-             so the pill stays hidden until a new chat's first message gives
-             it something to say. -->
+             right:18) instead of centring itself. It shows the context window
+             meter: a circular gauge followed by the tokens currently in
+             context and their percentage of the window ("82k 31.2%"). While
+             the assistant works, the loader and task label sit in front of the
+             meter. Clicking the pill opens the floating activity menu below,
+             which now starts with a detailed context usage breakdown. With no
+             chat open there is nothing to measure, so the pill stays hidden
+             until a new chat has its first message. -->
         <button class="chat-top-actions chat-top-activity" id="activity-toggle" type="button" aria-expanded="false" aria-controls="activity-menu" hidden>
           <!-- Lucide's loader-circle. It only exists while an operation is
                running, so it starts hidden. The hidden attribute is what
@@ -119,24 +119,46 @@
           <!-- The running tasks. It only exists while the loader spins, so
                it starts hidden - same story as the loader above. -->
           <span class="chat-top-activity-label" id="activity-label" hidden></span>
-          <!-- The tally of everything this chat has had: Lucide's
-               check-check with the number after it. It shows whenever a chat
-               is open - during work it sits behind the loader, after the
-               last task it is all that is left. -->
-          <span class="chat-top-activity-done" id="activity-done" hidden>
-            <svg class="chat-top-activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 6 7 17l-5-5"/>
-              <path d="m22 10-7.5 7.5L13 16"/>
+          <!-- The context window meter. The ring is a tiny donut split into
+               the same input/output/tool/title colors as the activity chart;
+               the colored arcs together are the share of the window in use,
+               and the gray track behind them is what is still free. The two
+               labels after it are the token count and the same share with one
+               decimal. The ring and the labels are repainted by
+               paintContextUsage() whenever the activity log changes. -->
+          <span class="chat-top-activity-context" id="activity-context" hidden>
+            <svg class="chat-top-activity-ring" viewBox="0 0 24 24" aria-hidden="true">
+              <circle class="chat-top-activity-ring-track is-base" cx="12" cy="12" r="8.5"/>
+              <circle class="chat-top-activity-ring-track is-input" data-context-kind="input" cx="12" cy="12" r="8.5" pathLength="100"/>
+              <circle class="chat-top-activity-ring-track is-output" data-context-kind="output" cx="12" cy="12" r="8.5" pathLength="100"/>
+              <circle class="chat-top-activity-ring-track is-tool" data-context-kind="tool" cx="12" cy="12" r="8.5" pathLength="100"/>
+              <circle class="chat-top-activity-ring-track is-title" data-context-kind="title" cx="12" cy="12" r="8.5" pathLength="100"/>
             </svg>
-            <span class="chat-top-activity-count" id="activity-count">0</span>
+            <span class="chat-top-activity-tokens" id="activity-context-tokens"></span>
+            <span class="chat-top-activity-percent" id="activity-context-percent"></span>
           </span>
         </button>
-        <!-- The floating activity menu the pill opens. It lists the
-             operations running right now, each with its own spinner, and a
-             row lets itself fade out when its job is done. With nothing
-             running it says so. The rows are written by the operation
-             counter; the pill's script is what opens and closes it. -->
+        <!-- The floating activity menu the pill opens. It starts with a
+             context window breakdown - one horizontal bar whose filled share
+             is the window in use and whose colored segments are input,
+             output, tool and title tokens - and below it lists the operations
+             running right now, each with its own spinner. A finished row lets
+             itself fade out. The rows are written by the operation counter;
+             the pill's script is what opens and closes it. -->
         <div class="activity-menu" id="activity-menu" role="region" aria-label="Assistant activity" hidden>
+          <section class="activity-section activity-context-section" id="activity-context-section">
+            <div class="activity-context-head">
+              <p class="activity-heading" data-i18n="activity.context.heading">Context usage</p>
+              <span class="activity-context-head-value" id="activity-context-head-value">0 / 24k · 0.0%</span>
+            </div>
+            <div class="activity-context-chart" id="activity-context-chart" role="img" aria-label="Context usage breakdown">
+              <span class="activity-context-segment is-input" data-context-kind="input" hidden></span>
+              <span class="activity-context-segment is-output" data-context-kind="output" hidden></span>
+              <span class="activity-context-segment is-tool" data-context-kind="tool" hidden></span>
+              <span class="activity-context-segment is-title" data-context-kind="title" hidden></span>
+            </div>
+            <div class="activity-context-legend" id="activity-context-legend"></div>
+          </section>
           <section class="activity-section">
             <p class="activity-heading" data-i18n="activity.active">Active</p>
             <div class="activity-list" id="activity-active-list"></div>
@@ -455,6 +477,7 @@
             <button type="button" class="settings-nav-item" data-settings-target="appearance" data-i18n="nav.appearance">Appearance</button>
             <button type="button" class="settings-nav-item" data-settings-target="models" data-i18n="nav.models">Models</button>
             <button type="button" class="settings-nav-item" data-settings-target="usage" data-i18n="nav.usage">Usage</button>
+            <button type="button" class="settings-nav-item" data-settings-target="storage" data-i18n="nav.storage">Storage</button>
             <button type="button" class="settings-nav-item" data-settings-target="status" data-i18n="nav.status">Service status</button>
             <button type="button" class="settings-nav-item" data-settings-target="account" data-i18n="nav.account">Account</button>
           </div>
@@ -563,6 +586,12 @@
             <div class="settings-usage-charts">
               <article class="settings-usage-card settings-usage-card--wide">
                 <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.activityTitle">Activity over the last year</h4>
+                </div>
+                <div class="settings-usage-chart" id="usage-activity-chart"></div>
+              </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
                   <h4 data-i18n="usage.last14Days">Tokens over the last 14 days</h4>
                   <span class="settings-usage-legend">
                     <span><i class="is-input" aria-hidden="true"></i><span data-i18n="usage.inputTokensShort">Input</span></span>
@@ -591,6 +620,37 @@
               </article>
             </div>
             <p class="settings-usage-updated" id="settings-usage-updated" aria-live="polite"></p>
+          </section>
+
+          <section class="settings-page-section" data-settings-section="storage" hidden>
+            <h3 class="settings-section-title" data-i18n="storage.title">Storage</h3>
+            <p class="settings-section-copy" data-i18n="storage.desc">Estimated space used by the data saved to your account.</p>
+            <div class="settings-usage-stats" id="settings-storage-stats" aria-live="polite"></div>
+            <div class="settings-usage-charts">
+              <article class="settings-usage-card">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="storage.byTypeTitle">Storage by type</h4>
+                </div>
+                <div class="settings-usage-chart" id="storage-type-chart"></div>
+              </article>
+              <article class="settings-usage-card">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="storage.chatsTitle">Largest chats</h4>
+                </div>
+                <div class="settings-usage-chart" id="storage-chats-chart"></div>
+              </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="storage.dailyTitle">Data added over the last 14 days</h4>
+                  <span class="settings-usage-legend">
+                    <span><i class="is-input" aria-hidden="true"></i><span data-i18n="storage.messages">Messages</span></span>
+                    <span><i class="is-output" aria-hidden="true"></i><span data-i18n="storage.activity">Activity log</span></span>
+                  </span>
+                </div>
+                <div class="settings-usage-chart" id="storage-daily-chart"></div>
+              </article>
+            </div>
+            <p class="settings-usage-updated" id="settings-storage-updated" aria-live="polite"></p>
           </section>
 
           <section class="settings-page-section" data-settings-section="status" hidden>
@@ -758,9 +818,9 @@
 
   <script src="/scripts/syntax-highlight.js"></script>
   <script src="/scripts/orbit-mark.js?v=20261128-14"></script>
-  <script src="/scripts/languages.js?v=20261205-1"></script>
+  <script src="/scripts/languages.js?v=20261205-2"></script>
   <script src="/scripts/languages-extra.js?v=20261205-1"></script>
   <script src="/scripts/usage-charts.js?v=20261205-3"></script>
-  <script src="/scripts/chat-app.js?v=20261205-4"></script>
+  <script src="/scripts/chat-app.js?v=20261205-8"></script>
 </body>
 </html>

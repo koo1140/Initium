@@ -595,8 +595,15 @@
       var activityToggle = document.getElementById('activity-toggle');
       var activityLabel = document.getElementById('activity-label');
       var activityLoader = document.getElementById('activity-loader');
-      var activityDone = document.getElementById('activity-done');
-      var activityCount = document.getElementById('activity-count');
+      var activityContext = document.getElementById('activity-context');
+      var activityContextRingSlices = activityContext
+        ? activityContext.querySelectorAll('.chat-top-activity-ring-track[data-context-kind]')
+        : [];
+      var activityContextTokens = document.getElementById('activity-context-tokens');
+      var activityContextPercent = document.getElementById('activity-context-percent');
+      var activityContextHeadValue = document.getElementById('activity-context-head-value');
+      var activityContextChart = document.getElementById('activity-context-chart');
+      var activityContextLegend = document.getElementById('activity-context-legend');
       var activityMenu = document.getElementById('activity-menu');
       var activityActiveList = document.getElementById('activity-active-list');
       var activityHistoryList = document.getElementById('activity-history-list');
@@ -707,8 +714,11 @@
       var opsTotals = {};         // conversationId -> operations run for it
       var opsOrphanTotal = 0;     // operations run before the chat existed
       var opsSaveTimers = {};     // conversationId -> pending save timer
-      var opsShownTotal = 0;      // the number the tally is showing
-      var opsCountTimer = null;   // the timer that steps that number up
+      // The context window the meter divides by. The conversation response
+      // carries the server's current budget; activity rows repeat it for the
+      // turn that produced them. The fallback matches the server default so
+      // a brand-new chat has a sane denominator before its first answer.
+      var contextWindowTokens = 24000;
       // The operations running right now, in the order they started. They
       // are what the pill counts and what its menu lists: each carries its
       // own row, and a finished one drifts out rather than vanishing.
@@ -789,33 +799,30 @@
         return opsOrphanTotal;
       }
 
-      // What the pill says. While work is running both states show side by
-      // side - the loader with the tasks it is churning through, and the
-      // check-check tally straight after it - and when the last task lands
-      // the loader and the label go, leaving the tally on its own:
+      // What the pill says. The context meter is the resting state; while
+      // work is running the loader and the task count sit in front of it:
       //
-      //   working:  "[loader] 2 Tasks  [check-check] 4"
-      //   done:     "[check-check] 4"
+      //   working:  "[loader] 2 Tasks  [ring] 82k 31.2%"
+      //   done:     "[ring] 82k 31.2%"
       //
-      // With no chat open there is nothing to count for at all, so the
-      // whole pill steps out of the way until a new chat has a first
-      // message to work on - and a pill with nothing to say is no menu
-      // trigger either, so it stops being one (see setOpsMenuOpen).
+      // With no chat open there is nothing to measure at all, so the whole
+      // pill steps out of the way until a new chat has a first message to
+      // work on - and a pill with nothing to say is no menu trigger either,
+      // so it stops being one (see setOpsMenuOpen). The meter itself is
+      // painted by paintContextUsage().
       function paintOpsLabel() {
         if (!activityToggle) return;
         var busy = opsActive.length > 0;
         var hasChat = Boolean(currentConversationId);
-        var total = busy ? opsShownTotal : opsTotalFor(currentConversationId);
         var nothing = !busy && !hasChat;
         setHidden(activityToggle, nothing);
         if (nothing && opsMenuOpen) setOpsMenuOpen(false);
         setHidden(activityLoader, !busy);
         setHidden(activityLabel, !busy);
-        setHidden(activityDone, !hasChat);
+        setHidden(activityContext, !hasChat);
         activityLabel.textContent = busy
           ? opsActive.length + ' Task' + (opsActive.length === 1 ? '' : 's')
           : '';
-        if (activityCount) activityCount.textContent = String(total);
         if (typeof layoutPills === 'function') layoutPills();
       }
 
@@ -948,6 +955,206 @@
           details: record.details && typeof record.details === 'object' ? record.details : {},
           source: record.source || null,
         };
+      }
+
+      // ---------- Context window meter ----------
+      // The pill answers one question: how full is the model's context
+      // window right now? The latest answer is the best reading we have - its
+      // inputTokens is the prompt that was sent and its outputTokens is what
+      // came back. Tool payloads are carved out of that prompt total so the
+      // chart can show them as their own slice without double-counting, and
+      // the generated title adds the small separate call that named the chat.
+      var CONTEXT_PARTS = ['input', 'output', 'tool', 'title'];
+
+      function contextEstimateTokens(value) {
+        var text;
+        try {
+          text = typeof value === 'string' ? value : JSON.stringify(value == null ? '' : value);
+        } catch (error) {
+          text = '';
+        }
+        if (!text) return 0;
+        return Math.max(1, Math.ceil(text.length / 4));
+      }
+
+      // Newer answer rows carry the server's estimate directly. Older rows
+      // are estimated here from the tool trace stored with them, using the
+      // same one-token-per-four-characters rule the server uses.
+      function contextToolTokens(entry) {
+        var details = entry && entry.details;
+        if (!details || typeof details !== 'object') return 0;
+        var reported = Number(details.toolTokens);
+        if (isFinite(reported) && reported >= 0) return reported;
+        if (!Array.isArray(details.tools)) return 0;
+        return details.tools.reduce(function (total, tool) {
+          return total + contextEstimateTokens({ args: tool && tool.args, result: tool && tool.result });
+        }, 0);
+      }
+
+      function contextLimitFor(answer) {
+        var fromAnswer = answer && answer.details && answer.details.context
+          ? Number(answer.details.context.maxTokens)
+          : NaN;
+        if (isFinite(fromAnswer) && fromAnswer > 0) return fromAnswer;
+        var fromConversation = Number(contextWindowTokens);
+        return isFinite(fromConversation) && fromConversation > 0 ? fromConversation : 24000;
+      }
+
+      function contextUsage() {
+        var history = opsHistoryFor(currentConversationId);
+        var answer = null;
+        var title = null;
+        var answerFallback = null;
+        var titleFallback = null;
+        for (var i = 0; i < history.length; i++) {
+          var entry = history[i];
+          if (entry.kind === 'answer') {
+            if (!answerFallback) answerFallback = entry;
+            if (!answer && (entry.inputTokens != null || entry.outputTokens != null)) answer = entry;
+          }
+          if (entry.kind === 'title') {
+            if (!titleFallback) titleFallback = entry;
+            if (!title && (entry.inputTokens != null || entry.outputTokens != null)) title = entry;
+          }
+          if (answer && title) break;
+        }
+        // A stream that died before its server record arrived can leave a
+        // local row with unknown tokens on top. Prefer the newest row that
+        // actually has numbers, and only fall back to the blank one when the
+        // chat has nothing better.
+        answer = answer || answerFallback;
+        title = title || titleFallback;
+
+        var inputTotal = answer && answer.inputTokens != null
+          ? Math.max(0, Number(answer.inputTokens) || 0)
+          : 0;
+        var output = answer && answer.outputTokens != null
+          ? Math.max(0, Number(answer.outputTokens) || 0)
+          : 0;
+        // The tool result lands in the next prompt, so its tokens are already
+        // inside inputTotal. Pulling them out keeps the stacked bar honest.
+        var tool = answer ? Math.min(inputTotal, contextToolTokens(answer)) : 0;
+        var input = Math.max(0, inputTotal - tool);
+        var titleTokens = answer && title
+          ? Math.max(0, Number(title.inputTokens) || 0) + Math.max(0, Number(title.outputTokens) || 0)
+          : 0;
+        var total = input + output + tool + titleTokens;
+        var max = contextLimitFor(answer);
+        var percent = max > 0 ? (total / max) * 100 : 0;
+
+        return {
+          input: input,
+          output: output,
+          tool: tool,
+          title: titleTokens,
+          total: total,
+          max: max,
+          percent: percent,
+        };
+      }
+
+      function contextPercentText(value) {
+        var percent = Number(value);
+        if (!isFinite(percent) || percent < 0) percent = 0;
+        return percent.toFixed(1) + '%';
+      }
+
+      function contextPartLabel(key) {
+        return translate('activity.context.' + key);
+      }
+
+      function paintContextUsage() {
+        var hasChat = Boolean(currentConversationId);
+        setHidden(activityContext, !hasChat);
+        if (!hasChat) return;
+
+        var usage = contextUsage();
+        var usedText = formatCompactTokens(usage.total);
+        var maxText = formatCompactTokens(usage.max);
+        var percentText = contextPercentText(usage.percent);
+        // One scale drives both the tiny ring and the bar: the colored area
+        // is tokens / window, and the gray remainder is the free window. If
+        // the estimated total ever runs past the window, the total becomes
+        // the scale so the bar fills instead of overflowing.
+        var scale = Math.max(usage.total, usage.max, 1);
+
+        if (activityContextTokens) activityContextTokens.textContent = usedText;
+        if (activityContextPercent) activityContextPercent.textContent = percentText;
+        if (activityToggle) {
+          activityToggle.setAttribute('aria-label', translate('activity.context.usageLabel', {
+            used: formatTokenCount(usage.total),
+            max: formatTokenCount(usage.max),
+            percent: percentText,
+          }));
+        }
+
+        if (activityContextHeadValue) {
+          activityContextHeadValue.textContent = usedText + ' / ' + maxText + ' · ' + percentText;
+        }
+
+        // The ring is a miniature of the bar: each category paints its own
+        // arc, starting where the previous one ended, so the colored total is
+        // the window fill and the gray track is what remains.
+        var ringStart = 0;
+        activityContextRingSlices.forEach(function (slice) {
+          var key = slice.getAttribute('data-context-kind');
+          var tokens = usage[key] || 0;
+          var length = tokens > 0 ? (tokens / scale * 100) : 0;
+          // Inline style beats the stylesheet's initial 0 100 dash; the
+          // value is read in percentage points thanks to pathLength="100".
+          slice.style.strokeDasharray = length + ' ' + (100 - length);
+          slice.style.strokeDashoffset = String(-ringStart);
+          slice.style.opacity = length > 0 ? '1' : '0';
+          ringStart += length;
+        });
+
+        if (activityContextChart) {
+          activityContextChart.setAttribute('aria-label', translate('activity.context.chartLabel', {
+            input: formatTokenCount(usage.input),
+            output: formatTokenCount(usage.output),
+            tool: formatTokenCount(usage.tool),
+            title: formatTokenCount(usage.title),
+          }));
+          var segments = activityContextChart.querySelectorAll('[data-context-kind]');
+          segments.forEach(function (segment) {
+            var key = segment.getAttribute('data-context-kind');
+            var tokens = usage[key] || 0;
+            segment.hidden = tokens <= 0;
+            segment.style.width = tokens > 0 ? (tokens / scale * 100) + '%' : '0%';
+            if (tokens > 0) {
+              // Keep hover text to a glance: name and compact token count.
+              segment.setAttribute('title', contextPartLabel(key) + ' · ' + formatCompactTokens(tokens));
+            } else {
+              segment.removeAttribute('title');
+            }
+          });
+        }
+
+        if (activityContextLegend) {
+          activityContextLegend.textContent = '';
+          CONTEXT_PARTS.forEach(function (key) {
+            var tokens = usage[key] || 0;
+            var item = document.createElement('span');
+            item.className = 'activity-context-legend-item' + (tokens > 0 ? '' : ' is-empty');
+            item.setAttribute('data-context-kind', key);
+            var dot = document.createElement('span');
+            dot.className = 'activity-context-legend-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            var label = document.createElement('span');
+            label.className = 'activity-context-legend-label';
+            label.textContent = contextPartLabel(key);
+            var value = document.createElement('span');
+            value.className = 'activity-context-legend-value';
+            value.textContent = formatCompactTokens(tokens);
+            item.appendChild(dot);
+            item.appendChild(label);
+            item.appendChild(value);
+            if (tokens > 0) {
+              item.setAttribute('title', label.textContent + ' · ' + formatCompactTokens(tokens));
+            }
+            activityContextLegend.appendChild(item);
+          });
+        }
       }
 
       // Add or replace one decision in the chat's history. The server's id is
@@ -1455,6 +1662,10 @@
       function paintOpsMenu() {
         // Keep an open per-turn popup live while the turn is still working.
         paintTurnActivityMenu();
+        // The context chart is part of the same surface. It is repainted
+        // here because this runs whenever an activity row changes, even
+        // when the menu is closed and only the pill's meter is visible.
+        paintContextUsage();
         if (!activityActiveList && !activityHistoryList) return;
         var history = opsHistoryFor(currentConversationId);
         var signature = currentConversationId + '|' + opsActive.map(function (op) {
@@ -1497,52 +1708,17 @@
         if (opsMenuOpen) positionActivityMenu();
       }
 
-      // The number is stepped up towards the real total instead of jumping
-      // to it, so a burst of operations - the answer, then the title, the
-      // highlight and the suggestions - is watched rather than blinked past.
-      function stopOpsCount() {
-        if (!opsCountTimer) return;
-        clearInterval(opsCountTimer);
-        opsCountTimer = null;
-      }
-
-      function tickOpsCount() {
-        if (opsCountTimer) return;
-        opsCountTimer = setInterval(function () {
-          var target = opsTotalFor(currentConversationId);
-          if (opsShownTotal >= target) {
-            stopOpsCount();
-            return;
-          }
-          opsShownTotal++;
-          paintOpsLabel();
-        }, 160);
-      }
-
       function renderOpsState() {
         if (!activityToggle) return;
-        var busy = opsActive.length > 0;
-        var target = opsTotalFor(currentConversationId);
-        if (!busy) {
-          stopOpsCount();
-          opsShownTotal = target;
-        } else if (opsShownTotal < target) {
-          // Something is running, so there is at least one operation to
-          // report - the tally never sits at zero while the loader spins.
-          if (opsShownTotal < 1) opsShownTotal = 1;
-          tickOpsCount();
-        } else if (opsShownTotal > target) {
-          // Another chat took over - the number follows it.
-          opsShownTotal = target;
-        }
         paintOpsLabel();
         paintOpsMenu();
       }
 
-      // One operation ran. The total goes up right away (that is the "+1"
-      // the label counts). The chat it belongs to can be named, because an
-      // operation that was started for one chat still counts for that chat
-      // even if the user has moved on to another one since.
+      // One operation ran. The total is still kept per chat (the history's
+      // stat rows use it), even though the pill itself now shows context
+      // usage rather than the operation tally. The chat it belongs to can be
+      // named, because an operation that was started for one chat still
+      // counts for that chat even if the user has moved on to another one.
       function opsCount(count, conversationId) {
         var amount = Number(count) || 0;
         if (amount <= 0) return 0;
@@ -1553,9 +1729,9 @@
           opsOrphanTotal += amount;
         }
         saveOpsState(target);
-        // Every new operation repaints the pill, so the tasks label and
-        // the tally step up as a burst of jobs lands - not all at once
-        // when the last of them finishes.
+        // Every new operation repaints the pill, so the loader and task
+        // label appear as a burst of jobs lands - not all at once when the
+        // last of them finishes.
         renderOpsState();
         return amount;
       }
@@ -1582,10 +1758,9 @@
           messageId: meta.messageId || null,
           row: meta.row || null,
         };
-        // The row joins the list before the count is bumped, so the
-        // repaint inside opsCount sees the work as running and lets the
-        // tally tick into place instead of snapping it while the pill
-        // still shows as idle.
+        // The row joins the list before the count is bumped, so the repaint
+        // inside opsCount sees the work as running and shows the loader and
+        // task label rather than briefly painting the pill as idle.
         opsActive.push(op);
         opsCount(1, conversationId);
         renderOpsState();
@@ -1593,10 +1768,10 @@
       }
 
       // One operation finished. Its row stays in the menu for a beat while
-      // it fades out, and the running count comes down only once it is
-      // really gone - a new job starting inside that beat therefore never
-      // dips the pill to zero in between. Calling it on an operation that
-      // is already gone changes nothing.
+      // it fades out, and the loader and task label come down only once it
+      // is really gone - a new job starting inside that beat therefore never
+      // dips the pill to zero in between. Calling it on an operation that is
+      // already gone changes nothing.
       //
       // The server's activity record is passed in whenever one exists. It is
       // archived first, with its tokens, status and timestamps; only a stream
@@ -1747,6 +1922,9 @@
           activityToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         }
         if (open) {
+          // The meter can have changed while the menu was closed (the title
+          // job, for example, usually finishes after the menu was dismissed).
+          paintContextUsage();
           activityMenu.scrollTop = 0;
           positionActivityMenu();
         }
@@ -3572,7 +3750,10 @@
         refreshChatActionAvailability();
         if (chatTopTitle) chatTopTitle.textContent = data.title;
         // The chat comes with the number of operations that were run for
-        // it, and whatever was running for the previous chat is dropped.
+        // it and the context window the server trims against, and whatever
+        // was running for the previous chat is dropped.
+        var windowTokens = Number(data.contextWindow);
+        if (isFinite(windowTokens) && windowTokens > 0) contextWindowTokens = windowTokens;
         opsDropAll();
         opsSetTotal(data.id, data.operations);
         // The stored decisions (tokens, title, highlight, suggestions,
@@ -7000,6 +7181,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
         if (settingsCloseBtn) settingsCloseBtn.focus();
         if (typeof refreshModelSettings === 'function') refreshModelSettings(false);
         if (typeof refreshUsageStats === 'function') refreshUsageStats();
+        if (typeof refreshStorageStats === 'function') refreshStorageStats();
         if (!settingsOpen) {
           settingsOpen = true;
           openOverlayLayer({
@@ -7056,6 +7238,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           showSettingsCategory(category);
           if (category === 'models') refreshModelSettings(false);
           if (category === 'usage') refreshUsageStats();
+          if (category === 'storage') refreshStorageStats();
           if (category === 'status') refreshServiceStatus();
         });
       });
@@ -7306,6 +7489,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'nav.general': 'General',
           'nav.appearance': 'Appearance',
           'nav.usage': 'Usage',
+          'nav.storage': 'Storage',
           'nav.status': 'Service status',
           'nav.account': 'Account',
           'settings.title': 'Settings',
@@ -7342,6 +7526,13 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.turn.title': 'Activity log',
           'activity.turn.open': 'View activity',
           'activity.turn.empty': 'No activity recorded for this turn.',
+          'activity.context.heading': 'Context usage',
+          'activity.context.input': 'Input',
+          'activity.context.output': 'Output',
+          'activity.context.tool': 'Tools',
+          'activity.context.title': 'Title',
+          'activity.context.usageLabel': 'Context usage: {used} of {max} tokens, {percent}. Open activity log.',
+          'activity.context.chartLabel': 'Context usage breakdown. Input {input}, output {output}, tools {tool}, title {title} tokens.',
           'empty.title': 'Initium',
           'empty.subtitle': 'Artificial General Intelligence',
           'pull.newChat': 'New chat',
@@ -7520,6 +7711,11 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'usage.splitTitle': 'Input vs output',
           'usage.byModelTitle': 'Usage by model',
           'usage.byTaskTitle': 'Usage by task',
+          'usage.activityTitle': 'Activity over the last year',
+          'usage.activityLess': 'Less',
+          'usage.activityMore': 'More',
+          'usage.activityNone': 'No activity',
+          'usage.activityAria': 'Activity over the last year. {days} active days, {total} AI tasks.',
           'usage.answers': 'Answers',
           'usage.titles': 'Titles',
           'usage.otherTasks': 'Other',
@@ -7529,6 +7725,29 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'usage.tokensSuffix': 'tokens',
           'usage.today': 'Today',
           'usage.unknownModel': 'Unknown model',
+          'storage.title': 'Storage',
+          'storage.desc': 'Estimated space used by the data saved to your account.',
+          'storage.totalStored': 'Total stored',
+          'storage.chats': 'Chats',
+          'storage.messages': 'Messages',
+          'storage.activityLog': 'Activity log',
+          'storage.messageBytes': 'Message data',
+          'storage.profilePhoto': 'Profile photo',
+          'storage.byTypeTitle': 'Storage by type',
+          'storage.activity': 'Activity log',
+          'storage.conversations': 'Chat titles',
+          'storage.profile': 'Profile photo',
+          'storage.other': 'Account & settings',
+          'storage.dailyTitle': 'Data added over the last 14 days',
+          'storage.chatsTitle': 'Largest chats',
+          'storage.chatDetail': '{n} messages',
+          'storage.chatUpdated': 'Last updated {time}',
+          'storage.updated': 'Estimated from your saved data. Updated {time}.',
+          'storage.empty': 'No storage used yet.',
+          'storage.noRecent': 'No data added in the last 14 days.',
+          'storage.loading': 'Loading storage…',
+          'storage.unavailable': 'Storage usage is unavailable right now.',
+          'storage.unknownChat': 'Untitled chat',
           'chat.timeGapMinutes': '{n} min later',
           'chat.timeGapHour': '1 hour later',
           'chat.timeGapHours': '{n} hours later',
@@ -7575,6 +7794,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'nav.general': 'General',
           'nav.appearance': 'Aspect',
           'nav.usage': 'Utilizare',
+          'nav.storage': 'Stocare',
           'nav.status': 'Starea serviciilor',
           'nav.account': 'Cont',
           'settings.title': 'Setări',
@@ -7607,6 +7827,13 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.history': 'Istoric',
           'activity.noActive': 'Nicio activitate',
           'activity.noHistory': 'Încă nicio sarcină finalizată.',
+          'activity.context.heading': 'Context folosit',
+          'activity.context.input': 'Intrare',
+          'activity.context.output': 'Ieșire',
+          'activity.context.tool': 'Instrumente',
+          'activity.context.title': 'Titlu',
+          'activity.context.usageLabel': 'Context folosit: {used} din {max} tokenuri, {percent}. Deschide jurnalul de activitate.',
+          'activity.context.chartLabel': 'Defalcarea contextului. Intrare {input}, ieșire {output}, instrumente {tool}, titlu {title} tokenuri.',
           'empty.title': 'Initium',
           'empty.subtitle': 'Artificial General Intelligence',
           'pull.newChat': 'Chat nou',
@@ -7727,6 +7954,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'nav.general': 'सामान्य',
           'nav.appearance': 'रूप-रंग',
           'nav.usage': 'उपयोग',
+          'nav.storage': 'संग्रहण',
           'nav.status': 'सेवा स्थिति',
           'nav.account': 'खाता',
           'settings.title': 'सेटिंग्स',
@@ -7759,6 +7987,13 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.history': 'इतिहास',
           'activity.noActive': 'कोई गतिविधि नहीं',
           'activity.noHistory': 'अभी कोई पूर्ण कार्य नहीं।',
+          'activity.context.heading': 'संदर्भ उपयोग',
+          'activity.context.input': 'इनपुट',
+          'activity.context.output': 'आउटपुट',
+          'activity.context.tool': 'टूल',
+          'activity.context.title': 'शीर्षक',
+          'activity.context.usageLabel': 'संदर्भ उपयोग: {max} में से {used} टोकन, {percent}। गतिविधि लॉग खोलें।',
+          'activity.context.chartLabel': 'संदर्भ उपयोग विवरण। इनपुट {input}, आउटपुट {output}, टूल {tool}, शीर्षक {title} टोकन।',
           'empty.title': 'Initium',
           'empty.subtitle': 'Artificial General Intelligence',
           'pull.newChat': 'नई चैट',
@@ -7935,6 +8170,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
         document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
         document.body.classList.toggle('is-rtl', isRtl);
         translateElement(document);
+        // The context meter builds its legend and labels in script, so it
+        // needs a repaint after a language switch like the static labels get
+        // from translateElement().
+        if (typeof paintContextUsage === 'function') paintContextUsage();
         if (autoLanguageOption) autoLanguageOption.textContent = translate('settings.languageAuto');
         var typeLabel = accountType === 'Premium ultra' ? translate('account.premiumUltra') : translate('account.standard');
         if (settingsAccountTypeEl) settingsAccountTypeEl.textContent = typeLabel;
@@ -7961,6 +8200,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           // status words) are re-rendered in the new language.
           if (typeof loadHistoryList === 'function') loadHistoryList(currentConversationId);
           if (typeof refreshUsageStats === 'function') refreshUsageStats();
+          if (typeof refreshStorageStats === 'function') refreshStorageStats();
           if (typeof refreshChatActionAvailability === 'function') refreshChatActionAvailability();
           if (typeof refreshModelSettingsLabels === 'function') refreshModelSettingsLabels();
           if (typeof refreshServiceStatus === 'function' && activeSettingsCategory === 'status') {
@@ -7981,6 +8221,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
       var usageSplitChart = document.getElementById('usage-split-chart');
       var usageTaskChart = document.getElementById('usage-task-chart');
       var usageModelChart = document.getElementById('usage-model-chart');
+      var usageActivityChart = document.getElementById('usage-activity-chart');
       var usageRequestedAt = 0;
       var usageInFlight = null;
       var lastUsageStats = null;
@@ -8042,6 +8283,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
         var byModel = Array.isArray(usage.byModel) ? usage.byModel : [];
         var byTask = Array.isArray(usage.byTask) ? usage.byTask : [];
         var daily = Array.isArray(usage.daily) ? usage.daily : [];
+        var activity = Array.isArray(usage.activity) ? usage.activity : [];
         var inputTokens = Math.max(0, Number(usage.inputTokens) || 0);
         var outputTokens = Math.max(0, Number(usage.outputTokens) || 0);
         var totalTokens = Math.max(0, Number(usage.totalTokens) || (inputTokens + outputTokens));
@@ -8070,11 +8312,34 @@ var accountToggleBtn = document.getElementById('account-toggle');
         }
 
         if (!window.InitiumCharts) {
-          [usageDailyChart, usageSplitChart, usageTaskChart, usageModelChart].forEach(function (el) {
+          [usageDailyChart, usageSplitChart, usageTaskChart, usageModelChart, usageActivityChart].forEach(function (el) {
             if (el) el.textContent = translate('usage.loading');
           });
           return;
         }
+
+        // --- Yearly activity calendar: one square per day, shaded by the
+        // number of AI tasks the account recorded that day.
+        window.InitiumCharts.contributionGraph(usageActivityChart, {
+          days: activity.map(function (entry) {
+            if (!entry) return null;
+            var tokens = usageTotal(entry);
+            return {
+              date: entry.date,
+              value: Math.max(0, Number(entry.count) || 0),
+              detail: tokens > 0
+                ? formatTokenCount(tokens) + ' ' + translate('usage.tokensSuffix')
+                : ''
+            };
+          }),
+          formatter: formatTokenCount,
+          unitLabel: translate('usage.aiTasks'),
+          noValueText: translate('usage.activityNone'),
+          lessLabel: translate('usage.activityLess'),
+          moreLabel: translate('usage.activityMore'),
+          ariaLabel: translate('usage.activityAria'),
+          emptyText: translate('usage.empty')
+        });
 
         // --- Last 14 days: stack input and output. The server may return an
         // empty series, so the window is padded with zeroes and today is
@@ -8122,22 +8387,42 @@ var accountToggleBtn = document.getElementById('account-toggle');
           emptyText: translate('usage.empty')
         });
 
-        // --- Task mix.
+        // --- Task mix. Only answers and titles get their own row; every
+        // other kind (retries, highlights, suggestions, and any future kinds)
+        // is folded into one "Other" row instead of repeating the label once
+        // per kind.
         var taskLabels = {
           answer: translate('usage.answers'),
-          title: translate('usage.titles'),
-          retry: translate('usage.otherTasks'),
-          highlight: translate('usage.otherTasks'),
-          suggestions: translate('usage.otherTasks')
+          title: translate('usage.titles')
         };
-        var taskItems = byTask
-          .filter(function (entry) { return entry && Number(entry.totalTokens) > 0; })
-          .map(function (entry, index) {
+        var taskRows = {};
+        byTask.forEach(function (entry) {
+          if (!entry) return;
+          var isNamed = !!taskLabels[entry.kind];
+          var key = isNamed ? entry.kind : 'other';
+          if (!taskRows[key]) {
+            taskRows[key] = {
+              label: isNamed ? taskLabels[entry.kind] : translate('usage.otherTasks'),
+              value: 0,
+              count: 0
+            };
+          }
+          taskRows[key].value += usageTotal(entry);
+          taskRows[key].count += Math.max(0, Number(entry.count) || 0);
+        });
+        // Named kinds keep the server's count ordering; "Other" comes last.
+        var taskItems = Object.keys(taskRows)
+          .filter(function (key) { return key !== 'other'; })
+          .map(function (key) { return taskRows[key]; });
+        if (taskRows.other) taskItems.push(taskRows.other);
+        taskItems = taskItems
+          .filter(function (row) { return row.value > 0; })
+          .map(function (row, index) {
             return {
-              label: taskLabels[entry.kind] || entry.kind || translate('usage.otherTasks'),
-              value: usageTotal(entry),
+              label: row.label,
+              value: row.value,
               color: index === 0 ? 'var(--accent)' : 'var(--accent-text)',
-              detail: formatTokenCount(entry.count) + ' ' + translate('usage.aiTasks')
+              detail: formatTokenCount(row.count) + ' ' + translate('usage.aiTasks')
             };
           });
         window.InitiumCharts.horizontalBars(usageTaskChart, {
@@ -8207,7 +8492,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
                     updatedAt: data.updatedAt || null,
                     byModel: (data.usage && data.usage.byModel) || [],
                     byTask: [],
-                    daily: []
+                    daily: [],
+                    activity: []
                   }
                 };
               });
@@ -8223,13 +8509,208 @@ var accountToggleBtn = document.getElementById('account-toggle');
               usageStatsContainer.innerHTML = '';
               appendUsageStat(translate('usage.totalTokens'), translate('usage.unavailableCell'));
             }
-            [usageDailyChart, usageSplitChart, usageTaskChart, usageModelChart].forEach(function (el) {
+            [usageDailyChart, usageSplitChart, usageTaskChart, usageModelChart, usageActivityChart].forEach(function (el) {
               if (el) el.textContent = translate('usage.unavailable');
             });
           });
         return usageInFlight;
       }
       refreshUsageStats();
+
+      // Storage panel: the sizes are estimated from the account's saved text
+      // payload (messages, activity, titles, profile image) rather than the raw
+      // database file, which is shared by every account.
+      var storageStatsContainer = document.getElementById('settings-storage-stats');
+      var storageUpdated = document.getElementById('settings-storage-updated');
+      var storageTypeChart = document.getElementById('storage-type-chart');
+      var storageDailyChart = document.getElementById('storage-daily-chart');
+      var storageChatsChart = document.getElementById('storage-chats-chart');
+      var storageRequestedAt = 0;
+      var storageInFlight = null;
+      var lastStorageStats = null;
+
+      function formatStorageBytes(value) {
+        var size = Math.max(0, Number(value) || 0);
+        var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        var unit = 0;
+        while (size >= 1024 && unit < units.length - 1) {
+          size /= 1024;
+          unit += 1;
+        }
+        if (unit === 0) return formatTokenCount(size) + ' B';
+        var digits = size >= 100 ? 0 : (size >= 10 ? 1 : 2);
+        var text = size.toFixed(digits);
+        if (text.indexOf('.') !== -1) text = text.replace(/0+$/, '').replace(/\.$/, '');
+        return text + ' ' + units[unit];
+      }
+
+      function appendStorageStat(label, value) {
+        if (!storageStatsContainer) return;
+        var card = document.createElement('div');
+        card.className = 'settings-usage-stat';
+        var strong = document.createElement('strong');
+        strong.textContent = value;
+        var span = document.createElement('span');
+        span.textContent = label;
+        card.appendChild(strong);
+        card.appendChild(span);
+        storageStatsContainer.appendChild(card);
+      }
+
+      function storageBreakdownBytes(breakdown, key) {
+        for (var i = 0; i < breakdown.length; i++) {
+          if (breakdown[i] && breakdown[i].key === key) {
+            return Math.max(0, Number(breakdown[i].bytes) || 0);
+          }
+        }
+        return 0;
+      }
+
+      function storageBreakdownLabel(key) {
+        if (key === 'messages') return translate('storage.messages');
+        if (key === 'activity') return translate('storage.activity');
+        if (key === 'conversations') return translate('storage.conversations');
+        if (key === 'profile') return translate('storage.profile');
+        if (key === 'other') return translate('storage.other');
+        return key;
+      }
+
+      function storageDayLabel(value) {
+        var date = parseServerDate(value + 'T00:00:00Z');
+        if (!date || isNaN(date.getTime())) return value;
+        if (value === new Date().toISOString().slice(0, 10)) return translate('usage.today');
+        return date.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      }
+
+      function renderStorageStats(data) {
+        lastStorageStats = data || null;
+        var totalBytes = Math.max(0, Number(data && data.totalBytes) || 0);
+        var counts = (data && data.counts) || {};
+        var breakdown = Array.isArray(data && data.breakdown) ? data.breakdown : [];
+        var topChats = Array.isArray(data && data.topConversations) ? data.topConversations : [];
+        var daily = Array.isArray(data && data.daily) ? data.daily : [];
+
+        if (storageStatsContainer) {
+          storageStatsContainer.innerHTML = '';
+          appendStorageStat(translate('storage.totalStored'), formatStorageBytes(totalBytes));
+          appendStorageStat(translate('storage.chats'), formatTokenCount(counts.conversations));
+          appendStorageStat(translate('storage.messages'), formatTokenCount(counts.messages));
+          appendStorageStat(translate('storage.activityLog'), formatTokenCount(counts.activity));
+          appendStorageStat(translate('storage.messageBytes'), formatStorageBytes(storageBreakdownBytes(breakdown, 'messages')));
+          appendStorageStat(translate('storage.profilePhoto'), formatStorageBytes(storageBreakdownBytes(breakdown, 'profile')));
+        }
+
+        if (storageUpdated) {
+          if (totalBytes > 0) {
+            var stamp = parseServerDate(data && data.generatedAt) || new Date();
+            storageUpdated.textContent = translate('storage.updated', { time: stamp.toLocaleString() });
+          } else {
+            storageUpdated.textContent = translate('storage.empty');
+          }
+        }
+
+        if (!window.InitiumCharts) {
+          [storageTypeChart, storageDailyChart, storageChatsChart].forEach(function (el) {
+            if (el) el.textContent = translate('storage.loading');
+          });
+          return;
+        }
+
+        // --- Storage by type: how the saved payload splits between messages,
+        // the activity log, chat titles, the profile photo and account rows.
+        var typeSegments = breakdown
+          .filter(function (entry) { return entry && Number(entry.bytes) > 0; })
+          .map(function (entry) {
+            return {
+              label: storageBreakdownLabel(entry.key),
+              value: Math.max(0, Number(entry.bytes) || 0)
+            };
+          });
+        window.InitiumCharts.donut(storageTypeChart, {
+          segments: typeSegments,
+          centerValue: formatStorageBytes(totalBytes),
+          centerLabel: translate('storage.totalStored'),
+          formatter: formatStorageBytes,
+          percentOfTotal: translate('usage.percentOfTotal'),
+          ariaLabel: translate('storage.byTypeTitle'),
+          emptyText: translate('storage.empty')
+        });
+
+        // --- Largest chats: message content plus their activity payload.
+        var chatItems = topChats
+          .filter(function (entry) { return entry && Number(entry.totalBytes) > 0; })
+          .map(function (entry) {
+            return {
+              label: entry.title || translate('storage.unknownChat'),
+              value: Math.max(0, Number(entry.totalBytes) || 0),
+              detail: translate('storage.chatDetail', { n: formatTokenCount(entry.messageCount) }),
+              tooltipDetail: entry.updatedAt
+                ? translate('storage.chatUpdated', { time: formatUsageDate(entry.updatedAt) })
+                : ''
+            };
+          });
+        window.InitiumCharts.horizontalBars(storageChatsChart, {
+          items: chatItems,
+          formatter: formatStorageBytes,
+          percentOfTotal: translate('usage.percentOfTotal'),
+          ariaLabel: translate('storage.chatsTitle'),
+          emptyText: translate('storage.empty')
+        });
+
+        // --- The last two weeks of additions, split into messages and the
+        // activity log. The server pads the window so the bars always line up.
+        var labels = [];
+        var messageValues = [];
+        var activityValues = [];
+        daily.forEach(function (entry) {
+          if (!entry) return;
+          labels.push(storageDayLabel(entry.date));
+          messageValues.push(Math.max(0, Number(entry.messageBytes) || 0));
+          activityValues.push(Math.max(0, Number(entry.activityBytes) || 0));
+        });
+        window.InitiumCharts.stackedBars(storageDailyChart, {
+          labels: labels,
+          series: [
+            { name: translate('storage.messages'), values: messageValues, color: 'var(--accent)' },
+            { name: translate('storage.activity'), values: activityValues, color: 'var(--accent-text)' }
+          ],
+          formatter: formatStorageBytes,
+          totalLabel: translate('storage.totalStored'),
+          ariaLabel: translate('storage.dailyTitle'),
+          emptyText: translate('storage.noRecent')
+        });
+      }
+
+      function refreshStorageStats() {
+        if (!storageStatsContainer && !storageTypeChart) return Promise.resolve();
+        if (storageInFlight) return storageInFlight;
+        if (Date.now() - storageRequestedAt < 4000 && lastStorageStats) {
+          renderStorageStats(lastStorageStats);
+          return Promise.resolve();
+        }
+        storageRequestedAt = Date.now();
+        storageInFlight = fetch('/api/chat/storage', { cache: 'no-store' })
+          .then(function (response) {
+            if (response.ok) return response.json();
+            throw new Error('storage_unavailable');
+          })
+          .then(function (data) {
+            storageInFlight = null;
+            renderStorageStats(data);
+          })
+          .catch(function () {
+            storageInFlight = null;
+            if (storageUpdated) storageUpdated.textContent = translate('storage.unavailable');
+            if (storageStatsContainer) {
+              storageStatsContainer.innerHTML = '';
+              appendStorageStat(translate('storage.totalStored'), translate('usage.unavailableCell'));
+            }
+            [storageTypeChart, storageDailyChart, storageChatsChart].forEach(function (el) {
+              if (el) el.textContent = translate('storage.unavailable');
+            });
+          });
+        return storageInFlight;
+      }
 
       // Service status, adapted from Simplicity's status page. The server
       // caches checks for 30 seconds, so the UI never polls faster than the

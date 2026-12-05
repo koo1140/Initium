@@ -38,6 +38,18 @@
  *     options.emptyText  string
  *     options.percentOfTotal string         Optional tooltip share template.
  *
+ *   window.InitiumCharts.contributionGraph(container, options)
+ *     options.days       [{ date: 'YYYY-MM-DD', value, detail? }]
+ *                       One entry per day; missing dates render as empty.
+ *     options.unitLabel  string             What one value means (e.g. tasks).
+ *     options.formatter  (value) => string
+ *     options.noValueText string             Tooltip text for empty days.
+ *     options.lessLabel  string             Heat-scale legend start; "Less".
+ *     options.moreLabel  string             Heat-scale legend end; "More".
+ *     options.ariaLabel  string             May contain {days} and {total}.
+ *     options.emptyText  string
+ *     options.legend     boolean            Default true; heat scale key.
+ *
  * Interactions:
  *   Bar columns, ring segments and horizontal rows show a styled tooltip with
  *   the item's details (the stacked chart aggregates a whole column). The
@@ -1362,9 +1374,331 @@
     });
   }
 
+  /* ------------------------------------------------------------------ *
+   * Contribution calendar
+   * ------------------------------------------------------------------ */
+
+  var DAY_MS = 24 * 60 * 60 * 1000;
+  var HEAT_WEEKS = 53;
+
+  /* Tooltip swatches live on <body>, outside the chart root, so they mix the
+     app-wide theme tokens rather than the chart-local --uc-* aliases. */
+  var HEAT_SWATCHES = [
+    'color-mix(in srgb, var(--nav-border, rgba(127, 127, 127, 0.22)) 70%, var(--bg, transparent))',
+    'color-mix(in srgb, var(--accent, #d96334) 24%, var(--bg, transparent))',
+    'color-mix(in srgb, var(--accent, #d96334) 46%, var(--bg, transparent))',
+    'color-mix(in srgb, var(--accent, #d96334) 70%, var(--bg, transparent))',
+    'var(--accent, #d96334)'
+  ];
+
+  function parseDayKey(value) {
+    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(textOf(value));
+    if (!match) return null;
+    var year = Number(match[1]);
+    var month = Number(match[2]);
+    var day = Number(match[3]);
+    var date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) {
+      return null;
+    }
+    return date;
+  }
+
+  function dayKeyOf(date) {
+    return date.toISOString().slice(0, 10);
+  }
+
+  function formatDayLabel(date) {
+    try {
+      return date.toLocaleDateString([], {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC'
+      });
+    } catch (error) {
+      return dayKeyOf(date);
+    }
+  }
+
+  function formatMonthLabel(date) {
+    try {
+      return date.toLocaleDateString([], { month: 'short', timeZone: 'UTC' });
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function formatWeekdayLabel(date) {
+    try {
+      return date.toLocaleDateString([], { weekday: 'short', timeZone: 'UTC' });
+    } catch (error) {
+      return '';
+    }
+  }
+
+  /*
+   * A year of daily values as a GitHub-style calendar: one column per week
+   * (Sunday first), one row per weekday, shaded by value using quartiles of
+   * the active days so a single outlier does not flatten the whole year. Only
+   * days up to the latest supplied date are drawn, so the current week ends
+   * at "today" instead of showing future cells.
+   */
+  function contributionGraph(container, options) {
+    if (!isContainer(container)) return;
+    disconnectResize(container);
+    hideTooltip();
+    options = options || {};
+    var formatter = typeof options.formatter === 'function' ? options.formatter : null;
+    var unitLabel = labelOf(options.unitLabel, '');
+    var noValueText = labelOf(options.noValueText, '');
+    var lessLabel = labelOf(options.lessLabel, 'Less');
+    var moreLabel = labelOf(options.moreLabel, 'More');
+
+    var rawDays = Array.isArray(options.days) ? options.days : [];
+    var byDate = Object.create(null);
+    var i;
+    for (i = 0; i < rawDays.length; i++) {
+      var raw = rawDays[i] || {};
+      var parsed = parseDayKey(raw.date);
+      if (!parsed) continue;
+      byDate[dayKeyOf(parsed)] = {
+        date: parsed,
+        value: toNumber(raw.value),
+        detail: labelOf(raw.detail, '')
+      };
+    }
+
+    var keys = Object.keys(byDate).sort();
+    if (!keys.length) {
+      renderEmpty(container, options.emptyText);
+      return;
+    }
+
+    var end = byDate[keys[keys.length - 1]].date;
+    /* End on the current week: begin on the Sunday 52 weeks back. */
+    var start = new Date(end.getTime());
+    start.setUTCDate(start.getUTCDate() - (52 * 7 + end.getUTCDay()));
+
+    var weeks = [];
+    for (i = 0; i < HEAT_WEEKS; i++) weeks.push(new Array(7));
+    var monthLabels = [];
+    var activeDays = 0;
+    var total = 0;
+    var positiveValues = [];
+    var lastMonth = -1;
+    var lastLabelWeek = -4;
+
+    for (var offset = 0; offset <= 370; offset++) {
+      var date = new Date(start.getTime() + offset * DAY_MS);
+      if (date > end) break;
+      var key = dayKeyOf(date);
+      var record = byDate[key];
+      var value = record ? record.value : 0;
+      var week = Math.floor(offset / 7);
+      weeks[week][date.getUTCDay()] = {
+        date: date,
+        value: value,
+        detail: record ? record.detail : ''
+      };
+      total += value;
+      if (value > 0) {
+        activeDays += 1;
+        positiveValues.push(value);
+      }
+      var month = date.getUTCMonth();
+      if (month !== lastMonth) {
+        lastMonth = month;
+        if (week - lastLabelWeek >= 3) {
+          monthLabels.push({ week: week, date: date });
+          lastLabelWeek = week;
+        }
+      }
+    }
+
+    positiveValues.sort(function (a, b) { return a - b; });
+    function threshold(share) {
+      if (!positiveValues.length) return 0;
+      return positiveValues[Math.floor((positiveValues.length - 1) * share)];
+    }
+    var t1 = threshold(0.25);
+    var t2 = threshold(0.5);
+    var t3 = threshold(0.75);
+
+    function levelFor(value) {
+      if (!(value > 0)) return 0;
+      if (value <= t1) return 1;
+      if (value <= t2) return 2;
+      if (value <= t3) return 3;
+      return 4;
+    }
+
+    var aria = labelOf(options.ariaLabel, '');
+    if (aria) {
+      aria = aria.split('{days}').join(String(activeDays));
+      aria = aria.split('{total}').join(formatValue(total, formatter));
+    } else {
+      aria = 'Activity calendar. ' + activeDays +
+        (activeDays === 1 ? ' active day' : ' active days') + ', ' +
+        formatValue(total, formatter) + (unitLabel ? ' ' + unitLabel : '') + ' total.';
+    }
+
+    var root = createRoot(container, 'uc-root--heatmap');
+    var available = Math.max(180, chartWidth(root) - 36);
+    var gap = 3;
+    var plotLeft = 28;
+    var paddingTop = 20;
+    var cell = Math.floor((available - (HEAT_WEEKS - 1) * gap) / HEAT_WEEKS);
+    cell = Math.max(7, Math.min(12, cell));
+    var gridWidth = HEAT_WEEKS * cell + (HEAT_WEEKS - 1) * gap;
+    var width = plotLeft + gridWidth + 6;
+    var height = paddingTop + 7 * cell + 6 * gap;
+    var svg = createChartSvg('uc-heatmap', width, height, aria);
+    svg.style.width = width + 'px';
+    root.style.maxWidth = width + 'px';
+    root.style.margin = '0 auto';
+    root.appendChild(svg);
+
+    for (i = 0; i < monthLabels.length; i++) {
+      var monthLabel = formatMonthLabel(monthLabels[i].date);
+      if (!monthLabel) continue;
+      var labelX = plotLeft + monthLabels[i].week * (cell + gap);
+      var anchor = 'start';
+      if (labelX > width - 28) {
+        labelX = width - 4;
+        anchor = 'end';
+      }
+      svg.appendChild(createSvgText(
+        'uc-heat-month-label',
+        labelX,
+        paddingTop - 6,
+        monthLabel,
+        anchor
+      ));
+    }
+
+    var weekdayRows = [1, 3, 5];
+    for (i = 0; i < weekdayRows.length; i++) {
+      var rowIndex = weekdayRows[i];
+      var sample = null;
+      for (var w = 0; w < HEAT_WEEKS && !sample; w++) sample = weeks[w][rowIndex];
+      if (!sample) continue;
+      svg.appendChild(createSvgText(
+        'uc-heat-day-label',
+        plotLeft - 8,
+        paddingTop + rowIndex * (cell + gap) + cell / 2 + 4,
+        formatWeekdayLabel(sample.date),
+        'end'
+      ));
+    }
+
+    var cellGroup = createSvgNode('g', 'uc-heat-cells');
+    var hitGroup = createSvgNode('g', 'uc-heat-hits');
+    hitGroup.setAttribute('aria-hidden', 'true');
+    svg.appendChild(cellGroup);
+    svg.appendChild(hitGroup);
+
+    var interactionItems = [];
+    var hiddenList = createHiddenList();
+    for (var weekIndex = 0; weekIndex < HEAT_WEEKS; weekIndex++) {
+      for (var dayRow = 0; dayRow < 7; dayRow++) {
+        var day = weeks[weekIndex][dayRow];
+        if (!day) continue;
+        var level = levelFor(day.value);
+        var dayX = plotLeft + weekIndex * (cell + gap);
+        var dayY = paddingTop + dayRow * (cell + gap);
+        var radius = Math.max(1.5, cell * 0.2);
+
+        var rect = createSvgNode('rect', 'uc-heat-cell uc-heat-cell--l' + level);
+        rect.setAttribute('x', svgNumber(dayX));
+        rect.setAttribute('y', svgNumber(dayY));
+        rect.setAttribute('width', svgNumber(cell));
+        rect.setAttribute('height', svgNumber(cell));
+        rect.setAttribute('rx', svgNumber(radius));
+        cellGroup.appendChild(rect);
+
+        var hit = createSvgNode('rect', 'uc-heat-hit');
+        hit.setAttribute('x', svgNumber(dayX));
+        hit.setAttribute('y', svgNumber(dayY));
+        hit.setAttribute('width', svgNumber(cell));
+        hit.setAttribute('height', svgNumber(cell));
+        hit.setAttribute('rx', svgNumber(radius));
+        hitGroup.appendChild(hit);
+
+        (function (dayRecord, cellRect, cellX, cellY, dayLevel) {
+          interactionItems.push({
+            element: hit,
+            details: function () {
+              var details = {
+                title: formatDayLabel(dayRecord.date),
+                color: dayRecord.value > 0 ? HEAT_SWATCHES[dayLevel] : ''
+              };
+              if (dayRecord.value > 0) {
+                details.heroLabel = unitLabel;
+                details.value = formatValue(dayRecord.value, formatter);
+              } else {
+                details.value = noValueText || formatValue(0, formatter);
+                if (!noValueText && unitLabel) details.heroLabel = unitLabel;
+              }
+              if (dayRecord.detail) details.detail = dayRecord.detail;
+              return details;
+            },
+            anchor: function () {
+              return svgAnchorRect(svg, cellX, cellY, cell, cell, width, height);
+            },
+            setActive: function (active) {
+              cellRect.classList.toggle('is-active', active);
+              svg.classList.toggle('uc-is-hovering', active);
+            }
+          });
+        })(day, rect, dayX, dayY, level);
+
+        if (day.value > 0) {
+          appendHiddenItem(
+            hiddenList,
+            formatDayLabel(day.date),
+            formatValue(day.value, formatter) + (unitLabel ? ' ' + unitLabel : '')
+          );
+        }
+      }
+    }
+    root.appendChild(hiddenList);
+
+    if (options.legend !== false) {
+      var legend = createHtml('div', 'uc-heat-legend');
+      var less = createHtml('span', 'uc-heat-legend-label');
+      less.textContent = lessLabel;
+      legend.appendChild(less);
+      for (i = 0; i < HEAT_SWATCHES.length; i++) {
+        var swatch = createHtml('span', 'uc-heat-legend-swatch uc-heat-legend-swatch--l' + i);
+        swatch.setAttribute('aria-hidden', 'true');
+        legend.appendChild(swatch);
+      }
+      var more = createHtml('span', 'uc-heat-legend-label');
+      more.textContent = moreLabel;
+      legend.appendChild(more);
+      root.appendChild(legend);
+    }
+
+    createChartInteraction(root, interactionItems, {
+      label: aria,
+      placement: 'top'
+    });
+
+    observeResize(container, function () {
+      contributionGraph(container, options);
+    });
+  }
+
   window.InitiumCharts = {
     stackedBars: stackedBars,
     donut: donut,
-    horizontalBars: horizontalBars
+    horizontalBars: horizontalBars,
+    contributionGraph: contributionGraph
   };
 })();

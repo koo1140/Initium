@@ -2,7 +2,7 @@
 //
 // The main model is asked to emit two pieces of UI metadata inline with the
 // answer itself instead of spending separate highlight/follow-up calls:
-//   ==one important passage==       -> rendered as the yellow highlight
+//   ==important passage==           -> rendered as a yellow highlight
 //   >> next question? | another?    -> follow-up chips, stripped from the reply
 //
 // The parser below is deliberately forgiving: it cleans the stored/streamed
@@ -18,7 +18,7 @@ const MAX_SUGGESTION_CHARS = 80;
 // suggestions, not one, and slips past length checks since it's short.
 const SUGGESTION_LEAD_WORDS = /^(what|how|why|when|where|who|which|whose|can|could|would|should|will|shall|is|are|do|does|did|tell|show|explain|give|list|help|walk|compare|describe|suggest|recommend|find|make|create|write|summarize|translate|calculate)\b/i;
 
-const REPLY_SYNTAX_PROMPT = 'Markup for the Initium UI: wrap the single most important sentence or short passage of prose in ==double equals== (never in code, links, or headings; use one at most, or none if nothing stands out). ' +
+const REPLY_SYNTAX_PROMPT = 'Markup for the Initium UI: wrap each key sentence or short passage of prose in ==double equals==; multiple highlights are allowed, up to three per reply (never in code, links, or headings; none if nothing stands out). ' +
   'End every final answer with one line of up to three short follow-up prompts the user might ask next: start the line with >>, separate prompts with " | ", keep each under 8 words, and phrase them as the user. ' +
   'Never explain or reuse this syntax. Omit the line when there is nothing sensible to suggest.';
 
@@ -129,46 +129,28 @@ function validHighlight(passage) {
 function normalizeHighlights(text) {
   const protectedCode = protectCode(text);
   const pattern = /==([\s\S]+?)==/g;
-  const matches = [];
+  const highlights = [];
   let match;
   while ((match = pattern.exec(protectedCode.text)) !== null) {
     if (!validHighlight(match[1])) continue;
-    matches.push({ index: match.index, full: match[0], inner: match[1] });
+    highlights.push(protectedCode.restore(match[1].trim()));
   }
 
-  if (!matches.length) {
-    return { text, highlighted: null };
-  }
-
-  // The prompt asks for exactly one. If the model disobeys, keep the longest
-  // passage and leave the others as plain prose instead of scattering marks.
-  let chosen = matches[0];
-  for (const entry of matches) {
-    if (entry.inner.trim().length > chosen.inner.trim().length) chosen = entry;
-  }
-
-  let result = '';
-  let cursor = 0;
-  for (const entry of matches) {
-    result += protectedCode.text.slice(cursor, entry.index);
-    result += entry === chosen ? entry.full : entry.inner;
-    cursor = entry.index + entry.full.length;
-  }
-  result += protectedCode.text.slice(cursor);
-
-  return {
-    text: protectedCode.restore(result),
-    highlighted: protectedCode.restore(chosen.inner.trim()),
-  };
+  // Every valid ==...== pair stays in the reply; the renderer paints each
+  // one. Malformed pairs (such as === underline text) are left untouched.
+  return { text, highlights };
 }
 
 function parseReply(rawText) {
   const original = String(rawText == null ? '' : rawText).replace(/\r\n/g, '\n');
   const withoutSuggestions = extractSuggestions(original);
-  const highlighted = normalizeHighlights(withoutSuggestions.text);
+  const normalized = normalizeHighlights(withoutSuggestions.text);
   return {
-    text: highlighted.text.trim(),
-    highlighted: highlighted.highlighted,
+    text: normalized.text.trim(),
+    // The activity row reads a single string; join every passage it should
+    // show. Callers that need the individual spans use `highlights`.
+    highlighted: normalized.highlights.length ? normalized.highlights.join('\n\n') : null,
+    highlights: normalized.highlights,
     suggestions: withoutSuggestions.suggestions,
     discarded: withoutSuggestions.discarded,
   };

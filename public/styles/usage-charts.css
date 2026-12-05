@@ -520,6 +520,82 @@
 }
 
 /* ------------------------------------------------------------------ *
+ * Contribution calendar
+ * ------------------------------------------------------------------ */
+
+.uc-root--heatmap {
+  padding-top: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.uc-heatmap {
+  display: block;
+  max-width: none;
+  overflow: visible;
+}
+
+.uc-heat-cell {
+  transition: opacity 140ms ease;
+}
+
+.uc-heat-cell--l0 { fill: var(--uc-track); }
+.uc-heat-cell--l1 { fill: color-mix(in srgb, var(--uc-accent) 24%, var(--uc-track)); }
+.uc-heat-cell--l2 { fill: color-mix(in srgb, var(--uc-accent) 46%, var(--uc-track)); }
+.uc-heat-cell--l3 { fill: color-mix(in srgb, var(--uc-accent) 70%, var(--uc-track)); }
+.uc-heat-cell--l4 { fill: var(--uc-accent); }
+
+/* Transparent hit squares sit above the painted cells for easy hover. */
+.uc-heat-hit {
+  fill: transparent;
+  pointer-events: all;
+}
+
+.uc-heatmap.uc-is-hovering .uc-heat-cell {
+  opacity: 0.48;
+}
+
+.uc-heatmap.uc-is-hovering .uc-heat-cell.is-active {
+  opacity: 1;
+}
+
+.uc-heat-month-label,
+.uc-heat-day-label {
+  fill: var(--uc-muted);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+.uc-heat-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 8px;
+  color: var(--uc-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.uc-heat-legend-label {
+  margin: 0 2px;
+}
+
+.uc-heat-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2.5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg, currentColor) 9%, transparent);
+}
+
+.uc-heat-legend-swatch--l0 { background: var(--uc-track); }
+.uc-heat-legend-swatch--l1 { background: color-mix(in srgb, var(--uc-accent) 24%, var(--uc-track)); }
+.uc-heat-legend-swatch--l2 { background: color-mix(in srgb, var(--uc-accent) 46%, var(--uc-track)); }
+.uc-heat-legend-swatch--l3 { background: color-mix(in srgb, var(--uc-accent) 70%, var(--uc-track)); }
+.uc-heat-legend-swatch--l4 { background: var(--uc-accent); }
+
+/* ------------------------------------------------------------------ *
  * Small screens
  * ------------------------------------------------------------------ */
 

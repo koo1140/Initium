@@ -118,6 +118,8 @@ test('usage stats handle an account with no usage yet', async () => {
   assert.deepEqual(stats.byTask, []);
   assert.equal(stats.daily.length, 30);
   assert.ok(stats.daily.every((day) => day.totalTokens === 0 && day.count === 0));
+  assert.equal(stats.activity.length, 371);
+  assert.ok(stats.activity.every((day) => day.totalTokens === 0 && day.count === 0));
 });
 
 test('provider availability reflects the server environment', async () => {

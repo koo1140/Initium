@@ -4,7 +4,7 @@ Standalone chat app based on the chat experience from Simplicity. It includes it
 
 Answers and chat titles default to **DeepSeek V4.1 Flash 1017** through the OpenCode Go plan, and each account can choose a different provider/model for answers and titles in Settings (OpenCode Go, or OpenRouter when the server has a key). An empty model field uses that provider's server default. Highlights and follow-up suggestions no longer cost separate model calls: the main answer prompt emits a lean inline syntax, and the server splits the metadata out before saving/streaming the reply.
 
-Each chat keeps an activity log of the assistant's decisions: the answer (including the highlighted passage and follow-up prompts it chose), the generated title and retries. The header's activity pill lists them with timestamps; click a row to see the token counts and details.
+Each chat keeps an activity log of the assistant's decisions: the answer (including the highlighted passages and follow-up prompts it chose), the generated title and retries. The header's activity pill lists them with timestamps; click a row to see the token counts and details.
 
 ## Run
 
@@ -18,10 +18,10 @@ Copy `.env.example` to `.env` for the available settings. Set `INITIUM_DATABASE_
 
 The answer model is asked to:
 
-- wrap one important prose passage in `==double equals==`, and
+- wrap each key prose passage in `==double equals==` (up to three per reply), and
 - end with a single line of up to three follow-up prompts, introduced by `>>` and separated by `|`.
 
-The server strips the `>>` line, turns its items into follow-up chips, normalizes the highlight, and stores the clean reply. Code fences and inline code are left untouched.
+The server strips the `>>` line, turns its items into follow-up chips, leaves every valid `==...==` highlight in place for the renderer, and stores the reply. Code fences and inline code are left untouched.
 
 ## Layout
 

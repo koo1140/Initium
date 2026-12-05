@@ -117,7 +117,11 @@ async function getTaskUsage(userId) {
   });
 }
 
-async function getDailyUsage(userId) {
+// 53 weeks of daily rows: the widest GitHub-style calendar a year can span.
+const CALENDAR_DAYS = 371;
+
+async function getDailyUsage(userId, days = 30) {
+  const span = Math.max(1, Math.min(CALENDAR_DAYS, Math.round(Number(days) || 30)));
   const result = await db.execute({
     sql: `SELECT date(a.started_at) AS day,
                  COUNT(*) AS count,
@@ -125,10 +129,10 @@ async function getDailyUsage(userId) {
                  COALESCE(SUM(a.output_tokens), 0) AS output_tokens
           FROM activity a
           JOIN conversations c ON c.id = a.conversation_id
-          WHERE c.user_id = ? AND date(a.started_at) >= date('now', '-29 days')
+          WHERE c.user_id = ? AND date(a.started_at) >= date('now', ?)
           GROUP BY day
           ORDER BY day ASC`,
-    args: [userId],
+    args: [userId, `-${span - 1} days`],
   });
 
   const byDate = new Map();
@@ -139,7 +143,7 @@ async function getDailyUsage(userId) {
 
   const daily = [];
   const now = new Date();
-  for (let offset = 29; offset >= 0; offset--) {
+  for (let offset = span - 1; offset >= 0; offset--) {
     const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset))
       .toISOString()
       .slice(0, 10);
@@ -175,7 +179,10 @@ async function getUsage(userId) {
 async function getUsageStats(userId) {
   const modelUsage = await getModelUsage(userId);
   const byTask = await getTaskUsage(userId);
-  const daily = await getDailyUsage(userId);
+  const activity = await getDailyUsage(userId, CALENDAR_DAYS);
+  // The dashboard only needs the latest 30 days for its summary; reuse the
+  // year-wide query instead of asking the database twice.
+  const daily = activity.slice(-30);
 
   return {
     inputTokens: modelUsage.totals.inputTokens,
@@ -185,6 +192,7 @@ async function getUsageStats(userId) {
     byModel: modelUsage.byModel,
     byTask,
     daily,
+    activity,
   };
 }
 

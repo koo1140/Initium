@@ -158,6 +158,12 @@ test('stats report account counts and a usage breakdown', async () => {
     assert.equal(today.date, new Date().toISOString().slice(0, 10));
     assert.equal(today.totalTokens, 150);
     assert.equal(today.count, 1);
+
+    assert.equal(body.usage.activity.length, 371);
+    const calendarToday = body.usage.activity[body.usage.activity.length - 1];
+    assert.equal(calendarToday.date, today.date);
+    assert.equal(calendarToday.totalTokens, 150);
+    assert.equal(calendarToday.count, 1);
   });
 });
 

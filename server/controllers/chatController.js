@@ -6,6 +6,7 @@ const { TOOL_DEFINITIONS, runTool, isTerminalTool } = require('../services/tools
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
 const usageService = require('../services/usageService');
+const storageService = require('../services/storageService');
 const db = require('../db/client');
 
 const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
@@ -217,20 +218,30 @@ async function sendMessage(req, res, next) {
   }
 
   function answerActivityDetails(extra) {
+    const tools = trace
+      .filter((entry) => entry.type === 'tool' && entry.call)
+      .map((entry) => ({
+        name: entry.call.name,
+        args: entry.call.args,
+        result: entry.call.result,
+        durationMs: entry.call.durationMs,
+      }));
+    // Tool arguments and results are prompt material on the next round, so
+    // the context chart shows them as their own slice. Storing the estimate
+    // with the row keeps older and newer records comparable even though the
+    // details are bounded before they reach the browser.
+    const toolTokens = tools.reduce(
+      (total, tool) => total + usageService.estimateTokens({ args: tool.args, result: tool.result }),
+      0,
+    );
     return {
       messageId: answerMessageId,
       retry: requestedRetry
         ? { requested: true, of: retryOf || null }
         : null,
       context: answerContext,
-      tools: trace
-        .filter((entry) => entry.type === 'tool' && entry.call)
-        .map((entry) => ({
-          name: entry.call.name,
-          args: entry.call.args,
-          result: entry.call.result,
-          durationMs: entry.call.durationMs,
-        })),
+      tools,
+      toolTokens,
       generationTimes,
       ...extra,
     };
@@ -254,8 +265,8 @@ async function sendMessage(req, res, next) {
 
   async function finishTurn(rawReplyText, toolCalls) {
     // Highlight and follow-up metadata arrive inside the same answer, so the
-    // stored text and the client both get the clean version. The model is
-    // asked for at most one ==highlight== and one trailing >> suggestions
+    // stored text and the client both get the clean version. The model may
+    // mark a few ==highlight== passages and one trailing >> suggestions
     // line; parseReply stays tolerant if it sends neither.
     const parsed = parseReply(rawReplyText);
     const replyText = parsed.text || "I don't have a response for that.";
@@ -882,6 +893,14 @@ async function getStats(req, res, next) {
   }
 }
 
+async function getStorage(req, res, next) {
+  try {
+    res.json(await storageService.getStorageStats(req.user.id));
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getConversation(req, res, next) {
   try {
     const limit = req.query.limit ? Math.min(200, Math.max(1, Number(req.query.limit) || 0)) : null;
@@ -902,8 +921,11 @@ async function getConversation(req, res, next) {
     });
     if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
     // The activity log travels with the chat, so a reload shows the same
-    // decisions (and their token counts) the header menu showed live.
+    // decisions (and their token counts) the header menu showed live. The
+    // current window size goes with it so the context meter has the right
+    // denominator even before the first activity row is rendered.
     conversation.activity = await activityService.listActivity(req.user.id, conversation.id);
+    conversation.contextWindow = MAX_CONTEXT_TOKENS;
     res.json(conversation);
   } catch (error) {
     next(error);
@@ -954,6 +976,7 @@ module.exports = {
   getModelSettings,
   updateModelSettings,
   getStats,
+  getStorage,
   listConversations,
   getConversation,
   deleteConversation,

@@ -70,6 +70,13 @@
     --chat-danger: #8F2923;
     /* Positive actions read green so they do not look destructive. */
     --chat-success: #1F7A4D;
+    /* Context meter colours. The slices sit directly side by side, so each
+       one is chosen for a strong hue shift from both neighbours rather than
+       for subtlety: orange, blue, magenta, olive. */
+    --context-input: var(--accent);
+    --context-output: #2B54D6;
+    --context-tool: #B3216B;
+    --context-title: #5F7D00;
     --chat-danger-surface: color-mix(in srgb, var(--chat-danger) 16%, transparent);
     /* Subtle row/column hover marks with a stronger mark at their crossing. */
     --table-band-hover: color-mix(in srgb, var(--fg) 4%, transparent);
@@ -140,6 +147,11 @@
     /* Dark counterpart of --chat-success: lifted for the #141414 modal
        background - 9.1:1. */
     --chat-success: #5FC98C;
+    /* The same four hues lifted for the dark menu surface; the neighbour
+       contrast stays just as deliberate as in the light theme. */
+    --context-output: #7FA6FF;
+    --context-tool: #F477B5;
+    --context-title: #C2D95C;
     --chat-on-accent: #FFFFFF;
     --chat-backdrop: rgba(0, 0, 0, .66);
     --chat-shadow-menu: 0 10px 28px rgba(0, 0, 0, .42);
@@ -329,29 +341,28 @@
     /* The pill never grows with the title. It stays a compact strip and a
        long title scrolls inside it instead of stretching the pill across
        the screen. The 420px used to keep only the right-hand pill clear; the
-       mode pill has since joined that side, so the title must also stop
+       activity pill has since joined that side, so the title must also stop
        before it.
-       170px = 16 (this pill's left offset) + ~112 (mode pill, at its widest
-       - the working state, "[loader] 128 Tasks" plus its padding) + 18
-       (its right offset) + 20 (gutter) - at 1024px that lands the title's
-       edge at 870 and the mode pill's at 890. */
-    max-width: min(420px, calc(100% - 170px));
+       220px = 16 (this pill's left offset) + ~172 (activity pill, at its
+       widest - the working state, "[loader] 128 Tasks" plus the context
+       meter) + 18 (its right offset) + 14 (gutter). */
+    max-width: min(420px, calc(100% - 220px));
   }
   .chat-top-left .chat-top-title {
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 600;
     color: var(--fg-muted);
     /* Match the right pill: a title inside the pill is a label, not
        selectable text - keep the cursor uniform across both pills. */
     cursor: default;
     user-select: none;
-    /* The box stops short of the pill's right rim. An overflowing title is
-       clipped by its scrolling box, and that clip has to land on the pill's
-       surface: without the inset the last glyph ran straight into the
-       border. The margin also disappears with the box when there is no
-       title, so an empty pill stays a plain circle. */
-    margin-right: 8px;
-    padding: 0 0 0 5px;
+    /* The label sits right beside the toggle, with only the pill's own 4px
+       gap between them, and keeps a 14px gutter before the rounded right
+       rim so the last glyph never rubs the edge. The margin disappears with
+       the box when there is no title, so an empty pill stays a plain
+       circle. */
+    margin-right: 14px;
+    padding: 0;
     /* Static label: exactly one line that grows sideways as far as the
        pill allows. A longer string is never shortened with an ellipsis -
        it overflows this box, which then scrolls sideways (wheel, trackpad,
@@ -463,36 +474,63 @@
     animation: chat-top-activity-spin 0.9s linear infinite;
   }
 
-  /* The check-check icon (Lucide) sits with the number of operations the
-     chat has had. The two travel together, so they are wrapped in a box
-     of their own with a gap of their own - the pill's own gap is for the
-     pieces of the label. */
-  .chat-top-activity-done {
+  /* The context window meter: a small donut, the tokens in the window and
+     the share they represent. The parts travel together, so they get their
+     own box and gap - the pill's own gap separates the task label from this
+     meter. */
+  .chat-top-activity-context {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-  }
-  .chat-top-activity-check {
     flex: 0 0 auto;
-    width: 14px;
-    height: 14px;
-    color: var(--fg-muted);
   }
+  .chat-top-activity-ring {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    overflow: visible;
+  }
+  .chat-top-activity-ring-track {
+    fill: none;
+    stroke: color-mix(in srgb, var(--fg-muted) 24%, transparent);
+    stroke-width: 3.4;
+  }
+  /* The colored track arcs are the same four slices as the menu chart.
+     pathLength="100" on each circle makes the dash pair speak directly in
+     percentage points, whatever the rendered radius is. */
+  .chat-top-activity-ring-track.is-input,
+  .chat-top-activity-ring-track.is-output,
+  .chat-top-activity-ring-track.is-tool,
+  .chat-top-activity-ring-track.is-title {
+    stroke-dasharray: 0 100;
+    stroke-linecap: butt;
+    transform: rotate(-90deg);
+    transform-origin: center;
+    transition: stroke-dasharray 0.3s ease, stroke-dashoffset 0.3s ease, opacity 0.2s ease;
+  }
+  .chat-top-activity-ring-track.is-input { stroke: var(--context-input); }
+  .chat-top-activity-ring-track.is-output { stroke: var(--context-output); }
+  .chat-top-activity-ring-track.is-tool { stroke: var(--context-tool); }
+  .chat-top-activity-ring-track.is-title { stroke: var(--context-title); }
 
-  /* The count of finished operations. Tabular figures, so the number does
-     not shuffle sideways while it ticks up. */
-  .chat-top-activity-count {
+  /* Tabular figures keep the pill from twitching as the meter changes. */
+  .chat-top-activity-tokens,
+  .chat-top-activity-percent {
     font-variant-numeric: tabular-nums;
   }
+  .chat-top-activity-percent {
+    color: var(--fg-muted);
+    opacity: 0.82;
+  }
 
-  /* The pill itself, the tasks label and the tally all hide with the
+  /* The pill itself, the tasks label and the meter all hide with the
      hidden attribute, and not by the browser's rule for it alone: toggles
      and the label set display below, and that would beat the browser's
      own [hidden] handling whenever it is meant to be gone. */
   .chat-top-activity[hidden],
   .chat-top-activity-loader[hidden],
   .chat-top-activity-label[hidden],
-  .chat-top-activity-done[hidden] { display: none; }
+  .chat-top-activity-context[hidden] { display: none; }
 
   @keyframes chat-top-activity-spin {
     from { transform: rotate(0deg); }
@@ -504,6 +542,8 @@
      rows go without the drift. */
   @media (prefers-reduced-motion: reduce) {
     .chat-top-activity-loader { animation: none; }
+    .chat-top-activity-ring-track,
+    .activity-context-segment { transition: none; }
     .activity-spin { animation: none; }
     .activity-menu { animation: none; }
     .activity-item { transition: none; }
@@ -564,6 +604,102 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
+  }
+
+  /* ---------- Context usage chart ----------
+     The top of the activity menu explains what fills the context window.
+     One bar carries both readings: the colored share is the window in use,
+     and the slices inside it are the four token sources the assistant can
+     spend - input, output, tool calls and generated titles. The legend
+     repeats each colour with its token count so the bar stays readable even
+     when a slice is thin. */
+  .activity-context-section {
+    padding: 4px 10px 9px;
+  }
+
+  .activity-context-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .activity-context-head .activity-heading {
+    margin: 0;
+    min-width: 0;
+  }
+  .activity-context-head-value {
+    color: var(--fg);
+    font-size: 9.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  /* One bar, two readings: the colored share is how full the window is,
+     and the slices inside that share say what filled it. The gray remainder
+     is the free part of the window. */
+  .activity-context-chart {
+    display: flex;
+    height: 14px;
+    margin-top: 6px;
+    overflow: hidden;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--fg-muted) 14%, transparent);
+  }
+  .activity-context-segment {
+    display: block;
+    width: 0;
+    height: 100%;
+    flex: 0 0 auto;
+    transition: width 0.3s ease;
+  }
+  .activity-context-segment[hidden] { display: none; }
+  .activity-context-segment.is-input { background: var(--context-input); }
+  .activity-context-segment.is-output { background: var(--context-output); }
+  .activity-context-segment.is-tool { background: var(--context-tool); }
+  .activity-context-segment.is-title { background: var(--context-title); }
+
+  .activity-context-legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+    margin-top: 7px;
+  }
+  .activity-context-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    color: var(--fg-muted);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .activity-context-legend-item.is-empty { opacity: 0.52; }
+  .activity-context-legend-item[data-context-kind="input"] { --context-swatch: var(--context-input); }
+  .activity-context-legend-item[data-context-kind="output"] { --context-swatch: var(--context-output); }
+  .activity-context-legend-item[data-context-kind="tool"] { --context-swatch: var(--context-tool); }
+  .activity-context-legend-item[data-context-kind="title"] { --context-swatch: var(--context-title); }
+  .activity-context-legend-dot {
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--context-swatch, var(--fg-muted));
+  }
+  .activity-context-legend-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .activity-context-legend-value {
+    margin-left: auto;
+    color: var(--fg);
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .activity-list { display: grid; gap: 2px; }
@@ -968,6 +1104,17 @@
 
   .chat-wrap.is-loading ~ .chat-input-area {
     visibility: hidden;
+  }
+
+  /* A pill parked in a bottom corner is anchored 14px above the floor
+     (pillSlot's bottomPad). The composer otherwise rests on its own 20px
+     inset, which left the two controls on slightly different baselines - the
+     bar sat 6px above the pill row and read as a near miss. When a bottom
+     pill exists, the whole input cluster drops to the same 14px line so the
+     composer and the corner pills form one row. Only in chat mode: the empty
+     state deliberately centres the composer above the floor. */
+  .chat-main:has(.chat-corner-pill[data-corner^="b"]:not([hidden])) .chat-wrap.has-messages ~ .chat-input-area {
+    padding-bottom: 14px;
   }
 
   .chat-messages {
@@ -1725,7 +1872,7 @@
     display: inline;
     box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
-    /* The mark is a BAR UNDER the passage now, not a fill behind the
+    /* The mark is a BAR UNDER the passage at rest, not a fill behind the
        words. A tinted fill behind running text fights the glyphs: the
        harder the passage is to read, the more the background works
        against the words instead of for them. Here the words stay on the
@@ -1735,15 +1882,15 @@
        box-decoration-break: clone the gradient is painted on every line
        fragment, so a passage that wraps gets a bar under each line
        instead of one bar and a gap.
-       The gradient is drawn 10px wider than the text (background-size:
-       calc(100% + 10px) against a -5px offset), so the bar reads as a
-       mark drawn under the passage and not as an underline that stops
-       exactly at the last letter, and it is dropped 3px below the text
-       box so it clears the descenders instead of cutting through them. */
-    background-image: linear-gradient(to top, var(--highlight-color) 0 6px, transparent 6px);
+       Every measurement is in em so the mark follows the text: a header
+       gets a proportionally taller, wider bar than body copy, and inline
+       code or a small caption gets a smaller one. The mark is drawn
+       0.3125em past the text on each side and dropped 0.1875em below the
+       text box so it clears descenders. */
+    background-image: linear-gradient(var(--highlight-color), var(--highlight-color));
     background-repeat: no-repeat;
-    background-size: calc(100% + 10px) 100%;
-    background-position: -5px calc(100% + 3px);
+    background-size: calc(100% + 0.625em) 0.375em;
+    background-position: -0.3125em calc(100% + 0.1875em);
     color: inherit;
     border-radius: 0;
     padding: 0 2px;
@@ -1751,7 +1898,22 @@
     font-weight: inherit;
     line-height: inherit;
     text-decoration: none;
-    pointer-events: none;
+    /* The span is the hover target for the mark; without this the pointer
+       falls through to the paragraph and :hover never fires. The target is
+       the inline box itself, so it scales with the text. */
+    pointer-events: auto;
+    transition: background-size 0.16s ease;
+  }
+
+  .chat-bubble.bot .md-hl:hover {
+    /* Grow to a full-height highlight: the text's own box plus the same
+       0.1875em that the resting bar hangs below it, so the fill covers
+       the full glyph height with a small halo on every side. */
+    background-size: calc(100% + 0.625em) calc(100% + 0.375em);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat-bubble.bot .md-hl { transition: none; }
   }
 
   .chat-bubble.bot .md-img {
@@ -2280,7 +2442,9 @@
     min-height: 44px;
     max-height: 200px;
     padding: var(--user-bubble-pad-block) var(--user-bubble-pad-inline);
-    border: 1.5px solid var(--accent);
+    /* A neutral hairline, not the accent: the orange frame read as a focus
+       outline while the message was being edited. */
+    border: 1.5px solid var(--outline-subtle);
     border-radius: 16px;
     background: var(--user-bubble-bg, var(--chat-input-surface));
     color: var(--fg);
@@ -2290,52 +2454,91 @@
     resize: none;
     overflow-y: auto;
     outline: none;
-    transition: box-shadow 0.15s ease, border-color 0.15s ease;
   }
 
-  .msg-edit-input:focus {
-    box-shadow: 0 0 0 3px var(--chat-accent-soft);
+  /* Focus draws nothing on top of the field's own hairline. */
+  .msg-edit-input:focus,
+  .msg-edit-input:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+
+  /* The edit field scrolls on long messages; its bar is themed like the
+     code blocks' so it does not fall back to the system scrollbar. */
+  @supports not selector(::-webkit-scrollbar) {
+    .msg-edit-input {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--fg) 28%, transparent) transparent;
+    }
+  }
+
+  .msg-edit-input::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .msg-edit-input::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .msg-edit-input::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--fg) 24%, transparent);
+    border: 2px solid transparent;
+    border-radius: 6px;
+    background-clip: content-box;
+  }
+
+  .msg-edit-input::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--fg) 40%, transparent);
+    background-clip: content-box;
+  }
+
+  .msg-edit-input::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .msg-edit-input::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   .msg-edit-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 6px;
   }
 
+  /* Save and Cancel use the same quiet ghost treatment as the message meta
+     row's Copy button (.meta-btn): no frame at rest, a muted label, and a
+     surface only on hover. They stand in for that row while the message is
+     being edited, so they should read as the same class of control. */
   .msg-edit-btn {
-    padding: 7px 14px;
-    border: 1px solid var(--btn-outline-border-strong);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--fg);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--fg-muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: 11.5px;
     line-height: 1;
     cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: color 0.14s ease, background 0.14s ease;
   }
 
   .msg-edit-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent-text);
+    color: var(--fg);
+    background: var(--chat-surface-hover);
   }
 
   .msg-edit-btn:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .msg-edit-save {
-    border-color: var(--accent-text);
-    background: var(--accent-text);
-    color: var(--bg);
-  }
-
-  .msg-edit-save:hover {
-    border-color: var(--accent-text-hover);
-    background: var(--accent-text-hover);
-    color: var(--bg);
+    outline-offset: 1px;
   }
 
   @media (max-width: 860px) {
@@ -2723,8 +2926,14 @@
     overflow-y: auto;
     max-height: 140px;
     padding: 6px 0;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
+  }
+
+  /* The composer never paints a focus ring while it is active; the raised
+     surface is the only state change it needs. */
+  .chat-form:focus-within,
+  .chat-form textarea:focus,
+  .chat-form textarea:focus-visible {
+    outline: none;
   }
 
   /* Content-sized and right-aligned, so there is no dead space in the middle
@@ -2760,8 +2969,44 @@
     flex-shrink: 0;
   }
 
+  /* Once the draft outgrows the composer the textarea scrolls: theme the
+     bar instead of leaving the system default in the middle of the input. */
+  @supports not selector(::-webkit-scrollbar) {
+    .chat-form textarea {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--fg) 28%, transparent) transparent;
+    }
+  }
+
   .chat-form textarea::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .chat-form textarea::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .chat-form textarea::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--fg) 24%, transparent);
+    border: 2px solid transparent;
+    border-radius: 6px;
+    background-clip: content-box;
+  }
+
+  .chat-form textarea::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--fg) 40%, transparent);
+    background-clip: content-box;
+  }
+
+  .chat-form textarea::-webkit-scrollbar-button {
     display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .chat-form textarea::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   .chat-form textarea::placeholder {
@@ -3797,14 +4042,16 @@
     background: var(--bg);
     color: var(--fg-muted);
     flex-shrink: 0;
-    /* The field is already marked by its border turning accent while the
-       input owns focus; a second ring around the label reads as noise. */
+    /* Focus is carried by the caret and the results updating as you type;
+       the field draws no active outline of its own. */
     outline: none;
   }
   .history-nav-search-wrap:focus,
-  .history-nav-search-wrap:focus-within { border-color: var(--accent); outline: none; }
+  .history-nav-search-wrap:focus-within { outline: none; }
   .history-nav-search-wrap svg { flex: none; width: 17px; height: 17px; }
   .history-nav-search-wrap input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
+  .history-nav-search-wrap input:focus,
+  .history-nav-search-wrap input:focus-visible { outline: none; }
   .history-nav-search-wrap input::placeholder { color: var(--fg-muted); }
   .history-nav-mode-row { display: flex; align-items: center; gap: 10px; margin-top: 9px; flex-shrink: 0; }
   .history-nav-mode-label { color: var(--fg-muted); font-size: 11px; font-weight: 650; letter-spacing: 0.02em; }
@@ -3825,7 +4072,47 @@
   .history-nav-mode:hover { color: var(--fg); }
   .history-nav-mode.is-active { background: var(--bg); color: var(--fg); }
   .history-nav-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .history-nav-list { display: flex; flex-direction: column; gap: 3px; margin: 12px -4px 0; padding: 0 4px; overflow-y: auto; scrollbar-width: thin; }
+  .history-nav-list { display: flex; flex-direction: column; gap: 3px; margin: 12px -4px 0; padding: 0 4px; overflow-y: auto; }
+
+  /* The result list is the search surface's only scrollbar; theme it so it
+     belongs to the popup instead of the operating system. */
+  @supports not selector(::-webkit-scrollbar) {
+    .history-nav-list {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--fg) 28%, transparent) transparent;
+    }
+  }
+
+  .history-nav-list::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .history-nav-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .history-nav-list::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--fg) 24%, transparent);
+    border: 2px solid transparent;
+    border-radius: 6px;
+    background-clip: content-box;
+  }
+
+  .history-nav-list::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--fg) 40%, transparent);
+    background-clip: content-box;
+  }
+
+  .history-nav-list::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .history-nav-list::-webkit-scrollbar-corner {
+    background: transparent;
+  }
   .history-nav-item {
     display: flex;
     flex-direction: column;

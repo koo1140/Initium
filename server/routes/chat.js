@@ -12,6 +12,7 @@ router.get('/usage', requireAuth, chatController.getUsage);
 router.get('/model-settings', requireAuth, chatController.getModelSettings);
 router.put('/model-settings', requireAuth, chatController.updateModelSettings);
 router.get('/stats', requireAuth, chatController.getStats);
+router.get('/storage', requireAuth, chatController.getStorage);
 router.get('/conversations', requireAuth, chatController.listConversations);
 router.get('/conversations/:id', requireAuth, chatController.getConversation);
 router.patch('/conversations/:id/title', requireAuth, chatController.updateConversationTitle);
