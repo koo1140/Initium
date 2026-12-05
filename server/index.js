@@ -22,6 +22,11 @@ function logStartupStatus(databaseConfigured) {
     console.log(`[startup] Cloud chat: unavailable — ${cloud.reason}`);
     console.log('[startup] Messages to /api/chat will answer with a clear error instead of failing.');
   }
+
+  const { isShellToolEnabled, PROJECT_ROOT } = require('./services/shellTool');
+  console.log(isShellToolEnabled()
+    ? `[startup] Terminal tool: enabled — the assistant can run shell commands in ${PROJECT_ROOT}`
+    : '[startup] Terminal tool: disabled (set INITIUM_SHELL_ENABLED=true to enable).');
 }
 
 async function start() {

@@ -1,3 +1,9 @@
+const {
+  SHELL_TOOL_DEFINITION,
+  isShellToolEnabled,
+  runShellCommand,
+} = require('./shellTool');
+
 const TOOL_DEFINITIONS = [
   {
     type: 'function',
@@ -54,6 +60,13 @@ const TOOL_DEFINITIONS = [
   },
 ];
 
+// The terminal tool is feature-gated: in production it stays hidden from the
+// model unless the operator opts in, because it executes commands as the
+// server user.
+if (isShellToolEnabled()) {
+  TOOL_DEFINITIONS.push(SHELL_TOOL_DEFINITION);
+}
+
 // Tools marked terminal end the tool loop immediately instead of feeding a
 // result back to the model: the "result" is a UI element the user has to act
 // on (e.g. answering a question), which can't resolve within one request.
@@ -66,6 +79,12 @@ const TOOL_EXECUTORS = {
       time: now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
       iso: now.toISOString(),
     };
+  },
+  run_command: async (args) => {
+    if (!isShellToolEnabled()) {
+      throw new Error('The terminal tool is disabled on this server.');
+    }
+    return runShellCommand(args);
   },
   ask_question: async (args) => {
     const questions = Array.isArray(args.questions) ? args.questions : [];
@@ -101,4 +120,4 @@ async function runTool(name, args) {
   return executor(args);
 }
 
-module.exports = { TOOL_DEFINITIONS, runTool, isTerminalTool };
+module.exports = { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled };

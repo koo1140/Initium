@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { createChatCompletion } = require('../services/model');
 const modelSettings = require('../services/modelSettings');
 const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
-const { TOOL_DEFINITIONS, runTool, isTerminalTool } = require('../services/tools');
+const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled } = require('../services/tools');
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
 const usageService = require('../services/usageService');
@@ -13,6 +13,9 @@ const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answe
   'When you need information only the user can provide before you can proceed (missing details, a choice between options, clarification), call the ask_question tool instead of listing questions as plain text. ' +
   'If you have more than one thing to ask, put every question in a single ask_question call as separate entries in the questions array — never ask one, wait, then call the tool again for the next one. ' +
   'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables. ' +
+  (isShellToolEnabled()
+    ? 'You can run commands in the project workspace with the run_command tool when the user asks you to inspect, test, build, or change the project. Use it instead of guessing about files or command output. Commands are non-interactive, so never start a long-running server or a command that waits for input. '
+    : '') +
   REPLY_SYNTAX_PROMPT;
 
 const MAX_MESSAGE_LENGTH = 4000;

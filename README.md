@@ -6,6 +6,8 @@ Answers and chat titles default to **DeepSeek V4.1 Flash 1017** through the Open
 
 Each chat keeps an activity log of the assistant's decisions: the answer (including the highlighted passages and follow-up prompts it chose), the generated title and retries. The header's activity pill lists them with timestamps; click a row to see the token counts and details.
 
+The assistant also has a terminal tool (`run_command`) that can run shell commands in the project workspace, with a timeout and capped output. It is enabled outside production by default and stays off in production unless `INITIUM_SHELL_ENABLED=true` is set. This is real command execution as the server user, available to anyone who can chat with the server — only enable it on a host you control.
+
 ## Run
 
 From this folder, run `npm start` and open `http://localhost:3000` (or the `PORT` in `.env`). The first launch creates `data/initium.db` and applies the account and conversation schema. Register an account to use the chat.

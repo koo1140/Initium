@@ -3407,6 +3407,11 @@
         if (call.name === 'get_time' && call.result && call.result.time) {
           label += ' → ' + call.result.time;
         }
+        if (call.name === 'run_command') {
+          var command = (call.args && call.args.command) || (call.result && call.result.command) || '';
+          command = String(command).split('\n')[0];
+          if (command) label += ' → ' + (command.length > 70 ? command.slice(0, 69) + '…' : command);
+        }
         return label;
       }
 
@@ -3476,6 +3481,55 @@
             p.textContent = q.question + (q.options && q.options.length ? ' (options: ' + q.options.join(', ') + ')' : '');
             container.appendChild(p);
           });
+        },
+        run_command: function (container, call) {
+          var result = call.result || {};
+          var command = result.command || (call.args && call.args.command) || '';
+          var box = document.createElement('div');
+          box.className = 'tool-terminal';
+
+          var commandLine = document.createElement('div');
+          commandLine.className = 'tool-terminal-command';
+          var prompt = document.createElement('span');
+          prompt.className = 'tool-terminal-prompt';
+          prompt.textContent = '$';
+          var commandText = document.createElement('code');
+          commandText.textContent = command;
+          commandLine.appendChild(prompt);
+          commandLine.appendChild(commandText);
+          box.appendChild(commandLine);
+
+          var output = [result.stdout, result.stderr].filter(Boolean).join('\n');
+          if (output) {
+            var pre = document.createElement('pre');
+            pre.className = 'tool-terminal-output';
+            pre.textContent = output;
+            box.appendChild(pre);
+          }
+          if (result.error) {
+            var error = document.createElement('p');
+            error.className = 'tool-details-prose tool-terminal-error';
+            error.textContent = result.error;
+            box.appendChild(error);
+          } else if (!output) {
+            var empty = document.createElement('p');
+            empty.className = 'tool-details-meta';
+            empty.textContent = 'No output.';
+            box.appendChild(empty);
+          }
+
+          var meta = [];
+          if (typeof result.exitCode === 'number') meta.push('Exit code ' + result.exitCode);
+          if (result.timedOut) meta.push('Timed out');
+          if (result.truncated) meta.push('Output truncated');
+          if (result.cwd) meta.push('in ' + result.cwd);
+          if (meta.length) {
+            var metaLine = document.createElement('div');
+            metaLine.className = 'tool-details-meta';
+            metaLine.textContent = meta.join(' · ');
+            box.appendChild(metaLine);
+          }
+          container.appendChild(box);
         },
       };
 
@@ -6054,7 +6108,8 @@
 
       var TOOL_LABELS = {
         get_time: 'Checking the time',
-        ask_question: 'Asking a question'
+        ask_question: 'Asking a question',
+        run_command: 'Running a command'
       };
 
       function retryResponse(row) {

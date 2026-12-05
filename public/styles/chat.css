@@ -2719,6 +2719,58 @@
     color: var(--fg-muted);
   }
 
+  .tool-terminal {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .tool-terminal-command {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--chat-surface);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+
+  .tool-terminal-prompt {
+    flex-shrink: 0;
+    color: var(--accent);
+    user-select: none;
+  }
+
+  .tool-terminal-command code {
+    font: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .tool-terminal-output {
+    margin: 0;
+    padding: 8px 10px;
+    max-height: 320px;
+    overflow: auto;
+    border: 1px solid var(--nav-border);
+    border-radius: 8px;
+    background: var(--chat-surface);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .tool-terminal-error {
+    color: var(--chat-danger);
+  }
+
   .tool-dot {
     width: 7px;
     height: 7px;
