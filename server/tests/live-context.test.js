@@ -157,6 +157,61 @@ test('the meter takes each reading from the prompt the API actually billed', asy
   }
 });
 
+test('prose written with a tool call is kept in order in the saved trace', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/chat/completions')) {
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        return sseResponse([
+          JSON.stringify({ choices: [{ delta: { content: 'Let me check the clock.' } }] }),
+          JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'get_time', arguments: '{}' } }] } }] }),
+          usageChunk(950, 14),
+          '[DONE]',
+        ]);
+      }
+      return sseResponse([
+        JSON.stringify({ choices: [{ delta: { content: 'It is noon.' } }] }),
+        usageChunk(1100, 25),
+        '[DONE]',
+      ]);
+    }
+    return originalFetch(url, options);
+  };
+
+  try {
+    await withChatServer(async (base) => {
+      const response = await originalFetch(base + '/api/chat/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: `initium-session=${SESSION_ID}` },
+        body: JSON.stringify({ message: 'what time is it?' }),
+      });
+      assert.equal(response.status, 200);
+      const events = await readEvents(response);
+      const reply = events.find((event) => event.type === 'reply');
+      assert.ok(reply && reply.conversationId);
+
+      const conversation = await originalFetch(base + '/api/chat/conversations/' + reply.conversationId, {
+        headers: { Cookie: `initium-session=${SESSION_ID}` },
+      }).then((result) => result.json());
+      const assistant = conversation.messages.find((message) => message.role === 'assistant');
+      assert.ok(assistant, 'the turn saved one assistant message');
+      assert.equal(assistant.content, 'It is noon.');
+      const trace = assistant.trace || [];
+      const textIndex = trace.findIndex((entry) => entry.type === 'text' && entry.content === 'Let me check the clock.');
+      const simplifiedIndex = trace.findIndex((entry) => entry.type === 'simplified');
+      const toolIndex = trace.findIndex((entry) => entry.type === 'tool');
+      assert.ok(textIndex >= 0, 'the prose between rounds is in the trace');
+      assert.ok(simplifiedIndex < textIndex, 'the round label precedes its prose');
+      assert.ok(textIndex < toolIndex, 'the prose precedes its tool call');
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('a second tool round replaces the first reading with a bigger prompt', async () => {
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;

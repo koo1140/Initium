@@ -3972,66 +3972,137 @@
         });
       }
 
-      function renderStoredMessage(msg, sourceMessage) {
-        if (msg.role === 'user') {
-          addBubble(msg.content, 'user', parseServerDate(msg.createdAt));
-          return;
-        }
-        if (msg.role !== 'assistant') return;
-
-        enteractivity();
+      function createBotShell(turnId, sourceMessage, assistantMessageId) {
         var row = document.createElement('div');
         row.className = 'bot-row';
         if (sourceMessage) row.setAttribute('data-source', sourceMessage);
-        row.setAttribute('data-assistant-message-id', msg.id);
+        if (turnId) row.setAttribute('data-turn-id', turnId);
+        if (assistantMessageId) row.setAttribute('data-assistant-message-id', assistantMessageId);
         var logo = document.createElement('span');
         logo.className = 'bot-logo';
         logo.setAttribute('aria-hidden', 'true');
         logo.innerHTML = BOT_LOGO_SVG;
         var content = document.createElement('div');
         content.className = 'bot-content';
-
-        if ((msg.toolCalls && msg.toolCalls.length) || (msg.generationTimes && msg.generationTimes.length)) {
-          var trace = document.createElement('div');
-          trace.className = 'tool-trace';
-          function appendGenerationTime(seconds, actions) {
-            var label = document.createElement('div');
-            label.className = 'thinking-indicator generation-time-label';
-            actions = Number(actions) || 0;
-            label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' + actions + ' ' + translate(actions === 1 ? 'chat.action' : 'chat.actions');
-            trace.appendChild(label);
-          }
-          if (msg.trace && msg.trace.length) {
-            var actionsSinceSimplification = 0;
-            msg.trace.forEach(function (entry) {
-              if (entry.type === 'tool' && entry.call) {
-                trace.appendChild(createToolStep(entry.call, false));
-                actionsSinceSimplification++;
-              }
-              if (entry.type === 'simplified') {
-                appendGenerationTime(entry.seconds, entry.actions === undefined ? actionsSinceSimplification : entry.actions);
-                actionsSinceSimplification = 0;
-              }
-            });
-          } else {
-            (msg.toolCalls || []).forEach(function (call) {
-              trace.appendChild(createToolStep(call, false));
-            });
-            (msg.generationTimes || []).forEach(function (seconds, index) {
-              appendGenerationTime(seconds, index === 1 ? (msg.toolCalls || []).length : 0);
-            });
-          }
-          content.appendChild(trace);
-        }
-
-        var div = document.createElement('div');
-        div.className = 'chat-bubble bot';
-        div.innerHTML = renderMarkdown(msg.content);
-        content.appendChild(div);
-        content.appendChild(makeMeta(msg.content, formatTime(parseServerDate(msg.createdAt)), true, row));
+        var timeline = document.createElement('div');
+        timeline.className = 'bot-timeline';
+        content.appendChild(timeline);
         row.appendChild(logo);
         row.appendChild(content);
-        messages.appendChild(row);
+        return { row: row, content: content, timeline: timeline };
+      }
+
+      function renderStoredMessage(msg, sourceMessage, deferredUsers) {
+        if (msg.role === 'user') {
+          var userRow = addBubble(msg.content, 'user', parseServerDate(msg.createdAt));
+          if (userRow && msg.id) userRow.setAttribute('data-message-id', msg.id);
+          return;
+        }
+        if (msg.role !== 'assistant') return;
+
+        enteractivity();
+        var date = parseServerDate(msg.createdAt);
+        var deferred = deferredUsers || {};
+        var segment = null;
+        var actionsSinceSimplification = 0;
+
+        function ensureSegment() {
+          if (segment) return segment;
+          segment = createBotShell(msg.id, sourceMessage, msg.id);
+          segment.trace = null;
+          messages.appendChild(segment.row);
+          return segment;
+        }
+
+        function ensureTraceGroupFor(seg) {
+          if (seg.trace) return seg.trace;
+          seg.trace = document.createElement('div');
+          seg.trace.className = 'tool-trace';
+          seg.timeline.appendChild(seg.trace);
+          return seg.trace;
+        }
+
+        function appendTextBlock(seg, text) {
+          var bubble = document.createElement('div');
+          bubble.className = 'chat-bubble bot';
+          bubble.innerHTML = renderMarkdown(text);
+          seg.trace = null;
+          seg.timeline.appendChild(bubble);
+        }
+
+        function appendGenerationLabel(seg, seconds, actions) {
+          var label = document.createElement('div');
+          label.className = 'thinking-indicator generation-time-label';
+          var count = Number(actions) || 0;
+          label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' + count + ' ' + translate(count === 1 ? 'chat.action' : 'chat.actions');
+          ensureTraceGroupFor(seg).appendChild(label);
+        }
+
+        function dropEmptySegment() {
+          if (segment && !segment.timeline.childNodes.length) {
+            segment.row.remove();
+            segment = null;
+          }
+        }
+
+        var traceEntries = Array.isArray(msg.trace) ? msg.trace : null;
+        if (!traceEntries && ((msg.toolCalls && msg.toolCalls.length) || (msg.generationTimes && msg.generationTimes.length))) {
+          // Older messages kept tools and generation times in separate arrays.
+          traceEntries = [];
+          (msg.toolCalls || []).forEach(function (toolCall) {
+            traceEntries.push({ type: 'tool', call: toolCall });
+          });
+          (msg.generationTimes || []).forEach(function (seconds, index) {
+            traceEntries.push({
+              type: 'simplified',
+              seconds: seconds,
+              actions: index === 1 ? (msg.toolCalls || []).length : 0,
+            });
+          });
+        }
+
+        (traceEntries || []).forEach(function (entry) {
+          if (entry.type === 'steer') {
+            // The user's message was injected here, mid-turn. Keep the work
+            // above it, render the saved user message, and continue the
+            // assistant's timeline below it.
+            dropEmptySegment();
+            var steerMessage = deferred[String(entry.messageId)];
+            if (steerMessage) {
+              var steerRow = addBubble(steerMessage.content, 'user', parseServerDate(steerMessage.createdAt));
+              if (steerRow && steerMessage.id) steerRow.setAttribute('data-message-id', steerMessage.id);
+              if (steerRow) steerRow.setAttribute('data-inline-steer', 'true');
+              delete deferred[String(steerMessage.id)];
+            }
+            segment = null;
+            actionsSinceSimplification = 0;
+            return;
+          }
+          if (entry.type === 'text' && entry.content) {
+            appendTextBlock(ensureSegment(), entry.content);
+            return;
+          }
+          if (entry.type === 'tool' && entry.call) {
+            ensureTraceGroupFor(ensureSegment()).appendChild(createToolStep(entry.call, false));
+            actionsSinceSimplification++;
+            return;
+          }
+          if (entry.type === 'simplified') {
+            appendGenerationLabel(
+              ensureSegment(),
+              entry.seconds,
+              entry.actions === undefined ? actionsSinceSimplification : entry.actions,
+            );
+            actionsSinceSimplification = 0;
+          }
+        });
+
+        if (msg.content) {
+          appendTextBlock(ensureSegment(), msg.content);
+        }
+        if (segment) {
+          segment.content.appendChild(makeMeta(msg.content || '', formatTime(date), true, segment.row));
+        }
       }
 
       var conversationCache = {};
@@ -4149,11 +4220,38 @@
         // failures and retries) come back with the conversation.
         opsSetActivity(data.id, data.activity);
         resetChatView();
+        // A steer message belongs inside the assistant turn that consumed
+        // it, not after it. Collect those ids from the traces first, defer
+        // their user rows, and let renderStoredMessage place each one at its
+        // split point. Messages not consumed by a saved reply (the turn is
+        // still running, or it failed) stay in their normal position.
+        var inlineSteerIds = {};
+        (data.messages || []).forEach(function (msg) {
+          if (msg.role !== 'assistant' || !Array.isArray(msg.trace)) return;
+          msg.trace.forEach(function (entry) {
+            if (entry.type === 'steer' && entry.messageId) inlineSteerIds[String(entry.messageId)] = true;
+          });
+        });
+        var deferredUsers = {};
         var lastUserMessage = '';
         data.messages.forEach(function (msg) {
-          if (msg.role === 'user') lastUserMessage = msg.content;
+          if (msg.role === 'user') {
+            if (inlineSteerIds[String(msg.id)]) {
+              deferredUsers[String(msg.id)] = msg;
+              return;
+            }
+            lastUserMessage = msg.content;
+            noteMessageTime(parseServerDate(msg.createdAt), msg.role);
+            renderStoredMessage(msg, '');
+            return;
+          }
           noteMessageTime(parseServerDate(msg.createdAt), msg.role);
-          renderStoredMessage(msg, msg.role === 'assistant' ? lastUserMessage : '');
+          renderStoredMessage(msg, msg.role === 'assistant' ? lastUserMessage : '', deferredUsers);
+        });
+        // Defensive: a page cut can hide the assistant reply that references
+        // a steer. Do not silently drop the user's message.
+        Object.keys(deferredUsers).forEach(function (id) {
+          renderStoredMessage(deferredUsers[id], '');
         });
         if (data.hasMore && data.nextBefore) {
           var loadEarlier = document.createElement('button');
@@ -4320,6 +4418,9 @@
 
       var isResponding = false;
       var queue = [];
+      // Set by the running turn so a steer can cut the assistant timeline at
+      // the moment the user sent it, not only when the server injects it.
+      var activeAssistantSplit = null;
 
       function setComposerToolLock(locked) {
         if (!form) return;
@@ -4392,7 +4493,7 @@
       }
 
       function markSteerDelivered(event) {
-        if (!event) return;
+        if (!event) return null;
         if (event.messageId) steerDelivered[event.messageId] = true;
         var marker = null;
         if (event.messageId) {
@@ -4405,7 +4506,7 @@
             return !candidate.settled && !candidate.messageId && !candidate.delivered && candidate.content === event.content;
           }) || null;
         }
-        if (!marker) return;
+        if (!marker) return null;
         marker.delivered = true;
         if (event.messageId && !marker.messageId) {
           marker.messageId = event.messageId;
@@ -4413,6 +4514,7 @@
         }
         setSteerStatus(marker.row, 'in-context');
         removeSteerMarker(marker);
+        return marker.row;
       }
 
       // The turn can end before the queued message is read. It is already
@@ -6251,6 +6353,10 @@
         });
         if (!rows.length) return;
         var latest = rows[rows.length - 1];
+        // A steering message is inside a running (or finished) assistant
+        // turn. Editing it would delete the reply and regenerate from the
+        // steer alone, so leave Edit on real turns only.
+        if (latest.hasAttribute('data-inline-steer')) return;
         // While the row is being edited its meta row is hidden, and the
         // editor owns the only controls that should be reachable.
         if (latest.classList.contains('is-editing')) return;
@@ -6543,8 +6649,15 @@
         if (!sourceMessage) return;
         if (activeMessageEditor) closeMessageEditor();
         var assistantMessageId = row.getAttribute('data-assistant-message-id');
+        var turnRowId = row.getAttribute('data-turn-id');
         closeTurnActivityMenu(false);
-        row.remove();
+        if (turnRowId) {
+          messages.querySelectorAll('[data-turn-id="' + turnRowId + '"]').forEach(function (segment) {
+            segment.remove();
+          });
+        } else {
+          row.remove();
+        }
         if (questionDock) {
           questionDock.classList.remove('is-active');
           questionDock.innerHTML = '';
@@ -6822,49 +6935,157 @@
         beginLiveContext(sourceMessage);
         var wasNewConversation = !currentConversationId;
 
+        var turnRowId = 'turn-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+
         var row = document.createElement('div');
         row.className = 'bot-row';
         row.setAttribute('data-source', sourceMessage);
+        row.setAttribute('data-turn-id', turnRowId);
         var logo = document.createElement('span');
         logo.className = 'bot-logo';
         logo.setAttribute('aria-hidden', 'true');
         logo.innerHTML = BOT_LOGO_SVG;
         var content = document.createElement('div');
         content.className = 'bot-content';
-
-        var trace = document.createElement('div');
-        trace.className = 'tool-trace';
-        trace.setAttribute('aria-live', 'polite');
-        trace.hidden = true;
-        content.appendChild(trace);
-
-        var div = document.createElement('div');
-        div.className = 'chat-bubble bot';
-        div.innerHTML = '<span class="thinking-indicator"><span class="thinking-phase">Existing...</span><span class="thinking-elapsed">0 sec</span></span>';
-        content.appendChild(div);
+        var timeline = document.createElement('div');
+        timeline.className = 'bot-timeline';
+        content.appendChild(timeline);
         row.appendChild(logo);
         row.appendChild(content);
         messages.appendChild(row);
+
+        // The turn is a timeline, not one bubble at the bottom: prose the
+        // model writes before a tool call stays next to that call, and prose
+        // written after it starts a new block below the trace. A user steer
+        // splits the turn into a new continuation row after their message, so
+        // what the model says next can never appear above it.
+        var activeText = null;      // { el, text } prose currently streaming
+        var activeTrace = null;     // current run of tool steps/labels
+        var activeThinking = null;  // waiting indicator, reused by the next prose
+        var pendingSteerSplitRow = null;
+        var streamRenderFrame = null;
+        var currentRound = 1;
+        var textBlocks = [];
+
+        function createThinkingBlock() {
+          var el = document.createElement('div');
+          el.className = 'chat-bubble bot';
+          el.innerHTML = '<span class="thinking-indicator"><span class="thinking-phase">Existing...</span><span class="thinking-elapsed">0 sec</span></span>';
+          timeline.appendChild(el);
+          activeThinking = el;
+          return el;
+        }
+
+        function removeThinkingBlock() {
+          if (!activeThinking) return;
+          if (activeThinking.parentNode) activeThinking.parentNode.removeChild(activeThinking);
+          activeThinking = null;
+        }
+
+        function ensureTextBlock() {
+          if (activeText) return activeText;
+          var el;
+          if (activeThinking) {
+            el = activeThinking;
+            activeThinking = null;
+            el.innerHTML = '';
+          } else {
+            el = document.createElement('div');
+            el.className = 'chat-bubble bot';
+            timeline.appendChild(el);
+          }
+          // A prose block ends the current run of tools; a later tool starts
+          // a fresh trace group below this text.
+          activeTrace = null;
+          activeText = { el: el, text: '', round: currentRound };
+          textBlocks.push(activeText);
+          streamedAnswer = '';
+          return activeText;
+        }
+
+        function closeTextBlock() {
+          activeText = null;
+        }
+
+        function ensureTraceGroup() {
+          if (activeTrace) return activeTrace;
+          activeTrace = document.createElement('div');
+          activeTrace.className = 'tool-trace';
+          activeTrace.setAttribute('aria-live', 'polite');
+          timeline.appendChild(activeTrace);
+          return activeTrace;
+        }
+
+        function closeTraceGroup() {
+          activeTrace = null;
+        }
+
+        createThinkingBlock();
         requestAnimationFrame(function () {
           if (!responseSettled) logo.classList.add('is-generating');
         });
         chatWrap.scrollTop = chatWrap.scrollHeight;
 
-        var thinkingPhase = div.querySelector('.thinking-phase');
-        var thinkingElapsed = div.querySelector('.thinking-elapsed');
         var thinkingStartedAt = Date.now();
         var thinkingTimer = setInterval(function () {
           if (requestGeneration !== viewGeneration) {
             clearInterval(thinkingTimer);
             return;
           }
-          thinkingElapsed.textContent = formatElapsed((Date.now() - thinkingStartedAt) / 1000);
+          if (!activeThinking) return;
+          var elapsedEl = activeThinking.querySelector('.thinking-elapsed');
+          if (elapsedEl) elapsedEl.textContent = formatElapsed((Date.now() - thinkingStartedAt) / 1000);
         }, 1000);
         function stopThinking() {
           clearInterval(thinkingTimer);
         }
         function setThinkingPhase(label) {
-          thinkingPhase.textContent = label + '...';
+          if (!activeThinking) return;
+          var phaseEl = activeThinking.querySelector('.thinking-phase');
+          if (phaseEl) phaseEl.textContent = label + '...';
+        }
+
+        // The server injected the user's steer into the next round. Keep the
+        // assistant's earlier output above the user row and continue in a new
+        // row below it, so the transcript stays chronological.
+        function splitAssistantAt(steerRow) {
+          if (!steerRow || !steerRow.parentNode) return;
+          if (!(row.compareDocumentPosition(steerRow) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+          removeThinkingBlock();
+          closeTextBlock();
+          closeTraceGroup();
+          logo.classList.remove('is-generating');
+          var oldRow = row;
+          if (!timeline.childNodes.length && oldRow.parentNode) {
+            oldRow.parentNode.removeChild(oldRow);
+          }
+          var nextRow = document.createElement('div');
+          nextRow.className = 'bot-row is-continuation';
+          nextRow.setAttribute('data-source', sourceMessage);
+          nextRow.setAttribute('data-turn-id', turnRowId);
+          var nextLogo = document.createElement('span');
+          nextLogo.className = 'bot-logo';
+          nextLogo.setAttribute('aria-hidden', 'true');
+          nextLogo.innerHTML = BOT_LOGO_SVG;
+          var nextContent = document.createElement('div');
+          nextContent.className = 'bot-content';
+          var nextTimeline = document.createElement('div');
+          nextTimeline.className = 'bot-timeline';
+          nextContent.appendChild(nextTimeline);
+          nextRow.appendChild(nextLogo);
+          nextRow.appendChild(nextContent);
+          steerRow.insertAdjacentElement('afterend', nextRow);
+          row = nextRow;
+          logo = nextLogo;
+          content = nextContent;
+          timeline = nextTimeline;
+          // The per-turn activity menu follows the last row of the answer.
+          opsActive.forEach(function (op) {
+            if (op.id === answerOpId) op.row = nextRow;
+          });
+          nextLogo.classList.add('is-generating');
+          createThinkingBlock();
+          chatWrap.scrollTop = chatWrap.scrollHeight;
         }
 
         var toolSteps = {};
@@ -6874,6 +7095,14 @@
         var assistantMessageId = null;
         var generationTimes = [];
         var responseSettled = false;
+        var steerSplitHandler = function (steerRow) {
+          if (requestGeneration !== viewGeneration) return;
+          splitAssistantAt(steerRow);
+        };
+        activeAssistantSplit = steerSplitHandler;
+        function releaseSteerSplitHandler() {
+          if (activeAssistantSplit === steerSplitHandler) activeAssistantSplit = null;
+        }
 
         // The answer itself is the first operation of the turn: it lands in
         // the menu with its own spinner and counts towards the chat. A title
@@ -6893,7 +7122,16 @@
         function completeResponse() {
           if (responseSettled) return;
           responseSettled = true;
+          releaseSteerSplitHandler();
+          stopThinking();
+          removeThinkingBlock();
           logo.classList.remove('is-generating');
+          // A steer split that never received output must not leave a bare
+          // logo row behind the user's message.
+          if (row.parentNode && !content.querySelector('.msg-meta')
+            && !timeline.querySelector('.tool-step') && !timeline.textContent.trim()) {
+            row.parentNode.removeChild(row);
+          }
           onBotDone();
         }
 
@@ -6902,36 +7140,70 @@
             cancelAnimationFrame(streamRenderFrame);
             streamRenderFrame = null;
           }
-          div.innerHTML = renderMarkdown(text);
+          var finalBlock = ensureTextBlock();
+          // If the user steered while the final answer was still streaming,
+          // the answer is already split across the user message. Distribute
+          // the parsed text across those blocks instead of replacing the
+          // continuation with the whole answer (which would duplicate the
+          // part that stayed above the steer).
+          var finalBlocks = textBlocks.filter(function (block) { return block.round === currentRound; });
+          if (finalBlocks.length > 1 && finalBlocks[finalBlocks.length - 1] === finalBlock) {
+            var prefixLength = 0;
+            for (var i = 0; i < finalBlocks.length - 1; i++) prefixLength += finalBlocks[i].text.length;
+            if (prefixLength <= text.length) {
+              var offset = 0;
+              finalBlocks.forEach(function (block, index) {
+                var end = index === finalBlocks.length - 1 ? text.length : offset + block.text.length;
+                block.text = text.slice(offset, end);
+                block.el.innerHTML = renderMarkdown(block.text);
+                offset = end;
+              });
+              streamedAnswer = finalBlocks[finalBlocks.length - 1].text;
+              return;
+            }
+          }
+          finalBlock.text = text;
+          streamedAnswer = text;
+          finalBlock.el.innerHTML = renderMarkdown(text);
         }
 
         // A fast stream can emit dozens of tokens a second. Re-parsing the
         // whole markdown document for each one wastes frames; at most one
         // render per animation frame is enough for the eye.
-        var streamRenderFrame = null;
         function scheduleStreamRender() {
           if (streamRenderFrame !== null) return;
           streamRenderFrame = requestAnimationFrame(function () {
             streamRenderFrame = null;
-            if (requestGeneration !== viewGeneration) return;
-            div.innerHTML = renderMarkdown(streamedAnswer);
+            if (requestGeneration !== viewGeneration || !activeText) return;
+            activeText.el.innerHTML = renderMarkdown(activeText.text);
             if (followOutput) scrollPageBottom(false);
           });
         }
 
         function addSimplifiedLabel(seconds, actions) {
-          trace.hidden = false;
           generationTimes.push(seconds);
           var label = document.createElement('div');
           label.className = 'thinking-indicator generation-time-label';
           actions = Number(actions) || 0;
           label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' + actions + ' ' + translate(actions === 1 ? 'chat.action' : 'chat.actions');
-          trace.appendChild(label);
+          // The round's label belongs above the prose it timed, which is
+          // already on screen when this event arrives. Tools from the same
+          // round still go below that prose.
+          if (activeText && activeText.el.parentNode === timeline) {
+            var group = document.createElement('div');
+            group.className = 'tool-trace';
+            group.setAttribute('aria-live', 'polite');
+            timeline.insertBefore(group, activeText.el);
+            group.appendChild(label);
+            activeTrace = null;
+            return;
+          }
+          ensureTraceGroup().appendChild(label);
         }
 
         function ensureSimplifiedLabels(times) {
           (times || []).forEach(function (seconds, index) {
-            if (trace.querySelectorAll('.generation-time-label').length <= index) {
+            if (generationTimes.length <= index) {
               addSimplifiedLabel(seconds);
             }
           });
@@ -6977,6 +7249,15 @@
             return;
           }
           if (event.type === 'thinking') {
+            currentRound = Number(event.phase) > 0 ? Number(event.phase) : currentRound + 1;
+            closeTextBlock();
+            // A steer is injected just before this round's thinking event.
+            // Move the rest of the answer below the user's message now.
+            if (pendingSteerSplitRow) {
+              splitAssistantAt(pendingSteerSplitRow);
+              pendingSteerSplitRow = null;
+            }
+            if (!activeThinking && !activeText) createThinkingBlock();
             setThinkingPhase(event.label || 'Existing');
             return;
           }
@@ -6991,19 +7272,30 @@
           if (event.type === 'steer') {
             // The server has just pushed this message into the prompt of the
             // next model round: it is no longer merely queued.
-            markSteerDelivered(event);
+            var deliveredRow = markSteerDelivered(event);
+            if (deliveredRow) pendingSteerSplitRow = deliveredRow;
+            return;
+          }
+          if (event.type === 'steer_ready') {
+            // The whole steer batch is in the prompt. Split once, below the
+            // last injected message, so the rest of the answer stays after it.
+            if (pendingSteerSplitRow) {
+              splitAssistantAt(pendingSteerSplitRow);
+              pendingSteerSplitRow = null;
+            }
             return;
           }
           if (event.type === 'tool_start') {
+            closeTextBlock();
+            removeThinkingBlock();
             setComposerToolLock(true);
             if (event.name === 'ask_question' && chatInputArea) chatInputArea.classList.add('is-asking');
-            trace.hidden = false;
             setThinkingPhase(TOOL_LABELS[event.name] || event.name);
             var key = String(event.round || 1) + ':' + String(event.index || 0);
             var call = { name: event.name, args: event.args || {} };
             var step = createToolStep(call, true);
             toolSteps[key] = step;
-            trace.appendChild(step);
+            ensureTraceGroup().appendChild(step);
             if (followOutput) scrollPageBottom(false);
             return;
           }
@@ -7011,9 +7303,9 @@
             var doneKey = String(event.round || 1) + ':' + String(event.index || 0);
             var doneStep = toolSteps[doneKey];
             if (!doneStep) {
-              trace.hidden = false;
               doneStep = createToolStep(event, false);
-              trace.appendChild(doneStep);
+              toolSteps[doneKey] = doneStep;
+              ensureTraceGroup().appendChild(doneStep);
             } else {
               finishToolStep(doneStep, event);
             }
@@ -7028,19 +7320,19 @@
             replyReceived = true;
             // The server streams the new piece as `delta`. Older payloads used
             // `token` for that piece, or `content` for the answer so far.
-            // Reading only `token` left the bubble empty until the reply event
-            // while the meter (which did read `delta`) ran ahead of it.
+            var textBlock = ensureTextBlock();
             if (event.content) {
+              textBlock.text = event.content;
               streamedAnswer = event.content;
               setLiveContextOutputText(event.content);
             } else {
               var piece = event.delta != null ? event.delta : event.token;
               if (piece) {
+                textBlock.text += String(piece);
                 streamedAnswer += String(piece);
                 addLiveContextOutput(piece);
               }
             }
-            stopThinking();
             scheduleStreamRender();
             return;
           }
@@ -7051,6 +7343,7 @@
           if (event.type === 'reply') {
             replyReceived = true;
             stopThinking();
+            removeThinkingBlock();
             noteMessageTime(new Date(), 'assistant');
             logo.classList.remove('is-generating');
             if (event.activity) {
@@ -7062,9 +7355,9 @@
               clearLiveContext(requestGeneration);
             }
             ensureSimplifiedLabels(event.generationTimes);
-            if (event.assistantMessageId) {
-              assistantMessageId = event.assistantMessageId;
-              row.setAttribute('data-assistant-message-id', event.assistantMessageId);
+            assistantMessageId = event.assistantMessageId || null;
+            if (assistantMessageId) {
+              row.setAttribute('data-assistant-message-id', assistantMessageId);
             }
             if (event.conversationId && event.conversationId !== currentConversationId) {
               currentConversationId = event.conversationId;
@@ -7077,12 +7370,25 @@
               setLastConversationCookie(currentConversationId);
               updateUrlForConversation(currentConversationId, true);
             }
-            if (event.toolCalls && event.toolCalls.length && !trace.childNodes.length) {
-              trace.hidden = false;
-              event.toolCalls.forEach(function (call) { trace.appendChild(createToolStep(call, false)); });
+            if (event.toolCalls && event.toolCalls.length && !Object.keys(toolSteps).length) {
+              // The stream dropped the tool events (reconnect): rebuild the
+              // trace before the answer instead of after it.
+              var fallbackTrace = document.createElement('div');
+              fallbackTrace.className = 'tool-trace';
+              fallbackTrace.setAttribute('aria-live', 'polite');
+              if (activeText && activeText.el.parentNode === timeline) {
+                timeline.insertBefore(fallbackTrace, activeText.el);
+              } else {
+                timeline.appendChild(fallbackTrace);
+              }
+              activeTrace = fallbackTrace;
+              event.toolCalls.forEach(function (toolCall, index) {
+                var fallbackStep = createToolStep(toolCall, false);
+                toolSteps['fallback:' + index] = fallbackStep;
+                fallbackTrace.appendChild(fallbackStep);
+              });
             }
             var answer = event.reply || streamedAnswer || "I don't have a response for that.";
-            assistantMessageId = event.assistantMessageId || null;
             // Follow-up chips arrived inside the answer; the server stripped
             // its >> line and sent the candidates alongside the clean reply.
             setSuggestions(event.suggestions || []);
@@ -7096,6 +7402,7 @@
           if (event.type === 'question') {
             replyReceived = true;
             stopThinking();
+            removeThinkingBlock();
             noteMessageTime(new Date(), 'assistant');
             if (event.activity) {
               answerActivityRecord = event.activity;
@@ -7110,14 +7417,29 @@
             if (event.conversationId && event.conversationId !== currentConversationId) {
               adoptConversation(event.conversationId);
             }
-            if (event.toolCalls && event.toolCalls.length && !trace.childNodes.length) {
-              trace.hidden = false;
-              event.toolCalls.forEach(function (call) { trace.appendChild(createToolStep(call, false)); });
+            if (event.toolCalls && event.toolCalls.length && !Object.keys(toolSteps).length) {
+              var questionTrace = document.createElement('div');
+              questionTrace.className = 'tool-trace';
+              questionTrace.setAttribute('aria-live', 'polite');
+              if (activeText && activeText.el.parentNode === timeline) {
+                timeline.insertBefore(questionTrace, activeText.el);
+              } else {
+                timeline.appendChild(questionTrace);
+              }
+              activeTrace = questionTrace;
+              event.toolCalls.forEach(function (toolCall, index) {
+                var questionStep = createToolStep(toolCall, false);
+                toolSteps['question:' + index] = questionStep;
+                questionTrace.appendChild(questionStep);
+              });
             }
             var qSummary = event.questions.length > 1
               ? 'I have a few questions before continuing — see below.'
               : 'I have a question before continuing — see below.';
-            typewriteText(div, qSummary, function () {
+            var questionBlock = ensureTextBlock();
+            questionBlock.text = qSummary;
+            streamedAnswer = qSummary;
+            typewriteText(questionBlock.el, qSummary, function () {
               content.appendChild(makeMeta(qSummary, formatTime(new Date()), false, row));
               refreshRetry();
               typewriterDone = true;
@@ -7214,6 +7536,7 @@
           })
           .catch(function (error) {
             stopThinking();
+            removeThinkingBlock();
             logo.classList.remove('is-generating');
             if (error && error.activity) {
               answerActivityRecord = error.activity;
@@ -7236,7 +7559,10 @@
               row.setAttribute('data-assistant-message-id', error.assistantMessageId);
             }
             var message = requestFailedMessage(error);
-            typewriteText(div, message, function () {
+            var errorBlock = ensureTextBlock();
+            errorBlock.text = message;
+            streamedAnswer = message;
+            typewriteText(errorBlock.el, message, function () {
               content.appendChild(makeMeta(message, formatTime(new Date()), false, row));
               refreshRetry();
               completeResponse();
@@ -7332,6 +7658,10 @@
           var sentAtNow = new Date();
           noteMessageTime(sentAtNow, 'user');
           var steerRow = addBubble(value, 'user', sentAtNow);
+          steerRow.setAttribute('data-inline-steer', 'true');
+          // Cut the live assistant timeline now, so everything the model
+          // writes after this point appears below the user's message.
+          if (activeAssistantSplit) activeAssistantSplit(steerRow);
           var marker = { row: steerRow, content: value, messageId: null, delivered: false, settled: false };
           steerMarkers.push(marker);
           setSteerStatus(steerRow, 'sending');
@@ -7360,6 +7690,7 @@
         var staleStatus = row.querySelector('.msg-steer-status');
         if (staleStatus) staleStatus.remove();
         row.removeAttribute('data-steer-state');
+        row.removeAttribute('data-inline-steer');
         refreshEdit();
         input.value = '';
         autosizeInput();

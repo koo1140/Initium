@@ -374,7 +374,20 @@ async function sendMessage(req, res, next) {
     }
   }
 
+  // A steer sent during the final answer is already saved for the next turn
+  // but was never in this prompt. Keep its place in the timeline so a reload
+  // can still show the user's message before the rest of the answer.
+  function recordQueuedSteers() {
+    if (!activeConversationId) return 0;
+    const pending = activeTurns.drainMessages(req.user.id, activeConversationId);
+    for (const msg of pending) {
+      trace.push({ type: 'steer', messageId: msg.id, content: msg.content, queued: true });
+    }
+    return pending.length;
+  }
+
   async function finishTurn(rawReplyText, toolCalls) {
+    recordQueuedSteers();
     // Highlight and follow-up metadata arrive inside the same answer, so the
     // stored text and the client both get the clean version. The model may
     // mark a few ==highlight== passages and one trailing >> suggestions
@@ -420,6 +433,7 @@ async function sendMessage(req, res, next) {
   }
 
   async function finishWithQuestion(questionCall, toolCalls) {
+    recordQueuedSteers();
     const questions = questionCall.result.questions;
     const summary = questions.map((q) => '- ' + q.question).join('\n');
     const replyText = 'I need a bit more information before I continue:\n' + summary;
@@ -560,6 +574,12 @@ async function sendMessage(req, res, next) {
         trace.push({ type: 'steer', messageId: msg.id, content: msg.content });
         sendEvent({ type: 'steer', messageId: msg.id, content: msg.content, conversationId: activeConversationId });
       }
+      // One marker after the batch: the browser can now cut the assistant's
+      // timeline once, below the last injected message, instead of guessing
+      // where the batch ends from the next round boundary.
+      if (pending.length) {
+        sendEvent({ type: 'steer_ready', count: pending.length, conversationId: activeConversationId });
+      }
       return pending.length;
     };
 
@@ -581,8 +601,15 @@ async function sendMessage(req, res, next) {
       const actions = toolCalls.length - reportedActionCount + pendingActions;
       lastSimplifiedAt = now;
       reportedActionCount = toolCalls.length + pendingActions;
+      // Prose the model wrote alongside a tool call is part of the turn and
+      // must stay in order with the tools. The browser streams it live; this
+      // trace entry is what lets a reloaded chat put it back between the
+      // calls instead of dropping it or moving it to the bottom.
       generationTimes.push(seconds);
       trace.push({ type: 'simplified', seconds, actions });
+      if (reply.content && reply.tool_calls && reply.tool_calls.length) {
+        trace.push({ type: 'text', content: reply.content, round: round + 1 });
+      }
       sendEvent({ type: 'simplified', seconds, actions, conversationId: activeConversationId });
 
       if (!reply.tool_calls || reply.tool_calls.length === 0) {
@@ -657,6 +684,7 @@ async function sendMessage(req, res, next) {
     // Pull in any messages the user sent while the tool rounds were running
     // so the final answer can account for them too.
     injectSteeredMessages();
+    sendEvent({ type: 'thinking', phase: MAX_TOOL_ROUNDS + 1, label: 'Existing', conversationId: activeConversationId });
     const finalMessages = [...modelMessages, {
       role: 'system',
       content: 'You have reached the tool call limit for this turn. Answer the user now in plain text from the tool results above. Do not call any tools.',

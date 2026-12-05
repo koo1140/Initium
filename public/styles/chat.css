@@ -2261,6 +2261,29 @@
     align-items: stretch;
   }
 
+  /* One assistant turn can contain several prose blocks with tool steps
+     between them. The timeline keeps those in the order they happened, and
+     keeps its spacing independent from the gaps between messages. */
+  .bot-timeline {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .bot-timeline > .tool-trace {
+    margin: 0;
+  }
+
+  .bot-timeline > .chat-bubble.bot {
+    padding: 0;
+  }
+
+  .bot-timeline:empty {
+    display: none;
+  }
+
   .bot-content > .msg-meta,
   .bot-content > .chat-mark {
     align-self: flex-start;
