@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { createChatCompletion } = require('../services/model');
 const modelSettings = require('../services/modelSettings');
 const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
-const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled, resolveToolName, parseToolArguments, normalizeToolArgs } = require('../services/tools');
+const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled, isWebToolEnabled, resolveToolName, parseToolArguments, normalizeToolArgs } = require('../services/tools');
 const { isFileToolEnabled } = require('../services/fileTool');
 const { readIdentity, combinePrompts } = require('../services/identity');
 const activeTurns = require('../services/activeTurns');
@@ -17,11 +17,14 @@ const db = require('../db/client');
 // assistant is can change without touching this code.
 function buildCoreSystemPrompt() {
   return 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
-  'When you need information only the user can provide before you can proceed (missing details, a choice between options, clarification), call the ask_question tool instead of listing questions as plain text. ' +
+  'Use the ask_question tool whenever you have questions or a decision to make that belongs to the user — missing details, a choice between options, clarification, or a preference only they can settle. Ask through the tool instead of listing questions as plain text. ' +
   'If you have more than one thing to ask, put every question in a single ask_question call as separate entries in the questions array — never ask one, wait, then call the tool again for the next one. ' +
   'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables. ' +
   (isFileToolEnabled()
-    ? 'You have direct access to the project workspace through the list_files, read_file, write_file, and edit_file tools. When the user asks you to create, change, fix, refactor, or delete code or files, actually make the change with those tools instead of only describing it or saying you cannot edit files. Do not ask for permission before making a change the user already asked for: make it, verify it, and report what changed. Read an existing file before editing it, use edit_file for targeted changes and write_file for new files or full rewrites, and create a file with write_file when it does not exist. Verify the result with tests or a command when possible. '
+    ? 'You have direct access to the project workspace through the list_files, read_file, grep, write_file, and edit_file tools. When the user asks you to create, change, fix, refactor, or delete code or files, actually make the change with those tools instead of only describing it or saying you cannot edit files. Do not ask for permission before making a change the user already asked for: make it, verify it, and report what changed. Read an existing file before editing it, use grep to find where something lives instead of reading whole files, use edit_file for targeted changes (by find text, or by start_line/end_line for a region you do not want to copy back), and write_file for new files or full rewrites. Verify the result with tests or a command when possible. '
+    : '') +
+  (isWebToolEnabled()
+    ? 'You can fetch pages and API responses from the web with the fetch_url tool when the answer depends on something outside this workspace (documentation, an RFC, an error message). Prefer a source you can name over guessing, and say which URL you used. Private and loopback addresses cannot be fetched. '
     : '') +
   (isShellToolEnabled()
     ? 'You can run commands in the project workspace with the run_command tool when the user asks you to inspect, test, build, or change the project. Use it instead of guessing about files or command output. Commands are non-interactive, so never start a long-running server or a command that waits for input. '

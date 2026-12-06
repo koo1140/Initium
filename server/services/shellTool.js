@@ -13,13 +13,15 @@ const MAX_TIMEOUT_MS = 120000;
 const MAX_COMMAND_LENGTH = 4000;
 // Cap each stream separately so one flood of output cannot push the other
 // (usually the useful error text) out of the tool result. The default is high
-// enough for real command output; operators can lower or raise it with
-// INITIUM_SHELL_MAX_OUTPUT_CHARS.
-const DEFAULT_MAX_STREAM_CHARS = 100000;
-const MAX_STREAM_CHARS = (() => {
+// enough for real command output; operators can change it with
+// INITIUM_SHELL_MAX_OUTPUT_CHARS, and a single call can raise or lower it with
+// max_output_chars. The ceiling only stops one call pulling unbounded text
+// into the model context.
+const DEFAULT_MAX_STREAM_CHARS = (() => {
   const configured = Math.floor(Number(process.env.INITIUM_SHELL_MAX_OUTPUT_CHARS));
-  return Number.isFinite(configured) && configured >= 1000 ? configured : DEFAULT_MAX_STREAM_CHARS;
+  return Number.isFinite(configured) && configured >= 1000 ? configured : 100000;
 })();
+const MAX_STREAM_CHARS_CEILING = 2000000;
 const IS_WINDOWS = process.platform === 'win32';
 const WINDOWS_SHELL_HINT = 'This server runs Windows cmd.exe. Linux commands such as ls, pwd, grep, head, cat and 2>/dev/null do not exist here. Use dir, cd, type, findstr, where, or powershell -NoProfile -Command "...".';
 const WINDOWS_MISSING_COMMAND = /is not recognized as an internal or external command|cannot find the path specified/i;
@@ -45,11 +47,24 @@ const SHELL_TOOL_DEFINITION = {
           type: 'integer',
           description: `Optional timeout in milliseconds (default ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}).`,
         },
+        max_output_chars: {
+          type: 'integer',
+          description: `Optional cap on how many characters of each stream (stdout and stderr are capped separately) this call returns. Defaults to ${DEFAULT_MAX_STREAM_CHARS}; raise it (max ${MAX_STREAM_CHARS_CEILING}) when a command's real output is being cut off.`,
+        },
       },
       required: ['command'],
     },
   },
 };
+
+function resolveStreamLimit(value) {
+  const requested = Math.floor(Number(value));
+  const limit = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_MAX_STREAM_CHARS;
+  if (limit > MAX_STREAM_CHARS_CEILING) {
+    throw new Error(`max_output_chars is too large (${limit}; the ceiling is ${MAX_STREAM_CHARS_CEILING}). Redirect the output to a file and read it with read_file instead.`);
+  }
+  return limit;
+}
 
 function isShellToolEnabled() {
   const raw = String(process.env.INITIUM_SHELL_ENABLED || '').trim().toLowerCase();
@@ -144,6 +159,13 @@ function runShellCommand(args = {}) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) timeoutMs = DEFAULT_TIMEOUT_MS;
     timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, Math.round(timeoutMs)));
 
+    let maxStreamChars;
+    try {
+      maxStreamChars = resolveStreamLimit(args.max_output_chars);
+    } catch (error) {
+      return resolve({ command, error: error.message });
+    }
+
     let cwd;
     try {
       cwd = resolveWorkingDirectory(args.cwd);
@@ -188,8 +210,12 @@ function runShellCommand(args = {}) {
         stderr: stderr.trimEnd(),
         timedOut,
         truncated,
+        maxOutputChars: maxStreamChars,
         durationMs: Date.now() - startedAt,
       };
+      if (truncated) {
+        result.note = `Output was cut at ${maxStreamChars} characters per stream. Call again with a larger max_output_chars (max ${MAX_STREAM_CHARS_CEILING}), or redirect the output to a file and read it with read_file.`;
+      }
       if (timedOut) result.error = `Command timed out after ${formatTimeout(timeoutMs)} seconds.`;
       if (spawnError) result.error = spawnError;
       if (IS_WINDOWS && result.exitCode !== 0 && WINDOWS_MISSING_COMMAND.test(stderr)) {
@@ -200,12 +226,12 @@ function runShellCommand(args = {}) {
 
     function capture(stream, chunk) {
       const current = stream === 'stdout' ? stdout : stderr;
-      if (current.length >= MAX_STREAM_CHARS) {
+      if (current.length >= maxStreamChars) {
         truncated = true;
         return;
       }
       const text = chunk.toString('utf8');
-      const room = MAX_STREAM_CHARS - current.length;
+      const room = maxStreamChars - current.length;
       const next = current + text.slice(0, room);
       if (text.length > room) truncated = true;
       if (stream === 'stdout') stdout = next;
@@ -228,7 +254,9 @@ function runShellCommand(args = {}) {
 }
 
 module.exports = {
+  DEFAULT_MAX_STREAM_CHARS,
   DEFAULT_TIMEOUT_MS,
+  MAX_STREAM_CHARS_CEILING,
   MAX_TIMEOUT_MS,
   PROJECT_ROOT,
   SHELL_TOOL_DEFINITION,

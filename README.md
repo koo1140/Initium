@@ -8,13 +8,17 @@ Each chat keeps an activity log of the assistant's decisions: the answer (includ
 
 The assistant also has a terminal tool (`run_command`) that can run shell commands in the project workspace, with a timeout and capped output. It is enabled outside production by default and stays off in production unless `INITIUM_SHELL_ENABLED=true` is set. This is real command execution as the server user, available to anyone who can chat with the server — only enable it on a host you control. Output is capped at 100,000 characters per stream by default; set `INITIUM_SHELL_MAX_OUTPUT_CHARS` to change that.
 
-File tools (`list_files`, `read_file`, `write_file`, `edit_file`) let the assistant read and change project files directly, scoped to the workspace. They are enabled outside production by default and stay off in production unless `INITIUM_FILE_TOOLS_ENABLED=true` is set.
+`run_command` also takes `max_output_chars` per call, so a noisy command can return more (or less) than the server default without changing it.
+
+File tools (`list_files`, `read_file`, `grep`, `write_file`, `edit_file`) let the assistant read and change project files directly, scoped to the workspace. They are enabled outside production by default and stay off in production unless `INITIUM_FILE_TOOLS_ENABLED=true` is set. Two of them are built for large files: `read_file` can centre a window on a line with `around` and `context`, and `edit_file` can rewrite `start_line`..`end_line` without the caller copying the old text back. `grep` searches file contents with a regular expression and returns line numbers, so the assistant can find the place to edit without reading whole files.
+
+The web tool (`fetch_url`) lets the assistant fetch a page or API response when the answer depends on something outside the workspace. It is enabled outside production by default and off in production unless `INITIUM_WEB_TOOL_ENABLED=true` is set. It refuses loopback, private, link-local and cloud-metadata addresses (including on redirects), reads only text-like responses, and caps the body at 200,000 bytes by default (`max_bytes`, ceiling 5 MB).
 
 A reply keeps generating on the server if the browser tab is closed or another chat is opened. When the chat is reopened, the transcript reloads with the finished reply; if the turn is still running, the chat subscribes to the turn's live event stream, replays the work already done (rounds, tool steps and streamed prose), and then follows the rest of the turn as it happens. There is no generic "still working" placeholder to sit through.
 
 ## Identity
 
-`INITIUM.md` in the project root is the assistant's identity file. It is read at the start of every turn and added to the system prompt behind the built-in rules (tools, reply markup), so the assistant wakes up knowing who it is, how it speaks and where it lives. Editing the file takes effect on the next message — no restart, no code change. A missing or empty file is fine: the built-in prompt then stands alone.
+`INITIUM.md` in the project root is the assistant's identity file. It is read at the start of every turn and added to the system prompt behind the built-in rules (tools, reply markup), so the assistant wakes up knowing who it is, how it speaks and where it lives. Editing the file takes effect on the next message — no restart, no code change. An empty file leaves the built-in prompt standing alone. If the file is missing and the file tools are enabled, the assistant is told to create it before doing anything else.
 
 Point `INITIUM_IDENTITY_FILE` at another file (relative paths resolve against the project root) to use a different identity, and set `INITIUM_IDENTITY_ENABLED=false` to ignore it entirely.
 

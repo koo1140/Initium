@@ -76,12 +76,14 @@ test('a missing file is not an error and asks the model to create one', async ()
   }
 });
 
-test('an existing file is read first, before any other file', async () => {
+test('the file is injected every turn, so the model is not told to re-read it', async () => {
   await withIdentityFile('# Initium\n\nYou speak plainly.', async (file) => {
     const identity = await readIdentity();
     const prompt = combinePrompts(CORE, identity);
-    assert.match(prompt, /before you read or edit any other file/i);
-    assert.match(prompt, /read_file/);
+    // The server already pasted the text in; a second copy costs a tool call
+    // and can disagree with this one mid-turn.
+    assert.doesNotMatch(prompt, /call read_file/i);
+    assert.doesNotMatch(prompt, /before you read or edit any other file/i);
     assert.ok(prompt.includes(path.basename(file)));
   });
 });
@@ -93,7 +95,7 @@ test('the identity is layered after the core prompt inside a tagged block', asyn
     const prompt = combinePrompts(CORE, identity);
     assert.ok(prompt.startsWith(CORE));
     assert.match(prompt, /<identity>[\s\S]*You speak plainly\.[\s\S]*<\/identity>/);
-    assert.match(prompt, /the user's explicit request for this turn/i);
+    assert.match(prompt, /unless this turn's request says otherwise/i);
   });
 });
 

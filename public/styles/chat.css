@@ -2794,14 +2794,14 @@
 
   .tool-step.is-done .tool-dot::after {
     content: "✓";
-    color: var(--accent);
+    color: var(--chat-success);
     font-size: 12px;
     font-weight: 600;
     line-height: 1;
   }
 
   /* A finished call that returned an error is still finished, but it must
-     not wear the success check. The dot becomes a warning mark and the
+     not wear the success check. The dot becomes a cross and the
      summary label follows the danger colour. */
   .tool-step.is-failed .tool-dot {
     display: inline-flex;
@@ -2814,7 +2814,7 @@
   }
 
   .tool-step.is-failed .tool-dot::after {
-    content: "!";
+    content: "✕";
     color: var(--chat-danger);
     font-size: 12px;
     font-weight: 700;

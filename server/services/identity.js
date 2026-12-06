@@ -95,40 +95,29 @@ async function readIdentity() {
   return value;
 }
 
-// Every turn starts with the file on disk, not with a remembered copy: the
-// model is told to go and read it itself before it reads or edits anything
-// else. The copy below is the safety net for a turn that skips that step, and
-// the same instruction is what makes a rewritten INITIUM.md take effect on the
-// next message instead of drifting for the rest of the conversation.
-function identityReadFirstRule(file) {
-  return `Every turn starts with your identity file: before you read or edit any other file, before you answer, call read_file with path "${file}" and follow what it says now. Work from that file, not from this copy and not from how you behaved in earlier turns — the operator may have rewritten it since.`;
-}
-
 // A missing file is not the assistant's problem to ignore: nobody has written
 // an identity yet, so the first job of the turn is to create one.
 function identityAuthoringRule(file) {
-  return `Your identity file (${file}) does not exist yet. Before you do the user's work, create it with write_file at path "${file}": who you are, how you speak, how you work here. Ask the user what belongs in it if that is unclear, then create the file and start following it in the same turn. A missing identity file never means "no identity": it means write one.`;
+  return `Your identity file (${file}) does not exist yet. Create it with write_file before doing the user's work: who you are, how you speak, how you work here. Ask the user what belongs in it if that is unclear, then create it and follow it in the same turn. A missing file never means "no identity": it means write one.`;
 }
 
-// The identity is coherent with the built-in prompt rather than a replacement
-// for it: the app still needs its tool and reply-format instructions. The one
-// precedence rule stated to the model is that the user's explicit request for
-// this turn wins, so an old note cannot override a direct instruction.
+// The identity is layered on top of the built-in prompt, not instead of it:
+// the app still needs its tool and reply-format instructions. The one
+// precedence rule stated to the model is that this turn's request wins, so an
+// old note cannot override a direct instruction.
 function identitySection(identity) {
   if (!identity) return '';
   const file = identity.file || DEFAULT_IDENTITY_FILE;
-  const readFirst = isFileToolEnabled() ? `\n\n${identityReadFirstRule(file)}` : '';
 
   if (!identity.text) {
     if (identity.enabled === false) return '';
-    const authoring = isFileToolEnabled()
+    return isFileToolEnabled()
       ? identityAuthoringRule(file)
-      : `Your identity file (${file}) does not exist and file tools are disabled here, so you cannot create it. Tell the user that, and run on the built-in instructions until the operator writes the file.`;
-    return authoring;
+      : `Your identity file (${file}) does not exist and file tools are disabled, so you cannot create it. Tell the user, and run on the built-in instructions until the operator writes the file.`;
   }
 
-  return `Your identity file (${file}) follows. It describes who you are, how you speak and how you work here. Live by it, and keep it in mind unless the user's explicit request for this turn says otherwise.\n\n`
-    + `<identity>\n${identity.text}\n</identity>${readFirst}`;
+  return `Your identity file (${file}) follows: who you are, how you speak, how you work here. Live by it unless this turn's request says otherwise.\n\n`
+    + `<identity>\n${identity.text}\n</identity>`;
 }
 
 function combinePrompts(corePrompt, identity) {

@@ -6975,7 +6975,12 @@
         function finishAll() {
           var summary = normalizedQuestions.map(function (question, index) {
             var answer = answers[index];
-            var chosen = answer.choices.join(', ') || answer.custom || (question.required ? translate('question.unanswered') : translate('question.skipped'));
+            // A picked option and a typed note are two halves of one
+            // answer, not alternatives: send both when both were given.
+            var picked = answer.choices.join(', ');
+            var chosen = picked && answer.custom
+              ? picked + ' — ' + answer.custom
+              : (picked || answer.custom || (question.required ? translate('question.unanswered') : translate('question.skipped')));
             return question.question + ': ' + chosen;
           }).join('\n');
           container.classList.remove('is-active');
@@ -7071,7 +7076,6 @@
                 else answer.choices.splice(choiceIndex, 1);
               } else {
                 answer.choices = [option.label];
-                answer.custom = '';
               }
               updateRows();
               updateNavigation();
@@ -7085,7 +7089,6 @@
           answerInput.setAttribute('aria-label', translate('question.yourAnswerTo', { question: question.question }));
           answerInput.addEventListener('input', function () {
             answer.custom = answerInput.value.trim();
-            if (answer.custom && !question.multiple) answer.choices = [];
             updateRows();
             updateNavigation();
           });

@@ -9,6 +9,11 @@ const {
   isFileToolEnabled,
   runFileTool,
 } = require('./fileTool');
+const {
+  WEB_TOOL_DEFINITION,
+  fetchUrl,
+  isWebToolEnabled,
+} = require('./webTool');
 
 const TOOL_DEFINITIONS = [
   {
@@ -79,6 +84,12 @@ if (isFileToolEnabled()) {
   TOOL_DEFINITIONS.push(...FILE_TOOL_DEFINITIONS);
 }
 
+// The web tool makes outbound requests, so it is opt-in in production like the
+// other two.
+if (isWebToolEnabled()) {
+  TOOL_DEFINITIONS.push(WEB_TOOL_DEFINITION);
+}
+
 // Tools marked terminal end the tool loop immediately instead of feeding a
 // result back to the model: the "result" is a UI element the user has to act
 // on (e.g. answering a question), which can't resolve within one request.
@@ -102,6 +113,13 @@ const TOOL_EXECUTORS = {
   read_file: async (args) => runFileTool('read_file', args),
   write_file: async (args) => runFileTool('write_file', args),
   edit_file: async (args) => runFileTool('edit_file', args),
+  grep: async (args) => runFileTool('grep', args),
+  fetch_url: async (args) => {
+    if (!isWebToolEnabled()) {
+      throw new Error('The web tool is disabled on this server.');
+    }
+    return fetchUrl(args);
+  },
   ask_question: async (args) => {
     const raw = Array.isArray(args.questions) ? args.questions : [args.questions];
     const questions = raw
@@ -135,6 +153,7 @@ function isTerminalTool(name) {
 function availableToolNames() {
   return Object.keys(TOOL_EXECUTORS).filter((name) => {
     if (name === 'run_command') return isShellToolEnabled();
+    if (name === 'fetch_url') return isWebToolEnabled();
     if (FILE_TOOL_NAMES.has(name)) return isFileToolEnabled();
     return true;
   });
@@ -233,6 +252,7 @@ module.exports = {
   runTool,
   isTerminalTool,
   isShellToolEnabled,
+  isWebToolEnabled,
   resolveToolName,
   parseToolArguments,
   normalizeToolArgs,

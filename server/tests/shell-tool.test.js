@@ -85,6 +85,30 @@ test('runShellCommand caps very large captured output', async () => {
   }
 });
 
+test('runShellCommand honours max_output_chars per call', async () => {
+  process.env.INITIUM_SHELL_ENABLED = 'true';
+  try {
+    const script = 'node -e "console.log(\'x\'.repeat(5000))"';
+
+    const wide = await runShellCommand({ command: script, timeout_ms: 10000, max_output_chars: 20000 });
+    assert.equal(wide.truncated, false);
+    assert.equal(wide.stdout.length, 5000);
+    assert.equal(wide.maxOutputChars, 20000);
+    assert.equal(wide.note, undefined);
+
+    const narrow = await runShellCommand({ command: script, timeout_ms: 10000, max_output_chars: 100 });
+    assert.equal(narrow.truncated, true);
+    assert.equal(narrow.stdout.length, 100);
+    assert.equal(narrow.maxOutputChars, 100);
+    assert.match(narrow.note, /max_output_chars/);
+
+    const refused = await runShellCommand({ command: 'echo hi', max_output_chars: 99999999 });
+    assert.match(refused.error, /ceiling/);
+  } finally {
+    delete process.env.INITIUM_SHELL_ENABLED;
+  }
+});
+
 test('runShellCommand stops a command that exceeds its timeout', async () => {
   process.env.INITIUM_SHELL_ENABLED = 'true';
   try {
