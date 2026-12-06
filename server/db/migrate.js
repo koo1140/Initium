@@ -126,6 +126,14 @@ async function migrate() {
     )
   `);
 
+  // The context window snapshot is tiny but important: the header meter reads
+  // it to show how full the model's window is. It used to live only inside
+  // `details`, which is truncated when a long tool trace exceeds its size
+  // budget - and then the meter fell back to the turn's cumulative token cost.
+  // Keeping the snapshot in its own column means a long turn can never erase
+  // the reading the meter depends on.
+  await addColumn('ALTER TABLE activity ADD COLUMN context TEXT');
+
   await db.execute('CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id, updated_at DESC)');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at)');
   await db.execute('CREATE INDEX IF NOT EXISTS idx_messages_client_request ON messages(client_request_id)');

@@ -240,6 +240,7 @@
 
   .chat-wrap {
     position: relative;
+    z-index: 1;
     flex: 1;
     min-height: 0;
     width: 100%;
@@ -1298,168 +1299,72 @@
     fill: var(--fg);
   }
 
-  /* ---------- Empty-state orbit mark ----------
-     Eight white spheres ride four inclined ellipses around a shared centre.
-     There is deliberately no ring, halo or accent: the spheres are the whole
-     mark, shaded with a highlight and a rim so they still read as solid
-     bodies on both themes instead of flat dots.
+  /* ---------- Empty-state cosmos ----------
+     The whole chat pane is the scene: a comet crosses a cubic arc once,
+     seeding dust, motes, clouds and stars as it passes, and the field then
+     keeps breathing. The script paints the moving field; the pane gradient
+     lives here and flips with the theme, so the canvas never invents a
+     surface.
 
-     Each sphere is a billboard on its own offset-path ellipse - an offset
-     path keeps the sphere perfectly round, where squashing a lane would
-     flatten it into a disc. The depth wrapper shrinks and dims a sphere as
-     it crosses the far half of its lane, which is what sells the third
-     dimension. Every mover carries its own speed and phase, so the cluster
-     keeps re-forming instead of marching in lockstep.
+     There is deliberately no card, frame or mask. The scene is the pane, its
+     edges are the pane's edges, and the welcome copy rides on top of it. It
+     fades out the moment a conversation claims the view, then a new chat
+     restarts the reveal from cosmos-mark.js.
 
-     The intro drops each sphere in from its own direction and fades it up on
-     a stagger. The delays live on the dots as inline custom properties
-     because resetChatView() rebuilds this markup from innerHTML - cloning it
-     restarts every animation for free.
-
-     The scene also answers the pointer: orbit-mark.js publishes --tilt-x /
-     --tilt-y for the 3D lean and --push-x / --push-y on each sphere for the
-     repulsion. CSS owns the easing, so leaving the icon settles back without
-     any JS tweening. */
-  .chat-orbit {
-    position: relative;
-    width: 240px;
-    height: 240px;
-    flex: none;
-    margin-bottom: 30px;
-    perspective: 800px;
+     The canvas is sized by CSS and scaled by devicePixelRatio in the script.
+     prefers-reduced-motion gets one settled still frame. */
+  .chat-cosmos {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at 20% 85%, #2a1a05 0%, transparent 55%),
+      radial-gradient(ellipse at 85% 15%, #2b1d06 0%, transparent 50%),
+      radial-gradient(ellipse at 50% 50%, #140d04 0%, #060402 100%);
+    transition: opacity 0.45s ease, visibility 0s linear 0s;
     -webkit-tap-highlight-color: transparent;
   }
 
-  .chat-orbit-scene {
+  .chat-cosmos-canvas {
     position: absolute;
     inset: 0;
-    transform-style: preserve-3d;
-    transform:
-      rotateX(calc(var(--tilt-y, 0) * -16deg))
-      rotateY(calc(var(--tilt-x, 0) * 22deg));
-    transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.3, 1);
-    will-change: transform;
-  }
-
-  .chat-orbit-system,
-  .chat-orbit-plane {
-    position: absolute;
-    inset: 0;
-  }
-
-  .chat-orbit-plane {
-    transform: rotate(var(--angle));
-  }
-
-  .chat-orbit-mover {
-    position: absolute;
-    inset: 0;
-    offset-path: ellipse(var(--rx) var(--ry) at 50% 50%);
-    offset-rotate: 0deg;
-    animation: chat-orbit-travel var(--dur) linear infinite;
-    animation-delay: var(--phase);
-  }
-
-  @keyframes chat-orbit-travel {
-    from { offset-distance: 0%; }
-    to   { offset-distance: 100%; }
-  }
-
-  /* Cursor repulsion lives on its own wrapper so the push (translate) never
-     fights the depth scale or the intro's translate/scale. CSS eases the
-     move; the script only publishes the target distances. */
-  .chat-orbit-deflect {
-    position: absolute;
-    inset: 0;
-    transform: translate3d(var(--push-x, 0px), var(--push-y, 0px), 0);
-    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.3, 1);
-    will-change: transform;
-  }
-
-  /* The click burst is JS physics: each depth wrapper gets an inline
-     `translate` (separate from the depth's transform scale), so the spheres
-     carry real inertia outward, decelerate naturally and are pulled back by a
-     damped spring with a little overshoot. There are deliberately no CSS
-     keyframes here - a fixed curve has to reverse velocity at the peak, which
-     is what made the old burst feel mechanical. */
-
-  /* Depth pass, kept on its own wrapper so it multiplies with the intro's
-     translate/scale instead of fighting it for the same properties. The
-     negative animation-delay shared with the mover keeps size and position
-     in step. */
-  .chat-orbit-depth {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: var(--size);
-    height: var(--size);
-    margin-left: calc(var(--size) * -0.5);
-    margin-top: calc(var(--size) * -0.5);
-    animation: chat-orbit-depth var(--dur) linear infinite;
-    animation-delay: var(--phase);
-  }
-
-  @keyframes chat-orbit-depth {
-    0%,
-    100% { transform: scale(0.84); opacity: 0.72; }
-    25%  { transform: scale(1.14); opacity: 1; }
-    50%  { transform: scale(0.9); opacity: 0.8; }
-    75%  { transform: scale(0.76); opacity: 0.6; }
-  }
-
-  .chat-orbit-dot {
     display: block;
     width: 100%;
     height: 100%;
-    border-radius: 50%;
-    /* White body, brighter top-left, rim shading bottom-right: no tint and
-       no halo - the sphere is defined by light and shadow alone. */
-    background:
-      radial-gradient(circle at 33% 27%,
-        #fff 0 20%,
-        #f7f7f7 48%,
-        #d8d8d8 82%,
-        #b9b9b9 100%);
-    box-shadow:
-      inset -2px -3px 5px rgba(0, 0, 0, 0.12),
-      inset 2px 2px 4px rgba(255, 255, 255, 0.9),
-      0 4px 9px rgba(0, 0, 0, 0.16);
+  }
+
+  /* A loaded conversation owns the pane; leave the scene faded out behind
+     the messages instead of tearing the canvas down. */
+  .chat-main:has(.chat-wrap.has-messages) > .chat-cosmos {
     opacity: 0;
-    animation: chat-orbit-in var(--in-duration, 2.1s) cubic-bezier(0.16, 0.84, 0.28, 1) var(--in-delay, 0s) both;
+    visibility: hidden;
+    transition: opacity 0.45s ease, visibility 0s linear 0.45s;
   }
 
-  @keyframes chat-orbit-in {
-    0% {
-      opacity: 0;
-      translate: var(--from-x, -30px) var(--from-y, 22px);
-      scale: 0.3;
-    }
-    55% { opacity: 0.7; }
-    100% {
-      opacity: 1;
-      translate: 0 0;
-      scale: 1;
-    }
+  /* Both welcome lines sit above the canvas even though .chat-empty itself
+     stays static: a positioned ancestor there would capture the absolutely
+     positioned scene and shrink it to the copy block. */
+  .chat-empty > strong,
+  .chat-empty > span:not(.chat-cosmos) {
+    position: relative;
+    z-index: 1;
   }
 
-  /* Without motion the orbit still reads as a still of the system: the
-     inline offset-distance on each mover spreads the dots along their orbits
-     and the intro never hides them. Pointer response is disabled too, so the
-     mark cannot lean or shove under the cursor. */
+  /* The white theme maps the dark scene to its grayscale inverse: a pale,
+     softly shaded pane with graphite dust instead of gold light. The script
+     switches the canvas palette to match; this only owns the backdrop, and the
+     welcome copy keeps the normal dark text. */
+  html[data-theme="light"] .chat-cosmos {
+    background:
+      radial-gradient(ellipse at 20% 85%, #e3e3e3 0%, transparent 55%),
+      radial-gradient(ellipse at 85% 15%, #e0e0e0 0%, transparent 50%),
+      radial-gradient(ellipse at 50% 50%, #f2f2f2 0%, #fbfbfb 100%);
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .chat-orbit-mover,
-    .chat-orbit-depth,
-    .chat-orbit-dot {
-      animation: none;
-    }
-
-    .chat-orbit-dot {
-      opacity: 1;
-    }
-
-    .chat-orbit-scene,
-    .chat-orbit-deflect {
-      transform: none;
+    .chat-cosmos,
+    .chat-main:has(.chat-wrap.has-messages) > .chat-cosmos {
       transition: none;
     }
   }
@@ -4174,7 +4079,7 @@
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding: 10vh 20px 20px;
+    padding: 7vh 24px 24px;
     background: var(--chat-backdrop);
     opacity: 0;
     visibility: hidden;
@@ -4185,30 +4090,30 @@
   .history-nav-dialog {
     display: flex;
     flex-direction: column;
-    width: min(560px, 100%);
-    max-height: min(70vh, 640px);
-    padding: 20px;
+    width: min(820px, 100%);
+    max-height: min(80vh, 780px);
+    padding: 28px 32px 20px;
     border: 1px solid var(--outline-subtle);
-    border-radius: 20px;
+    border-radius: 24px;
     background: var(--chat-popover-surface);
     box-shadow: var(--chat-shadow-dialog);
     transform: translateY(8px) scale(0.985);
     transition: transform 0.2s cubic-bezier(.22, 1, .36, 1);
   }
   .history-nav-overlay.is-visible .history-nav-dialog { transform: translateY(0) scale(1); }
-  .history-nav-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-shrink: 0; }
-  .history-nav-kicker { color: var(--fg-muted); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
-  .history-nav-head h2 { margin-top: 2px; color: var(--fg); font-size: 1.15rem; font-weight: 600; letter-spacing: -0.015em; }
-  .history-nav-desc { margin-top: 4px; color: var(--fg-muted); font-size: 12px; line-height: 1.45; }
+  .history-nav-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-shrink: 0; }
+  .history-nav-head h2 { color: var(--fg); font-size: 1.4rem; font-weight: 600; letter-spacing: -0.015em; }
+  .history-nav-dialog .settings-modal-close { width: 38px; height: 38px; }
+  .history-nav-dialog .settings-modal-close svg { width: 15px; height: 15px; }
   .history-nav-search-wrap {
     display: flex;
     align-items: center;
-    gap: 9px;
-    height: 42px;
-    margin-top: 16px;
-    padding: 0 12px;
+    gap: 12px;
+    height: 50px;
+    margin-top: 20px;
+    padding: 0 16px;
     border: 1px solid var(--nav-border);
-    border-radius: 11px;
+    border-radius: 14px;
     background: var(--bg);
     color: var(--fg-muted);
     flex-shrink: 0;
@@ -4218,31 +4123,33 @@
   }
   .history-nav-search-wrap:focus,
   .history-nav-search-wrap:focus-within { outline: none; }
-  .history-nav-search-wrap svg { flex: none; width: 17px; height: 17px; }
-  .history-nav-search-wrap input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
+  .history-nav-search-wrap svg { flex: none; width: 20px; height: 20px; }
+  .history-nav-search-wrap input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; }
   .history-nav-search-wrap input:focus,
   .history-nav-search-wrap input:focus-visible { outline: none; }
   .history-nav-search-wrap input::placeholder { color: var(--fg-muted); }
-  .history-nav-mode-row { display: flex; align-items: center; gap: 10px; margin-top: 9px; flex-shrink: 0; }
-  .history-nav-mode-label { color: var(--fg-muted); font-size: 11px; font-weight: 650; letter-spacing: 0.02em; }
-  .history-nav-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--chat-row-surface); }
+  .history-nav-mode-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-shrink: 0; }
+  .history-nav-mode-label { color: var(--fg-muted); font-size: 12px; font-weight: 650; letter-spacing: 0.02em; }
+  .history-nav-modes { display: inline-flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--chat-row-surface); }
   .history-nav-mode {
-    min-height: 26px;
-    padding: 0 10px;
+    min-height: 32px;
+    padding: 0 16px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: transparent;
     color: var(--fg-muted);
     font: inherit;
-    font-size: 11.5px;
+    font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease;
   }
   .history-nav-mode:hover { color: var(--fg); }
-  .history-nav-mode.is-active { background: var(--bg); color: var(--fg); }
+  /* Warm yellow, deliberately short of white so the selected chip still
+     separates from the dialog surface in both themes. */
+  .history-nav-mode.is-active { background: #F2CD5C; color: #2A230D; }
   .history-nav-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .history-nav-list { display: flex; flex-direction: column; gap: 3px; margin: 12px -4px 0; padding: 0 4px; overflow-y: auto; }
+  .history-nav-list { display: flex; flex-direction: column; gap: 6px; margin: 16px -6px 0; padding: 0 6px; overflow-y: auto; }
 
   /* The result list is the search surface's only scrollbar; theme it so it
      belongs to the popup instead of the operating system. */
@@ -4283,42 +4190,75 @@
   .history-nav-list::-webkit-scrollbar-corner {
     background: transparent;
   }
+  .history-nav-row { position: relative; display: flex; width: 100%; }
   .history-nav-item {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
+    gap: 4px;
     width: 100%;
-    padding: 9px 11px;
+    padding: 14px 86px 14px 16px;
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: 13px;
     background: transparent;
     color: var(--fg);
     font: inherit;
     text-align: left;
     cursor: pointer;
   }
-  .history-nav-item:hover { background: var(--chat-surface-hover); }
+  .history-nav-item:hover,
+  .history-nav-row:hover .history-nav-item { background: var(--chat-surface-hover); }
   .history-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .history-nav-item.is-current { background: var(--chat-accent-soft); border-color: color-mix(in srgb, var(--accent) 24%, transparent); }
-  .history-nav-item-title { width: 100%; overflow: hidden; color: var(--fg); font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .history-nav-item-actions {
+    position: absolute;
+    top: 50%;
+    right: 10px;
+    display: flex;
+    gap: 4px;
+    transform: translateY(-50%);
+    opacity: 0.6;
+    transition: opacity 0.15s ease;
+  }
+  .history-nav-row:hover .history-nav-item-actions,
+  .history-nav-row:focus-within .history-nav-item-actions { opacity: 1; }
+  .history-nav-item-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .history-nav-item-action:hover { background: var(--btn-outline-border); color: var(--fg); }
+  .history-nav-item-action.is-danger:hover { background: var(--chat-accent-soft); color: var(--accent-text); }
+  .history-nav-item-action svg { width: 15px; height: 15px; }
+  .history-nav-item-title { width: 100%; overflow: hidden; color: var(--fg); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .history-nav-item-snippet {
     display: -webkit-box;
     width: 100%;
     overflow: hidden;
     color: var(--fg-muted);
-    font-size: 11.5px;
-    line-height: 1.4;
+    font-size: 12.5px;
+    line-height: 1.5;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
-  .history-nav-item-meta { width: 100%; overflow: hidden; color: var(--fg-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-  .history-nav-empty { margin: 18px 0 4px; color: var(--fg-muted); font-size: 12.5px; text-align: center; }
-  .history-nav-status { min-height: 16px; margin-top: 8px; color: var(--fg-muted); font-size: 11.5px; text-align: center; }
+  .history-nav-item-meta { width: 100%; overflow: hidden; color: var(--fg-muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .history-nav-empty { margin: 22px 0 4px; color: var(--fg-muted); font-size: 13px; text-align: center; }
+  .history-nav-status { margin-top: 8px; color: var(--fg-muted); font-size: 12px; text-align: center; }
+  .history-nav-status:empty { display: none; }
   @media (max-width: 600px) {
     .history-nav-overlay { align-items: flex-end; padding: 0; }
-    .history-nav-dialog { width: 100%; max-height: 82vh; border-radius: 20px 20px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); transform: translateY(18px); }
+    .history-nav-dialog { width: 100%; max-height: 88vh; border-radius: 24px 24px 0 0; padding: 22px 18px calc(16px + env(safe-area-inset-bottom)); transform: translateY(18px); }
     .history-nav-overlay.is-visible .history-nav-dialog { transform: translateY(0); }
+    .history-nav-dialog .settings-modal-close { width: 34px; height: 34px; }
   }
 
   .history-item:hover .history-item-rename,
@@ -4647,6 +4587,7 @@
   .chat-top {
     flex-shrink: 0;
     position: relative;
+    z-index: 2;
     padding: 12px 16px 0;
     min-height: 66px;
   }
@@ -4672,10 +4613,8 @@
     /* Content-sized and centred now, so the scroll gutter's padding just
        pads the stack unevenly. The hero's own 28px margin sets the gap. */
     padding: 0 20px;
-    /* There is nothing to scroll before the first message, and the orbit
-       mark's click burst deliberately travels past the hero. Clipping here
-       would crop the burst to the text block's own height, so let it out
-       into .chat-main, which still bounds it at the window edges. */
+    /* There is nothing to scroll before the first message, so let the
+       empty-state lift on .is-leaving read without a scrollbar. */
     overflow: visible;
   }
 
@@ -4687,6 +4626,9 @@
   .chat-wrap:not(.has-messages) ~ .chat-input-area {
     padding-bottom: 0;
     margin-bottom: auto;
+    /* The scene runs under the composer too; the form's own surface is what
+       separates the input from the stars. */
+    background: transparent;
   }
 
   .chat-wrap:not(.has-messages) ~ .chat-input-area .chat-form { margin-top: 0; }
@@ -5788,6 +5730,75 @@
   .settings-page-section .settings-section-title { margin-bottom: 12px; color: var(--fg); font-size: 1.05rem; font-weight: 600; text-transform: none; letter-spacing: -0.01em; }
   .settings-page-section .settings-modal-row { border-top: 1px solid var(--nav-border); }
   .settings-page-section .settings-modal-row:first-of-type { border-top: 0; }
+
+  /* A compact card under each category that links to related settings
+     pages. Unlike the sidebar, these links hand control to the destination
+     page: the script scrolls it into view and pulses its surface so the new
+     location is obvious. */
+  .settings-related-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .settings-related-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 34px;
+    padding: 6px 12px;
+    border: 1px solid var(--nav-border);
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+  }
+
+  .settings-related-link:hover {
+    border-color: color-mix(in srgb, var(--accent) 34%, var(--nav-border));
+    background: var(--chat-accent-soft);
+    color: var(--accent-text);
+  }
+
+  .settings-related-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .settings-related-link svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    transition: transform 0.16s ease;
+  }
+
+  .settings-related-link:hover svg { transform: translateX(2px); }
+  html[dir="rtl"] .settings-related-link svg { transform: scaleX(-1); }
+  html[dir="rtl"] .settings-related-link:hover svg { transform: scaleX(-1) translateX(2px); }
+
+  /* One short, soft wash across the whole destination page. The class is
+     removed by the script after the animation, so it can replay. */
+  .settings-page-section.is-related-highlight {
+    animation: settings-related-highlight 1.5s ease-in-out;
+  }
+
+  @keyframes settings-related-highlight {
+    0%, 100% { background-color: var(--surface-raised); }
+    30% { background-color: color-mix(in srgb, var(--accent) 11%, var(--surface-raised)); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .settings-page-section.is-related-highlight {
+      animation: none;
+      background-color: color-mix(in srgb, var(--accent) 11%, var(--surface-raised));
+    }
+  }
+
   .settings-section-copy { margin: 0 0 16px; color: var(--fg-muted); font-size: 13px; line-height: 1.5; }
   .settings-select {
     min-width: 170px;

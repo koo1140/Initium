@@ -10,7 +10,13 @@ The assistant also has a terminal tool (`run_command`) that can run shell comman
 
 File tools (`list_files`, `read_file`, `write_file`, `edit_file`) let the assistant read and change project files directly, scoped to the workspace. They are enabled outside production by default and stay off in production unless `INITIUM_FILE_TOOLS_ENABLED=true` is set.
 
-A reply keeps generating on the server if the browser tab is closed or another chat is opened. When the chat is reopened, the transcript reloads with the finished reply; if the turn is still running, the chat shows that it is still working and refreshes when it finishes.
+A reply keeps generating on the server if the browser tab is closed or another chat is opened. When the chat is reopened, the transcript reloads with the finished reply; if the turn is still running, the chat subscribes to the turn's live event stream, replays the work already done (rounds, tool steps and streamed prose), and then follows the rest of the turn as it happens. There is no generic "still working" placeholder to sit through.
+
+## Identity
+
+`INITIUM.md` in the project root is the assistant's identity file. It is read at the start of every turn and added to the system prompt behind the built-in rules (tools, reply markup), so the assistant wakes up knowing who it is, how it speaks and where it lives. Editing the file takes effect on the next message — no restart, no code change. A missing or empty file is fine: the built-in prompt then stands alone.
+
+Point `INITIUM_IDENTITY_FILE` at another file (relative paths resolve against the project root) to use a different identity, and set `INITIUM_IDENTITY_ENABLED=false` to ignore it entirely.
 
 ## Run
 

@@ -22,3 +22,7 @@
 
 # Installed dependencies
 /node_modules/
+
+# The assistant's identity file is local to this machine: it is personal
+# context, not something to publish or overwrite on a pull.
+/INITIUM.md

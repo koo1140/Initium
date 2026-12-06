@@ -57,6 +57,55 @@ function boundValue(value, depth = 0) {
   return null;
 }
 
+// The window snapshot is the one part of the details the header meter cannot
+// live without. It is also tiny. When the rest of a long tool trace has to be
+// cut to stay under the size budget, keep the snapshot and the short metadata
+// needed by the activity menu instead of replacing everything with a preview.
+function compactDetails(details, serialized) {
+  const compact = {
+    truncated: true,
+    preview: clipString(serialized, 1000),
+  };
+  if (details.context && typeof details.context === 'object') {
+    compact.context = details.context;
+  }
+  ['messageId', 'retry', 'question', 'toolTokens', 'statusCode'].forEach((key) => {
+    if (details[key] !== undefined && details[key] !== null) compact[key] = details[key];
+  });
+  if (typeof details.reply === 'string') compact.reply = clipString(details.reply, 2000);
+  if (typeof details.error === 'string') compact.error = clipString(details.error, 1000);
+  if (typeof details.highlighted === 'string') compact.highlighted = clipString(details.highlighted, 1000);
+  if (typeof details.title === 'string') compact.title = clipString(details.title, 200);
+  if (Array.isArray(details.generationTimes)) {
+    compact.generationTimes = details.generationTimes.slice(-20);
+  }
+  if (Array.isArray(details.suggestions)) {
+    compact.suggestions = details.suggestions.slice(0, 5).map((item) => clipString(item, 300));
+  }
+  if (Array.isArray(details.questions)) {
+    compact.questions = details.questions.slice(0, 5).map((question) => boundValue(question, 3));
+  }
+  if (Array.isArray(details.tools)) {
+    compact.tools = details.tools.slice(-5).map((tool) => ({
+      name: clipString(tool && tool.name, 80),
+      durationMs: Number.isFinite(Number(tool && tool.durationMs)) ? Number(tool.durationMs) : null,
+      result: tool && tool.result && typeof tool.result === 'object'
+        ? { error: tool.result.error ? clipString(tool.result.error, 600) : undefined }
+        : undefined,
+    }));
+  }
+  const result = JSON.stringify(compact);
+  if (result.length <= MAX_DETAILS) return result;
+  // Even the compact form can overflow if a preserved value is unexpectedly
+  // wide. The context column still carries the window reading, so this last
+  // resort is allowed to be sparse.
+  return JSON.stringify({
+    truncated: true,
+    context: details.context || undefined,
+    preview: clipString(serialized, 1000),
+  });
+}
+
 function serializeDetails(details) {
   const bounded = boundValue(details || {});
   let serialized;
@@ -66,15 +115,17 @@ function serializeDetails(details) {
     serialized = JSON.stringify({ error: 'Activity details could not be serialized.' });
   }
   if (serialized.length <= MAX_DETAILS) return serialized;
-  return JSON.stringify({
-    truncated: true,
-    preview: clipString(serialized, 2000),
-  });
+  return compactDetails(bounded, serialized);
 }
 
 function normalizeTimestamp(value, fallback) {
   const date = value ? new Date(value) : new Date(fallback);
   return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+}
+
+function normalizeContext(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return boundValue(value);
 }
 
 function normalizeRecord(activity) {
@@ -85,6 +136,9 @@ function normalizeRecord(activity) {
     : clampNumber(activity.durationMs);
   const kind = Object.prototype.hasOwnProperty.call(KIND_LABELS, activity.kind) ? activity.kind : 'answer';
   const status = STATUSES.has(activity.status) ? activity.status : 'success';
+  const details = { ...(activity.details && typeof activity.details === 'object' ? activity.details : {}) };
+  const context = normalizeContext(activity.context || details.context);
+  if (context) details.context = context;
   return {
     id: activity.id || crypto.randomUUID(),
     conversationId: activity.conversationId,
@@ -98,7 +152,8 @@ function normalizeRecord(activity) {
     startedAt,
     finishedAt,
     durationMs,
-    details: activity.details || {},
+    details,
+    context,
   };
 }
 
@@ -117,8 +172,8 @@ async function recordActivity(userId, conversationId, activity) {
   await db.execute({
     sql: `INSERT INTO activity
             (id, conversation_id, message_id, kind, status, label,
-             input_tokens, output_tokens, details, started_at, finished_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             input_tokens, output_tokens, details, context, started_at, finished_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       record.id,
       conversationId,
@@ -129,6 +184,7 @@ async function recordActivity(userId, conversationId, activity) {
       record.inputTokens,
       record.outputTokens,
       serializeDetails(record.details),
+      record.context ? JSON.stringify(record.context) : null,
       record.startedAt,
       record.finishedAt,
     ],
@@ -138,6 +194,7 @@ async function recordActivity(userId, conversationId, activity) {
   return {
     ...record,
     details: boundValue(record.details || {}),
+    context: record.context || null,
   };
 }
 
@@ -150,6 +207,23 @@ function rowToRecord(row) {
       details = { error: 'Stored activity details could not be read.' };
     }
   }
+  if (!details || typeof details !== 'object') details = {};
+  let context = null;
+  if (row.context) {
+    try {
+      const parsed = JSON.parse(row.context);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) context = parsed;
+    } catch (error) {
+      context = null;
+    }
+  }
+  // Rows written before the column existed keep their snapshot in details.
+  if (!context && details.context && typeof details.context === 'object') {
+    context = details.context;
+  }
+  // The activity menu still reads details.context; put the preserved snapshot
+  // back when details truncation dropped it.
+  if (context && !details.context) details.context = context;
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -164,6 +238,7 @@ function rowToRecord(row) {
     finishedAt: row.finished_at,
     durationMs: clampNumber(row.duration_ms),
     details,
+    context,
   };
 }
 
@@ -171,7 +246,7 @@ async function listActivity(userId, conversationId, limit = DEFAULT_LIMIT) {
   const count = Math.min(MAX_LIMIT, Math.max(1, Number(limit) || DEFAULT_LIMIT));
   const result = await db.execute({
     sql: `SELECT a.id, a.conversation_id, a.message_id, a.kind, a.status, a.label,
-                 a.input_tokens, a.output_tokens, a.details, a.started_at,
+                 a.input_tokens, a.output_tokens, a.details, a.context, a.started_at,
                  a.finished_at,
                  (julianday(a.finished_at) - julianday(a.started_at)) * 86400000 AS duration_ms
           FROM activity a

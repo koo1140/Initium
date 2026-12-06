@@ -57,6 +57,45 @@ test('activity records keep tokens, details, status and timestamps', async () =>
   assert.ok(list[0].durationMs >= 1900);
 });
 
+test('the context snapshot survives a long tool trace', async () => {
+  const conversationId = await conversations.createConversation('user-a', 'long turn');
+  const noise = 'x'.repeat(4000);
+  const tools = Array.from({ length: 16 }, (_, index) => ({
+    name: 'run_command',
+    args: { command: `command-${index} ${noise}` },
+    result: { stdout: noise, stderr: noise },
+    durationMs: 10 + index,
+  }));
+  const saved = await activity.recordActivity('user-a', conversationId, {
+    kind: 'answer',
+    status: 'success',
+    startedAt: new Date(Date.now() - 2000).toISOString(),
+    finishedAt: new Date().toISOString(),
+    details: {
+      reply: 'The long turn finished.',
+      context: {
+        messages: 12,
+        omitted: 0,
+        maxTokens: 1000000,
+        windowInput: 3456,
+        windowTool: 789,
+        windowOutput: 120,
+      },
+      tools,
+    },
+  });
+
+  assert.equal(saved.context.windowInput, 3456);
+  assert.equal(saved.context.windowTool, 789);
+
+  const list = await activity.listActivity('user-a', conversationId);
+  const stored = list[0];
+  assert.equal(stored.details.truncated, true, 'the long tool trace was compacted');
+  assert.equal(stored.details.context.windowInput, 3456, 'the meter reading was not cut with the trace');
+  assert.equal(stored.details.context.windowTool, 789);
+  assert.equal(stored.context.windowOutput, 120, 'the snapshot is also returned on its own');
+});
+
 test('failed and rejected decisions stay in the history', async () => {
   const conversationId = await conversations.createConversation('user-a', 'hello again');
   await activity.recordActivity('user-a', conversationId, {

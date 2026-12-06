@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261205-14">
+<link rel="stylesheet" href="/styles/chat.css?v=20261206-9">
 <link rel="stylesheet" href="/styles/usage-charts.css?v=20261205-3">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
@@ -84,6 +84,13 @@
     <div class="chat-sidebar-backdrop" id="chat-sidebar-backdrop" aria-hidden="true"></div>
 
     <div class="chat-main">
+      <!-- The empty-state cosmos. It fills the pane behind the welcome copy
+           and is hidden as soon as a conversation claims the view. The
+           markup lives here, outside the rebuilt .chat-empty, so the scene is
+           not torn down and recreated on every new-chat reset. -->
+      <span class="chat-cosmos" aria-hidden="true">
+        <canvas class="chat-cosmos-canvas"></canvas>
+      </span>
       <header class="chat-top">
         <div class="chat-top-actions chat-top-left" aria-label="Chat title and sidebar">
           <!-- Default label is the action the button takes next: the sidebar
@@ -194,82 +201,6 @@
     </div>
     <div class="chat-messages" id="chat-messages">
       <div class="chat-empty" id="chat-empty">
-        <span class="chat-orbit" aria-hidden="true">
-          <span class="chat-orbit-scene">
-            <span class="chat-orbit-system" style="--angle: -18deg; --rx: 102px; --ry: 56px;">
-              <span class="chat-orbit-plane">
-                <span class="chat-orbit-mover" style="--dur: 30s; --phase: 0s; --size: 26px; offset-distance: 0%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .1s; --from-x: -128px; --from-y: 66px;"></span>
-                    </span>
-                  </span>
-                </span>
-                <span class="chat-orbit-mover" style="--dur: 30s; --phase: -8s; --size: 20px; offset-distance: 50%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .34s; --from-x: 104px; --from-y: -54px;"></span>
-                    </span>
-                  </span>
-                </span>
-              </span>
-            </span>
-            <span class="chat-orbit-system" style="--angle: 32deg; --rx: 90px; --ry: 48px;">
-              <span class="chat-orbit-plane">
-                <span class="chat-orbit-mover" style="--dur: 38s; --phase: -6s; --size: 22px; offset-distance: 16%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .2s; --from-x: -96px; --from-y: -78px;"></span>
-                    </span>
-                  </span>
-                </span>
-                <span class="chat-orbit-mover" style="--dur: 38s; --phase: -15s; --size: 18px; offset-distance: 66%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .52s; --from-x: 110px; --from-y: 62px;"></span>
-                    </span>
-                  </span>
-                </span>
-              </span>
-            </span>
-            <span class="chat-orbit-system" style="--angle: 82deg; --rx: 100px; --ry: 54px;">
-              <span class="chat-orbit-plane">
-                <span class="chat-orbit-mover" style="--dur: 34s; --phase: -8s; --size: 21px; offset-distance: 33%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .42s; --from-x: 92px; --from-y: 88px;"></span>
-                    </span>
-                  </span>
-                </span>
-                <span class="chat-orbit-mover" style="--dur: 34s; --phase: -17s; --size: 19px; offset-distance: 83%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .68s; --from-x: -108px; --from-y: -48px;"></span>
-                    </span>
-                  </span>
-                </span>
-              </span>
-            </span>
-            <span class="chat-orbit-system" style="--angle: 128deg; --rx: 76px; --ry: 40px;">
-              <span class="chat-orbit-plane">
-                <span class="chat-orbit-mover" style="--dur: 26s; --phase: -2s; --size: 19px; offset-distance: 12%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .3s; --from-x: 118px; --from-y: -70px;"></span>
-                    </span>
-                  </span>
-                </span>
-                <span class="chat-orbit-mover" style="--dur: 26s; --phase: -9s; --size: 16px; offset-distance: 62%;">
-                  <span class="chat-orbit-deflect">
-                    <span class="chat-orbit-depth">
-                      <span class="chat-orbit-dot" style="--in-delay: .8s; --from-x: -88px; --from-y: 84px;"></span>
-                    </span>
-                  </span>
-                </span>
-              </span>
-            </span>
-          </span>
-        </span>
         <strong data-i18n="empty.title">Initium</strong>
         <span data-i18n="empty.subtitle">Artificial General Intelligence</span>
       </div>
@@ -497,6 +428,14 @@
             </div>
           </section>
 
+          <section class="settings-page-section settings-related-page" data-settings-related-for="general" hidden>
+            <h3 class="settings-section-title" data-i18n="settings.relatedPages">Related pages</h3>
+            <div class="settings-related-links">
+              <button class="settings-related-link" type="button" data-settings-related="appearance"><span data-i18n="nav.appearance">Appearance</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="settings-related-link" type="button" data-settings-related="models"><span data-i18n="nav.models">Models</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </section>
+
           <section class="settings-page-section" data-settings-section="appearance" hidden>
             <h3 class="settings-section-title" data-i18n="nav.appearance">Appearance</h3>
             <div class="settings-modal-row">
@@ -518,6 +457,14 @@
                 <button class="theme-choice" type="button" data-style-option="classic" aria-pressed="true" data-i18n="settings.classic">Classic (Default)</button>
                 <button class="theme-choice" type="button" data-style-option="minimal" aria-pressed="false" data-i18n="settings.minimal">Minimal</button>
               </div>
+            </div>
+          </section>
+
+          <section class="settings-page-section settings-related-page" data-settings-related-for="appearance" hidden>
+            <h3 class="settings-section-title" data-i18n="settings.relatedPages">Related pages</h3>
+            <div class="settings-related-links">
+              <button class="settings-related-link" type="button" data-settings-related="general"><span data-i18n="nav.general">General</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="settings-related-link" type="button" data-settings-related="models"><span data-i18n="nav.models">Models</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             </div>
           </section>
 
@@ -579,6 +526,14 @@
             </div>
           </section>
 
+          <section class="settings-page-section settings-related-page" data-settings-related-for="models" hidden>
+            <h3 class="settings-section-title" data-i18n="settings.relatedPages">Related pages</h3>
+            <div class="settings-related-links">
+              <button class="settings-related-link" type="button" data-settings-related="usage"><span data-i18n="nav.usage">Usage</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="settings-related-link" type="button" data-settings-related="status"><span data-i18n="nav.status">Service status</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </section>
+
           <section class="settings-page-section" data-settings-section="usage" hidden>
             <h3 class="settings-section-title" data-i18n="usage.title">Model usage</h3>
             <p class="settings-section-copy" data-i18n="usage.desc">Estimated token totals from your conversations.</p>
@@ -622,6 +577,14 @@
             <p class="settings-usage-updated" id="settings-usage-updated" aria-live="polite"></p>
           </section>
 
+          <section class="settings-page-section settings-related-page" data-settings-related-for="usage" hidden>
+            <h3 class="settings-section-title" data-i18n="settings.relatedPages">Related pages</h3>
+            <div class="settings-related-links">
+              <button class="settings-related-link" type="button" data-settings-related="models"><span data-i18n="nav.models">Models</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="settings-related-link" type="button" data-settings-related="storage"><span data-i18n="nav.storage">Storage</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </section>
+
           <section class="settings-page-section" data-settings-section="storage" hidden>
             <h3 class="settings-section-title" data-i18n="storage.title">Storage</h3>
             <p class="settings-section-copy" data-i18n="storage.desc">Estimated space used by the data saved to your account.</p>
@@ -651,6 +614,14 @@
               </article>
             </div>
             <p class="settings-usage-updated" id="settings-storage-updated" aria-live="polite"></p>
+          </section>
+
+          <section class="settings-page-section settings-related-page" data-settings-related-for="storage" hidden>
+            <h3 class="settings-section-title" data-i18n="settings.relatedPages">Related pages</h3>
+            <div class="settings-related-links">
+              <button class="settings-related-link" type="button" data-settings-related="usage"><span data-i18n="nav.usage">Usage</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="settings-related-link" type="button" data-settings-related="account"><span data-i18n="nav.account">Account</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
           </section>
 
           <section class="settings-page-section" data-settings-section="status" hidden>
@@ -687,6 +658,14 @@
             </div>
           </section>
 
+          <section class="settings-page-section settings-related-page" data-settings-related-for="status" hidden>
+            <h3 class="settings-section-title" data-i18n="settings.relatedPages">Related pages</h3>
+            <div class="settings-related-links">
+              <button class="settings-related-link" type="button" data-settings-related="models"><span data-i18n="nav.models">Models</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="settings-related-link" type="button" data-settings-related="usage"><span data-i18n="nav.usage">Usage</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </section>
+
           <section class="settings-page-section" data-settings-section="account" hidden>
             <h3 class="settings-section-title" data-i18n="nav.account">Account</h3>
             <div class="settings-modal-row">
@@ -711,6 +690,14 @@
               <button class="btn btn-outline account-row-danger" id="settings-delete-account" type="button" title="Delete account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span data-i18n="account.deleteAccount">Delete account</span></button>
             </div>
           </section>
+
+          <section class="settings-page-section settings-related-page" data-settings-related-for="account" hidden>
+            <h3 class="settings-section-title" data-i18n="settings.relatedPages">Related pages</h3>
+            <div class="settings-related-links">
+              <button class="settings-related-link" type="button" data-settings-related="storage"><span data-i18n="nav.storage">Storage</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="settings-related-link" type="button" data-settings-related="general"><span data-i18n="nav.general">General</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -720,11 +707,9 @@
     <div class="history-nav-dialog" role="dialog" aria-modal="true" aria-labelledby="history-nav-title">
       <div class="history-nav-head">
         <div>
-          <p class="history-nav-kicker" data-i18n="historyNav.kicker">Your conversations</p>
-          <h2 id="history-nav-title" data-i18n="historyNav.title">Navigate chat history</h2>
-          <p class="history-nav-desc" data-i18n="historyNav.desc">Search your saved chats and jump straight to one.</p>
+          <h2 id="history-nav-title" data-i18n="historyNav.title">Chat history</h2>
         </div>
-        <button class="settings-modal-close" id="history-nav-close" type="button" aria-label="Close chat history" data-i18n-aria-label="historyNav.close" title="Close chat history" data-i18n-title="historyNav.close">
+        <button class="settings-modal-close" id="history-nav-close" type="button" aria-label="Close" data-i18n-aria-label="historyNav.close" title="Close" data-i18n-title="historyNav.close">
           <svg viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
       </div>
@@ -817,10 +802,10 @@
   </div>
 
   <script src="/scripts/syntax-highlight.js"></script>
-  <script src="/scripts/orbit-mark.js?v=20261128-14"></script>
+  <script src="/scripts/cosmos-mark.js?v=20261206-6"></script>
   <script src="/scripts/languages.js?v=20261205-2"></script>
-  <script src="/scripts/languages-extra.js?v=20261205-1"></script>
+  <script src="/scripts/languages-extra.js?v=20261206-3"></script>
   <script src="/scripts/usage-charts.js?v=20261205-3"></script>
-  <script src="/scripts/chat-app.js?v=20261205-9"></script>
+  <script src="/scripts/chat-app.js?v=20261206-6"></script>
 </body>
 </html>

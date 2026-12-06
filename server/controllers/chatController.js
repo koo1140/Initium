@@ -4,6 +4,7 @@ const modelSettings = require('../services/modelSettings');
 const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
 const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled, resolveToolName, parseToolArguments, normalizeToolArgs } = require('../services/tools');
 const { isFileToolEnabled } = require('../services/fileTool');
+const { readIdentity, combinePrompts } = require('../services/identity');
 const activeTurns = require('../services/activeTurns');
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
@@ -11,7 +12,11 @@ const usageService = require('../services/usageService');
 const storageService = require('../services/storageService');
 const db = require('../db/client');
 
-const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
+// The built-in prompt describes the job and the app's tools. The identity file
+// (INITIUM.md) is layered on top of it at the start of every turn, so who the
+// assistant is can change without touching this code.
+function buildCoreSystemPrompt() {
+  return 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
   'When you need information only the user can provide before you can proceed (missing details, a choice between options, clarification), call the ask_question tool instead of listing questions as plain text. ' +
   'If you have more than one thing to ask, put every question in a single ask_question call as separate entries in the questions array — never ask one, wait, then call the tool again for the next one. ' +
   'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables. ' +
@@ -22,6 +27,7 @@ const SYSTEM_PROMPT = 'You are Initium, a helpful, concise assistant. Keep answe
     ? 'You can run commands in the project workspace with the run_command tool when the user asks you to inspect, test, build, or change the project. Use it instead of guessing about files or command output. Commands are non-interactive, so never start a long-running server or a command that waits for input. '
     : '') +
   REPLY_SYNTAX_PROMPT;
+}
 
 const MAX_MESSAGE_LENGTH = 4000;
 // Optional cap on tool-call rounds per turn. Unset (or 0) means no cap:
@@ -350,6 +356,9 @@ async function sendMessage(req, res, next) {
   }
 
   function sendEvent(event) {
+    // The turn is shared, not owned by this response. Record the event for
+    // clients that open the chat mid-turn even after this connection dies.
+    activeTurns.publish(req.user.id, activeConversationId, event);
     if (clientGone || res.writableEnded || res.destroyed) return;
     try {
       res.write(JSON.stringify(event) + '\n');
@@ -523,10 +532,14 @@ async function sendMessage(req, res, next) {
       modelHistory = modelHistory.concat([{ role: 'user', content: trimmedMessage }]);
     }
 
+    // Read the identity file now, once per turn: editing INITIUM.md changes
+    // who answers the very next message without a server restart. A missing
+    // or unreadable file just leaves the built-in prompt in place.
+    const identity = await readIdentity();
     const bounded = trimHistoryToBudget(modelHistory, MAX_CONTEXT_TOKENS);
     answerContext.messages = bounded.messages.length;
     answerContext.omitted = bounded.omitted;
-    const modelMessages = [{ role: 'system', content: SYSTEM_PROMPT }];
+    const modelMessages = [{ role: 'system', content: combinePrompts(buildCoreSystemPrompt(), identity) }];
     if (bounded.omitted > 0) {
       modelMessages.push({
         role: 'system',
@@ -585,7 +598,12 @@ async function sendMessage(req, res, next) {
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       injectSteeredMessages();
-      sendEvent({ type: 'thinking', phase: round + 1, label: 'Existing', conversationId: activeConversationId });
+      sendEvent({
+        type: 'thinking',
+        phase: round + 1,
+        label: round === 0 ? 'Thinking' : 'Working through results',
+        conversationId: activeConversationId,
+      });
       const reply = await createChatCompletion({
         provider: chatModel.provider,
         model: chatModel.modelId,
@@ -684,7 +702,12 @@ async function sendMessage(req, res, next) {
     // Pull in any messages the user sent while the tool rounds were running
     // so the final answer can account for them too.
     injectSteeredMessages();
-    sendEvent({ type: 'thinking', phase: MAX_TOOL_ROUNDS + 1, label: 'Existing', conversationId: activeConversationId });
+    sendEvent({
+      type: 'thinking',
+      phase: MAX_TOOL_ROUNDS + 1,
+      label: 'Writing the answer',
+      conversationId: activeConversationId,
+    });
     const finalMessages = [...modelMessages, {
       role: 'system',
       content: 'You have reached the tool call limit for this turn. Answer the user now in plain text from the tool results above. Do not call any tools.',
@@ -782,6 +805,18 @@ async function sendMessage(req, res, next) {
       });
       endResponse();
       return;
+    }
+    // A client that joined this turn through /live is not on this request's
+    // response. It still deserves the failure, so publish the same event the
+    // streamed path would have written before answering this request with JSON.
+    if (activeConversationId) {
+      activeTurns.publish(req.user.id, activeConversationId, {
+        type: 'error',
+        error: errorMessage,
+        conversationId: activeConversationId,
+        assistantMessageId: errorAssistantMessageId,
+        activity: errorActivity,
+      });
     }
     return res.status(statusCode).json({
       error: errorMessage,
@@ -1094,6 +1129,122 @@ async function getActiveTurn(req, res, next) {
   }
 }
 
+// Live view of a running turn. Returns 204 when nothing is in flight; when a
+// turn is running, the response is an NDJSON stream that first replays every
+// event already emitted (thinking rounds, tool steps, streamed text) and then
+// follows the turn live until its final done event. This is what makes opening
+// a chat mid-turn show the actual work instead of a generic "still working".
+async function streamActiveTurn(req, res, next) {
+  let cleanupStream = null;
+  try {
+    const owns = await conversations.ownsConversation(req.user.id, req.params.id);
+    if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
+
+    let clientGone = false;
+    let finished = false;
+    let heartbeat = null;
+    let subscription = null;
+
+    function writeEvent(event) {
+      if (clientGone || res.writableEnded || res.destroyed) return;
+      try {
+        res.write(JSON.stringify(event) + '\n');
+        if (typeof res.flush === 'function') res.flush();
+      } catch {
+        clientGone = true;
+      }
+    }
+
+    function cleanup() {
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
+      if (subscription) {
+        subscription.unsubscribe();
+        subscription = null;
+      }
+    }
+
+    function finish() {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      if (!res.writableEnded) {
+        try {
+          res.end();
+        } catch {
+          // The client is already gone; nothing to flush.
+        }
+      }
+    }
+    cleanupStream = cleanup;
+
+    // Snapshot and subscription happen together (no await between them), so
+    // the replay cannot miss or duplicate an event that lands right now.
+    subscription = activeTurns.subscribe(req.user.id, req.params.id, function (event) {
+      if (event && event.type === 'turn_end') {
+        // The turn's own reply/error/done events were published before end().
+        writeEvent(event);
+        finish();
+        return;
+      }
+      writeEvent(event);
+    });
+    if (!subscription) return res.status(204).end();
+
+    res.on('close', function () {
+      clientGone = true;
+      cleanup();
+    });
+    res.on('error', function () {
+      clientGone = true;
+      cleanup();
+    });
+
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    // Some reverse proxies buffer by default; this opts the response out.
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    writeEvent({
+      type: 'resume',
+      conversationId: req.params.id,
+      startedAt: new Date(subscription.startedAt).toISOString(),
+      replayed: subscription.events.length,
+      truncated: subscription.truncated,
+    });
+    subscription.events.forEach(writeEvent);
+
+    if (clientGone || res.destroyed || res.writableEnded) {
+      cleanup();
+      return;
+    }
+    // A turn can spend minutes inside one model call or tool. Keep the
+    // connection from looking idle to proxies without inventing progress.
+    heartbeat = setInterval(function () {
+      writeEvent({ type: 'heartbeat', at: Date.now() });
+    }, 15000);
+    if (typeof heartbeat.unref === 'function') heartbeat.unref();
+  } catch (error) {
+    if (cleanupStream) cleanupStream();
+    // A failure after the headers went out can only close the stream; a JSON
+    // error response is no longer possible at that point.
+    if (res.headersSent) {
+      try {
+        res.end();
+      } catch {
+        // The client is already gone.
+      }
+      return;
+    }
+    next(error);
+  }
+}
+
 // Steer a running turn: save the user's message and queue it so the active
 // tool loop injects it into the model context before the next round.
 async function steerMessage(req, res, next) {
@@ -1209,6 +1360,7 @@ module.exports = {
   getStorage,
   listConversations,
   getActiveTurn,
+  streamActiveTurn,
   getConversation,
   deleteConversation,
   deleteAllConversations,
