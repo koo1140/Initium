@@ -4839,11 +4839,21 @@
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 140) + 'px';
         form.classList.toggle('has-draft', Boolean(input.value.trim()));
+        // Every path that writes the textarea - typing, dictation, queue edit,
+        // a new chat - passes through here, so the slash command strip is kept
+        // in step from this one place. The function is declared further down;
+        // declarations hoist, and it no-ops until the strip exists.
+        if (typeof syncSlashCommand === 'function') syncSlashCommand();
       }
 
       input.addEventListener('input', autosizeInput);
 
       input.addEventListener('keydown', function (e) {
+        // A leading "/" turns the composer into a command line: the strip
+        // above then takes Enter and the arrow keys, so they pick an action
+        // instead of sending the text. slashCommandKeydown() is defined
+        // further down; function declarations hoist, so it is reachable here.
+        if (slashCommandKeydown(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
           form.requestSubmit();
@@ -5136,9 +5146,22 @@
         if (!chatActionsPanel.hidden) renderChatActionCarousel(false);
       });
 
-      function setActionPanelOpen(isOpen) {
+      // options.focusCard === false     - open without taking the caret (a
+      //                                   slash command is typed in the box).
+      // options.focusTrigger === false  - close without parking focus on the
+      //                                   "+" button.
+      function setActionPanelOpen(isOpen, options) {
         if (!modelPicker || !chatActionsPanel) return;
+        options = options || {};
         if (isOpen) setModelPickerOpen(false);
+        if (!isOpen && slashCommandActive) {
+          // Closed from outside the slash logic: the command is over, but the
+          // typed text is left alone.
+          slashCommandActive = false;
+          slashCommandOpenedPanel = false;
+          slashCommandQuery = '';
+          slashCommandCard = null;
+        }
         var wasOpen = !chatActionsPanel.hidden;
         chatActionsPanel.hidden = !isOpen;
         if (chatInputArea) chatInputArea.classList.toggle('is-actions-open', isOpen);
@@ -5148,11 +5171,16 @@
           requestAnimationFrame(function () {
             actionProgress = wrapActionProgress(actionProgress);
             renderChatActionCarousel(false);
+            if (options.focusCard === false) return;
             var card = chatActionCards[Math.round(actionProgress) % chatActionCards.length];
             if (card) card.focus({ preventScroll: true });
           });
         } else if (wasOpen && chatActionsPanel.contains(document.activeElement)) {
-          modelPickerTrigger.focus();
+          if (options.focusTrigger === false) {
+            if (input) input.focus({ preventScroll: true });
+          } else {
+            modelPickerTrigger.focus();
+          }
         }
       }
 
@@ -5342,10 +5370,18 @@
           });
         }
         document.addEventListener('click', function (event) {
-          if (!modelPicker.contains(event.target) && !chatActionsPanel.contains(event.target)) {
-            setModelPickerOpen(false);
-            setActionPanelOpen(false);
+          if (modelPicker.contains(event.target) || chatActionsPanel.contains(event.target)) return;
+          setModelPickerOpen(false);
+          // While a command is being typed the strip belongs to the composer,
+          // so a click that only moves the caret leaves it up.
+          if (slashCommandActive && chatInputArea && chatInputArea.contains(event.target)) return;
+          // Anywhere else dismisses it. The typed text stays: the draft is
+          // ordinary text again once the strip is gone.
+          if (slashCommandActive) {
+            slashCommandDismiss();
+            return;
           }
+          setActionPanelOpen(false);
         });
         document.addEventListener('keydown', function (event) {
           if (event.key === 'Escape') {
@@ -5359,6 +5395,274 @@
             setModelPickerOpen(false);
           });
         }
+      }
+
+      /* ---------- Slash commands ("/" in the composer) ----------
+         Typing "/" as the first character of a message opens the chat
+         actions strip above the composer. What follows the slash is matched
+         against the cards - their titles, their details and the words in
+         their ids, so a translated title still answers to the English
+         command - and the best match is carried to the middle of the strip
+         while the user types ("/mod" walks it to Select model, "/re" to
+         Rename chat).
+
+         Enter runs the card in the middle and clears the command text, so
+         the slash never ends up in the sent message. Escape backs out and
+         empties the composer. This is a second way into the same strip the
+         "+" button opens, not a second menu: the cards, their disabled
+         states and their click handlers are shared. */
+      var slashCommandActive = false;       // the draft starts with "/"
+      var slashCommandOpenedPanel = false;  // this slash put the strip up
+      var slashCommandQuery = '';           // the word after the slash
+      var slashCommandCard = null;          // what Enter would run
+
+      // Only a draft that *starts* with "/" is a command: a slash inside a
+      // sentence ("/usr/local", "and/or") is ordinary text. A space ends the
+      // token, so "/new now please" is the "new" command followed by prose.
+      function slashCommandToken(value) {
+        var text = String(value == null ? '' : value);
+        if (text.charAt(0) !== '/') return null;
+        // Shift+Enter turns the draft into a multi-line message: from there on
+        // the slash is just text.
+        if (text.indexOf('\n') !== -1) return null;
+        var rest = text.slice(1);
+        var end = rest.search(/\s/);
+        return end === -1 ? rest : rest.slice(0, end);
+      }
+
+      // What one card answers to, and how much each part counts. The id words
+      // are the stable English command ("/new", "/model", "/settings") even
+      // when the visible title is translated; the title is what the user
+      // reads; the detail line is descriptive prose, so a hit there scores
+      // lower than a real name ("/c" is not Rename because its detail happens
+      // to start with "Change").
+      function slashCommandKeywords(card) {
+        if (!card) return [];
+        var words = [];
+        if (card.id && card.id.indexOf('chat-action-') === 0) {
+          words.push({ text: card.id.slice('chat-action-'.length).replace(/-/g, ' '), weight: 1 });
+        }
+        var title = card.querySelector('.chat-action-card-title');
+        if (title) words.push({ text: title.textContent, weight: 1 });
+        var detail = card.querySelector('.chat-action-card-detail');
+        if (detail) words.push({ text: detail.textContent, weight: 0.6 });
+        return words.map(function (word) {
+          return {
+            text: String(word.text).toLowerCase().replace(/\s+/g, ' ').trim(),
+            weight: word.weight,
+          };
+        }).filter(function (word) { return Boolean(word.text); });
+      }
+
+      // How well one keyword matches the typed token. Higher wins, 0 is no
+      // match. A whole-word or prefix hit beats a substring, and the letters
+      // appearing in order is the last resort, so a guessed abbreviation
+      // ("/st" for settings) still lands on something sensible.
+      function slashCommandScore(keyword, query) {
+        if (!keyword || !query) return 0;
+        var compact = keyword.replace(/[^a-z0-9]/g, '');
+        if (!compact) return 0;
+        if (keyword === query) return 100;
+        if (compact === query) return 96;
+        if (keyword.indexOf(query) === 0 || compact.indexOf(query) === 0) {
+          return 90 - Math.min(20, compact.length - query.length);
+        }
+        var at = keyword.indexOf(query);
+        if (at > 0) return 60 - Math.min(20, at);
+        at = compact.indexOf(query);
+        if (at > 0) return 55 - Math.min(20, at);
+        var index = 0;
+        var gaps = 0;
+        for (var i = 0; i < compact.length && index < query.length; i++) {
+          if (compact.charAt(i) === query.charAt(index)) index += 1;
+          else if (index > 0) gaps += 1;
+        }
+        if (index === query.length) return Math.max(1, 30 - gaps);
+        return 0;
+      }
+
+      // The card the typed token points at. Disabled cards never win - the
+      // strip greys them out, and Enter must not run one. With an empty token
+      // the card in the middle stays the choice, or the next one that can run
+      // if the middle is greyed out (Rename and Delete with no chat open).
+      function slashCommandMatch(query) {
+        var count = chatActionCards.length;
+        if (!count) return null;
+        var current = Math.round(wrapActionProgress(actionProgress)) % count;
+        if (!query) {
+          for (var step = 0; step < count; step += 1) {
+            var candidate = chatActionCards[(current + step) % count];
+            if (candidate && !candidate.disabled) return candidate;
+          }
+          return null;
+        }
+        var best = null;
+        var bestScore = 0;
+        chatActionCards.forEach(function (card, index) {
+          if (card.disabled) return;
+          var score = 0;
+          slashCommandKeywords(card).forEach(function (keyword) {
+            score = Math.max(score, slashCommandScore(keyword.text, query) * keyword.weight);
+          });
+          if (!score) return;
+          // An equal score keeps the card already in the middle, so the strip
+          // does not flicker between two equally good matches.
+          if (score > bestScore || (score === bestScore && best && index === current)) {
+            best = card;
+            bestScore = score;
+          }
+        });
+        return best;
+      }
+
+      // Carry a card to the middle of the strip by the shortest way round.
+      // This writes the target straight into actionProgress: the cards'
+      // transition animates it, and there is no 480ms settle lock to fight
+      // with, so typing a whole word slides the strip instead of stuttering.
+      function slashCommandFocus(card) {
+        var count = chatActionCards.length;
+        if (!card || !count) return;
+        var target = chatActionCards.indexOf(card);
+        if (target < 0) return;
+        var current = Math.round(wrapActionProgress(actionProgress)) % count;
+        if (target === current && actionProgress === current) return;
+        var delta = ((target - current + count / 2) % count + count) % count - count / 2;
+        actionProgress = current + delta;
+        actionIndex = Math.round(wrapActionProgress(actionProgress));
+        renderChatActionCarousel(true);
+      }
+
+      // Arrows step the strip one enabled card at a time, skipping the ones
+      // that cannot run right now.
+      function slashCommandStep(direction) {
+        var count = chatActionCards.length;
+        if (!count) return;
+        var from = Math.round(wrapActionProgress(actionProgress)) % count;
+        for (var step = 1; step <= count; step += 1) {
+          var index = ((from + direction * step) % count + count) % count;
+          var card = chatActionCards[index];
+          if (!card || card.disabled) continue;
+          slashCommandCard = card;
+          slashCommandFocus(card);
+          return;
+        }
+      }
+
+      // Enter: the command is consumed, not sent. The text is cleared before
+      // the card runs, so a card that opens a dialog (rename, delete) does
+      // not sit behind a half-typed message.
+      function slashCommandRun(card) {
+        if (!card) return;
+        input.value = '';
+        autosizeInput();
+        slashCommandActive = false;
+        slashCommandOpenedPanel = false;
+        slashCommandQuery = '';
+        slashCommandCard = null;
+        setActionPanelOpen(false, { focusTrigger: false });
+        card.click();
+      }
+
+      // Escape: the whole command goes away, text included.
+      function slashCommandCancel() {
+        slashCommandActive = false;
+        slashCommandOpenedPanel = false;
+        slashCommandQuery = '';
+        slashCommandCard = null;
+        if (input) {
+          input.value = '';
+          autosizeInput();
+          input.focus({ preventScroll: true });
+        }
+        setActionPanelOpen(false, { focusTrigger: false });
+      }
+
+      // The command is over without the text being touched: a click
+      // elsewhere, or a token that names no action.
+      function slashCommandDismiss() {
+        slashCommandActive = false;
+        slashCommandOpenedPanel = false;
+        slashCommandQuery = '';
+        slashCommandCard = null;
+        setActionPanelOpen(false, { focusTrigger: false });
+      }
+
+      // Keeps the strip in step with the composer: open on "/", follow the
+      // token as it is typed, close again once the slash is gone.
+      function syncSlashCommand() {
+        if (!input || !chatActionsPanel) return;
+        var token = slashCommandToken(input.value);
+        if (token === null) {
+          slashCommandActive = false;
+          slashCommandQuery = '';
+          slashCommandCard = null;
+          if (slashCommandOpenedPanel) {
+            slashCommandOpenedPanel = false;
+            setActionPanelOpen(false, { focusTrigger: false });
+          }
+          return;
+        }
+        slashCommandQuery = token.toLowerCase().replace(/\s+/g, '');
+        slashCommandCard = slashCommandMatch(slashCommandQuery);
+        // A slash that names no action is prose again ("/usr/local bin"),
+        // not a menu: the strip goes away and Enter sends the message.
+        if (!slashCommandCard) {
+          slashCommandDismiss();
+          return;
+        }
+        slashCommandActive = true;
+        if (chatActionsPanel.hidden) {
+          slashCommandOpenedPanel = true;
+          setActionPanelOpen(true, { focusCard: false });
+        }
+        slashCommandFocus(slashCommandCard);
+      }
+
+      // True when the event was consumed by the command line, so the normal
+      // Enter-sends and the strip's own keys stay out of the way.
+      function slashCommandKeydown(event) {
+        if (!slashCommandActive) return false;
+        if (event.key === 'Escape') {
+          // Swallow it: the composer's own Escape handlers (collapse the
+          // expanded box, close the pickers) must not fire as well.
+          event.preventDefault();
+          event.stopPropagation();
+          slashCommandCancel();
+          return true;
+        }
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          // A token that matches nothing keeps the message intact: the user
+          // can finish typing, or press Escape to clear it.
+          if (slashCommandCard) slashCommandRun(slashCommandCard);
+          return true;
+        }
+        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+            input.value.indexOf('\n') === -1) {
+          event.preventDefault();
+          slashCommandStep(event.key === 'ArrowDown' ? 1 : -1);
+          return true;
+        }
+        return false;
+      }
+
+      if (chatActionsPanel) {
+        // A card clicked with the mouse while a command is typed spends that
+        // command the same way Enter does. The card's own click handler runs
+        // next; this only clears the text behind it first.
+        chatActionsPanel.addEventListener('click', function (event) {
+          if (!slashCommandActive) return;
+          var target = event.target;
+          var card = target && target.closest ? target.closest('.chat-action-card') : null;
+          if (!card) return;
+          input.value = '';
+          autosizeInput();
+          slashCommandActive = false;
+          slashCommandOpenedPanel = false;
+          slashCommandQuery = '';
+          slashCommandCard = null;
+        }, true);
       }
 
       refreshModelPickerLabel();
@@ -8057,6 +8361,13 @@
 
       form.addEventListener('submit', function (e) {
         e.preventDefault();
+        // A live slash command takes the send: the Send button, like Enter,
+        // runs the highlighted action rather than posting "/new" as a
+        // message. With no command the text is sent as usual.
+        if (slashCommandActive) {
+          if (slashCommandCard) slashCommandRun(slashCommandCard);
+          return;
+        }
         var value = input.value.trim();
         if (!value) return;
         handleUserMessage(value);
