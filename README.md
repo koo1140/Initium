@@ -39,6 +39,35 @@ The answer model is asked to:
 
 The server strips the `>>` line, turns its items into follow-up chips, leaves every valid `==...==` highlight in place for the renderer, and stores the reply. Code fences and inline code are left untouched.
 
+## Agent Habitat
+
+The Habitat page (`/habitat.html`, linked from the chat sidebar) is a persistent shared space that works independently of chat conversations. The first signed-in operator who opens it founds the one habitat and gets exactly one default agent; after that, the habitat can only be shared by inviting an existing Initium username and having that user accept. Members can view the habitat, add input particles and read outputs; only the owner can invite or remove people, create/configure agents, change habitat limits, or start/stop agents.
+
+Add inputs with the composer on the left of the Habitat page. Particles are never deleted — reading one only records per-agent read state, so old and unprocessed particles always remain. Only the habitat owner can target a particle at one agent; member particles are always habitat-wide. The centre Gray Box plots particles as age-coded dots (fresh, last hour, today, older; dashed when no agent has read them) and agents as distinct shapes at their positions, with lines to their latest interaction. Hover or focus a dot or shape for a quick preview. The owner can drag an agent shape to reposition it, or use the arrow keys while it is focused; the position saves immediately and is also editable numerically in the agent form. The lists beside the box are the accessible text alternative, and everything can be filtered. On small screens the panels collapse into tabs.
+
+A first-run card offers the two actions that matter: add an input or start an agent, and stays dismissed once closed. Agent cards show a relative countdown to their next wake. The manage panel's wake history lists scheduled, running, completed and failed wakes, with the previous error kept visible on a scheduled retry and a retry button on failed wakes. Action results and errors appear as dismissible toasts in the corner as well as in the page's live region. The header connection indicator turns green only while the event stream is live.
+
+Running agents wake on durable scheduler timers (persisted in the database, so work resumes after a restart and expired run leases are reclaimed), observe the habitat, and decide for themselves what to do — including doing nothing and sleeping for an interval they choose. New accessible input can wake a sleeping agent early. A wake is never a mandatory task assignment.
+
+Agents have no shell, file or external tools. Their capabilities are limited to habitat particle read/write, output write, agent communication, agent creation, and (only when the owner grants it) private memory writes. Every tool the model calls is re-validated against the agent's capabilities on the server. Agent-created agents start stopped, count against the habitat agent limit, and can only receive capabilities the habitat owner allows *and* the creating agent itself holds.
+
+Resource limits (owner-configurable on the Habitat page, seeded from the environment): at most 8 agents per habitat (`HABITAT_MAX_ACTIVE_AGENTS`), 10 wake cycles per agent per hour (`HABITAT_MAX_WAKES_PER_HOUR`), 3 attempts per wake (`HABITAT_MAX_WAKE_ATTEMPTS`, with backoff from `HABITAT_RETRY_BASE_MS` and a `HABITAT_WAKE_LEASE_MS` run lease that a restart can reclaim), and 4 tool actions per wake cycle (`HABITAT_MAX_ACTIONS_PER_CYCLE`, with a `HABITAT_MAX_OUTPUT_TOKENS` per-call budget; the scheduler claims due wakes every `HABITAT_SCHEDULER_TICK_MS`). Failures land in the activity history and on the agent; the owner can retry a failed agent from the Habitat page.
+
+### Habitat model configuration
+
+Habitat agents default to **muse-ember-1.1-free** through OpenCode's Responses API at `https://opencode.ai/inference/openai/v1/responses` — a different transport from chat, which uses the Go Chat Completions endpoint. Set `HABITAT_RESPONSES_API_KEY` (or reuse `OPENCODE_API_KEY`; the key is read only on the server and never sent to the browser), and optionally `HABITAT_RESPONSES_BASE_URL`, `HABITAT_RESPONSES_MODEL`, or `HABITAT_ALLOWED_MODELS` (extra Responses model ids, comma separated) in `.env`. Each agent's model can be changed by the owner among the supported choices — the Responses models above, plus the existing chat providers (OpenCode Go and OpenRouter) through the chat transport. Every model call is recorded in the habitat activity history with its model, token usage and duration.
+
+### Habitat API
+
+All routes are under `/api/habitat` and require a signed-in session plus habitat membership (unauthenticated requests get `401`; creating the habitat happens implicitly for its founder on the first `GET /state`):
+
+- `GET /state` — habitat, members, agents, recent particles/outputs/events/wakes, cursor positions and the supported model choices. Non-members get `403 NOT_MEMBER`; pending invitees get a minimal payload containing only their invitation.
+- `POST /particles`, `GET /particles?after=<seq>` / `?before=<seq>` — persistent inputs (`targetAgentId` makes a particle private to one agent; owner only). `GET /outputs`, `POST /outputs` (owner).
+- `GET/POST /agents`, `GET/PATCH/DELETE /agents/:id` (create/configure/archive are owner-only; archiving keeps the agent's particles and outputs), `POST /agents/:id/start|stop|retry|wake` (owner-only run control), `GET /wakes`, `POST /wakes/:id/retry` (owner).
+- `POST /invitations` (owner, `{username}`), `POST /invitations/accept|decline` (invitee), `DELETE /invitations/:id` (owner), `GET /members`, `DELETE /members/:userId` (owner), `POST /leave`.
+- `PATCH /` (owner habitat name/limits/capability boundaries).
+- `GET /events?after=<seq>` and the live stream `GET /events/stream?after=<seq>` (SSE): after a reconnect with the last seen cursor, events replay from the append-only log and then follow live, so nothing is lost.
+
 ## Layout
 
 - `public/` — the only directory served over HTTP (pages, styles, scripts, images).

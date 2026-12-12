@@ -23,10 +23,46 @@ function logStartupStatus(databaseConfigured) {
     console.log('[startup] Messages to /api/chat will answer with a clear error instead of failing.');
   }
 
+  // Habitat status is diagnostic only: if the module cannot load (or its
+  // config throws), that is reported and the server still boots.
+  try {
+    const { getHabitatModelStatus } = require('./services/habitatModel');
+    const habitatModel = getHabitatModelStatus();
+    console.log(habitatModel.responses.configured
+      ? `[startup] Habitat agents: available (Responses, ${habitatModel.responses.model})`
+      : '[startup] Habitat agents: model not configured — agents will report failures in their history until HABITAT_RESPONSES_API_KEY or OPENCODE_API_KEY is set.');
+  } catch (error) {
+    console.log(`[startup] Habitat agents: unavailable — ${error.message}`);
+  }
+
   const { isShellToolEnabled, PROJECT_ROOT } = require('./services/shellTool');
   console.log(isShellToolEnabled()
     ? `[startup] Terminal tool: enabled — the assistant can run shell commands in ${PROJECT_ROOT}`
     : '[startup] Terminal tool: disabled (set INITIUM_SHELL_ENABLED=true to enable).');
+}
+
+// Exactly one habitat scheduler runs per process: the tool-call scheduler
+// over durable wake rows (habitatScheduler + habitatService). It is loaded
+// lazily inside a guard so a habitat problem — missing model config, syntax
+// error in a sibling module — can never prevent the server from booting.
+// HABITAT_SCHEDULER_ENABLED=false turns the scheduler off entirely (the
+// HTTP API keeps serving; persisted wakes resume on the next enabled boot).
+function startHabitatSchedulerOnBoot(databaseConfigured) {
+  if (!databaseConfigured) return null;
+  if (process.env.HABITAT_SCHEDULER_ENABLED === 'false') {
+    console.log('[startup] Habitat scheduler: disabled (HABITAT_SCHEDULER_ENABLED=false).');
+    return null;
+  }
+
+  try {
+    const { startHabitatScheduler } = require('./services/habitatScheduler');
+    startHabitatScheduler();
+    console.log('[startup] Habitat scheduler: started; recovery scan queued');
+    return null;
+  } catch (error) {
+    console.error('[startup] Habitat scheduler unavailable — server continues:', error.message);
+    return null;
+  }
 }
 
 async function start() {
@@ -51,6 +87,8 @@ async function start() {
   }
 
   logStartupStatus(db.isConfigured);
+
+  startHabitatSchedulerOnBoot(db.isConfigured);
 
   const createApp = require('./app');
   const app = createApp();

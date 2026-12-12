@@ -7,6 +7,7 @@ const { attachSession } = require('./middleware/session');
 const pageGuard = require('./middleware/pageGuard');
 const authRoutes = require('./routes/auth');
 const chatRoutes = require('./routes/chat');
+const habitatRoutes = require('./routes/habitat');
 const healthRoutes = require('./routes/health');
 
 // Only this directory is ever exposed to the network. Keeping the public
@@ -18,7 +19,7 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 // Session state is only needed by the API and by the pages the page guard
 // inspects. Static assets (CSS, JS, images, fonts) skip the session lookup
 // entirely, so a stylesheet request never touches the database.
-const SESSION_PAGE = /^\/(?:chat(?:\.html|\/.*)?|login(?:\.html)?|register(?:\.html)?)\/?$/;
+const SESSION_PAGE = /^\/(?:chat(?:\.html|\/.*)?|habitat(?:\.html)?|login(?:\.html)?|register(?:\.html)?)\/?$/;
 
 function needsSession(req) {
   return req.path.startsWith('/api/') || SESSION_PAGE.test(req.path);
@@ -44,6 +45,7 @@ function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/chat', chatRoutes);
+  app.use('/api/habitat', habitatRoutes);
   app.use('/api/health', healthRoutes);
 
   app.use(pageGuard);

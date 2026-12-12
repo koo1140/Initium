@@ -87,6 +87,22 @@
     border-color: var(--accent);
   }
 
+  .auth-hint {
+    margin-top: 1px;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--fg-muted);
+  }
+
+  .auth-caps-hint {
+    color: var(--accent);
+  }
+
+  .auth-error:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
   .auth-terms {
     display: flex;
     align-items: flex-start;
@@ -193,6 +209,7 @@
 
     .auth-field label,
     .auth-field input,
+    .auth-hint,
     .auth-terms {
       text-align: center;
     }

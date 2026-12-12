@@ -3512,6 +3512,7 @@
         // The chat-top pill only shows the open conversation's title.
         if (conversationId === currentConversationId && chatTopTitle) {
           chatTopTitle.textContent = title;
+          document.title = title + ' — Initium';
         }
 
         // The history navigator can be open behind the rename prompt; keep
@@ -4465,6 +4466,7 @@
         conversationMessageSnapshots[data.id] = (data.messages || []).slice();
         refreshChatActionAvailability();
         if (chatTopTitle) chatTopTitle.textContent = data.title;
+        document.title = data.title ? data.title + ' — Initium' : 'Chat — Initium';
         // The chat comes with the number of operations that were run for
         // it and the context window the server trims against, and whatever
         // was running for the previous chat is dropped.
@@ -4926,6 +4928,7 @@
         // No chat is loaded, so there is no title to show: the pill keeps
         // only the sidebar toggle until a conversation is opened.
         if (chatTopTitle) chatTopTitle.textContent = '';
+        document.title = 'Chat — Initium';
         resetChatView();
         setActiveHistoryItem(null);
         closeMobileSidebar();

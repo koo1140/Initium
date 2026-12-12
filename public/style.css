@@ -12,6 +12,7 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   }
 
   :root {
+    color-scheme: light;
     /* Neutral light surfaces are deliberately separated from white. */
     --bg: #ECECEC;
     --surface-raised: #F8F8F8;
@@ -52,6 +53,7 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   }
 
   html[data-theme="dark"] {
+    color-scheme: dark;
     --bg: #141414;
     --surface-raised: var(--bg);
     --fg: #F3F1EC;
@@ -185,7 +187,21 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
     transform: none;
   }
 
-  :where(a, button, input, [tabindex]):focus-visible {
+  .btn:disabled,
+  .btn[aria-busy="true"] {
+    opacity: 0.6;
+    transform: none;
+  }
+
+  .btn:disabled {
+    cursor: not-allowed;
+  }
+
+  .btn[aria-busy="true"] {
+    cursor: progress;
+  }
+
+  :where(a, button, input, textarea, select, [tabindex]):focus-visible {
     outline: 3px solid var(--accent);
     outline-offset: 3px;
   }

@@ -4,6 +4,7 @@ const { hashPassword, verifyPassword } = require('../lib/passwords');
 const { createSessionId, createExpiry } = require('../lib/sessionToken');
 const { SESSION_COOKIE } = require('../middleware/session');
 const conversations = require('../services/conversationService');
+const habitatService = require('../services/habitatService');
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_]{3,24}$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -170,6 +171,14 @@ async function deleteAccount(req, res, next) {
     // off the user, so deleting the user row on its own would leave the
     // conversation history orphaned in the database.
     await conversations.deleteAllConversations(user.id);
+    // Habitat data hangs off the user the same way: an owner's whole habitat
+    // goes with the account (so the singleton can be re-founded), a member's
+    // footprint is scrubbed while the shared particles remain.
+    try {
+      await habitatService.deleteHabitatDataForUser(user.id);
+    } catch (habitatError) {
+      console.error('Failed to clean up habitat data for deleted account:', habitatError.message);
+    }
     await db.execute({ sql: 'DELETE FROM sessions WHERE user_id = ?', args: [user.id] });
     await db.execute({ sql: 'DELETE FROM model_usage WHERE user_id = ?', args: [user.id] });
     await db.execute({ sql: 'DELETE FROM user_settings WHERE user_id = ?', args: [user.id] });

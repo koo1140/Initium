@@ -2,6 +2,7 @@
   function showError(errorEl, message) {
     errorEl.textContent = message;
     errorEl.hidden = false;
+    try { errorEl.focus({ preventScroll: true }); } catch { /* no focus */ }
   }
 
   function hideError(errorEl) {
@@ -23,6 +24,28 @@
       toggle.setAttribute('aria-label', showing ? 'Hide password' : 'Show password');
       toggle.setAttribute('aria-pressed', String(showing));
     });
+
+    // Caps Lock is easy to hit and invisible in a masked field. This is a
+    // visual hint only; the input remains usable either way.
+    var capsHint = document.createElement('p');
+    capsHint.className = 'auth-hint auth-caps-hint';
+    capsHint.textContent = 'Caps Lock is on.';
+    capsHint.hidden = true;
+    var field = password.closest('.auth-field') || form;
+    field.appendChild(capsHint);
+    function syncCaps(event) {
+      if (!event || typeof event.getModifierState !== 'function') return;
+      capsHint.hidden = !event.getModifierState('CapsLock');
+    }
+    password.addEventListener('keydown', syncCaps);
+    password.addEventListener('keyup', syncCaps);
+    password.addEventListener('blur', function () { capsHint.hidden = true; });
+  }
+
+  function setSubmitState(button, busy, busyLabel, idleLabel) {
+    button.disabled = busy;
+    button.setAttribute('aria-busy', String(busy));
+    button.textContent = busy ? busyLabel : idleLabel;
   }
 
   function submitAuthForm(endpoint) {
@@ -31,9 +54,13 @@
       var form = event.currentTarget;
       var errorEl = document.getElementById('auth-error');
       var submitBtn = form.querySelector('button[type="submit"]');
+      var idleLabel = submitBtn.dataset.idleLabel || submitBtn.textContent.trim();
+      submitBtn.dataset.idleLabel = idleLabel;
+      var busyLabel = endpoint.indexOf('/register') !== -1 ? 'Creating account…' : 'Logging in…';
 
       hideError(errorEl);
-      submitBtn.disabled = true;
+      setSubmitState(submitBtn, true, busyLabel, idleLabel);
+      form.setAttribute('aria-busy', 'true');
 
       var payload = {
         username: form.username.value.trim(),
@@ -51,16 +78,18 @@
           });
         })
         .then(function (result) {
+          form.removeAttribute('aria-busy');
           if (!result.ok) {
             showError(errorEl, result.data.error || 'Something went wrong. Please try again.');
-            submitBtn.disabled = false;
+            setSubmitState(submitBtn, false, busyLabel, idleLabel);
             return;
           }
           window.location.href = '/chat.html';
         })
         .catch(function () {
+          form.removeAttribute('aria-busy');
           showError(errorEl, 'Could not reach the server. Please try again.');
-          submitBtn.disabled = false;
+          setSubmitState(submitBtn, false, busyLabel, idleLabel);
         });
     };
   }

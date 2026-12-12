@@ -410,6 +410,350 @@ async function createChatCompletion(options = {}) {
   }
 }
 
+// ---- OpenCode Responses transport (additive; used by habitat agents) ------
+// Chat above runs on OpenCode Go Chat Completions. Habitat agents instead use
+// the OpenCode Responses API, whose default model is muse-ember-1.1-free.
+// This section is purely additive: no chat function above calls it, and its
+// behavior/signatures are unchanged. It is a single non-streaming attempt —
+// retry/backoff policy belongs to the habitat runtime, which persists it.
+
+const OPENCODE_RESPONSES_DEFAULT_URL = 'https://opencode.ai/inference/openai/v1/responses';
+const OPENCODE_RESPONSES_DEFAULT_MODEL = 'muse-ember-1.1-free';
+const OPENCODE_RESPONSES_PROVIDER_ID = 'opencode-responses';
+const RESPONSES_DEFAULT_TIMEOUT_MS = 60000;
+const RESPONSES_USER_AGENT = 'initium-habitat/1.0';
+
+function normalizeOpenCodeResponsesUrl(raw) {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return OPENCODE_RESPONSES_DEFAULT_URL;
+  return trimmed.endsWith('/responses') ? trimmed : `${trimmed}/responses`;
+}
+
+function responsesApiKeyFromEnv() {
+  return (process.env.OPENCODE_RESPONSES_API_KEY
+    || process.env.HABITAT_RESPONSES_API_KEY
+    || process.env.OPENCODE_API_KEY || '').trim();
+}
+
+// Config for the Responses endpoint. Env, in priority order:
+//   OPENCODE_RESPONSES_URL (full URL, /responses appended when missing),
+//   HABITAT_RESPONSES_BASE_URL (base URL, /responses appended), default URL.
+//   OPENCODE_RESPONSES_API_KEY > HABITAT_RESPONSES_API_KEY > OPENCODE_API_KEY.
+//   HABITAT_AGENT_MODEL overrides the default model id.
+// Unlike the Go chat config above, a missing key is NOT an error here: the
+// endpoint may be served keyless/upstream-configured, so the Authorization
+// header is simply omitted. (habitatModel.runAgentModel keeps its own,
+// stricter credentials gate on top of this transport.)
+function resolveOpenCodeResponsesConfig(modelOverride) {
+  const apiKey = responsesApiKeyFromEnv();
+  const modelId = String(modelOverride == null ? '' : modelOverride).trim()
+    || (process.env.HABITAT_AGENT_MODEL || '').trim()
+    || OPENCODE_RESPONSES_DEFAULT_MODEL;
+  const fullUrl = (process.env.OPENCODE_RESPONSES_URL || '').trim();
+  const baseUrl = (process.env.HABITAT_RESPONSES_BASE_URL || '').trim().replace(/\/+$/, '');
+  const url = fullUrl
+    ? normalizeOpenCodeResponsesUrl(fullUrl)
+    : (baseUrl ? normalizeOpenCodeResponsesUrl(baseUrl) : OPENCODE_RESPONSES_DEFAULT_URL);
+  let reason = null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      reason = 'OPENCODE_RESPONSES_URL must be an http(s) URL.';
+    }
+  } catch {
+    reason = 'OPENCODE_RESPONSES_URL is not a valid URL (it must start with http:// or https://).';
+  }
+  return {
+    provider: OPENCODE_RESPONSES_PROVIDER_ID,
+    transport: 'responses',
+    apiKey,
+    url,
+    baseUrl: url.replace(/\/responses$/, ''),
+    modelId,
+    reason,
+    configured: reason === null,
+  };
+}
+
+function parseResponsesArguments(raw) {
+  if (raw == null) return {};
+  if (typeof raw === 'object') return raw;
+  const text = String(raw).trim();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function responsesUsage(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const inputTokens = Number(usage.input_tokens != null ? usage.input_tokens : usage.inputTokens);
+  const outputTokens = Number(usage.output_tokens != null ? usage.output_tokens : usage.outputTokens);
+  if (!Number.isFinite(inputTokens) && !Number.isFinite(outputTokens)) return null;
+  const reasoning = Number(usage.output_tokens_details && usage.output_tokens_details.reasoning_tokens);
+  return {
+    inputTokens: Number.isFinite(inputTokens) ? Math.max(0, Math.round(inputTokens)) : 0,
+    outputTokens: Number.isFinite(outputTokens) ? Math.max(0, Math.round(outputTokens)) : 0,
+    reasoningTokens: Number.isFinite(reasoning) ? Math.max(0, Math.round(reasoning)) : 0,
+    estimated: false,
+  };
+}
+
+// Parses one Responses API payload (non-streaming) into
+// {content, text, toolCalls, usage, status, incomplete, refusal, modelId}.
+// Handles the output_text convenience field, output[].content[] parts
+// (output_text/text, string parts, refusal parts), function_call items, and
+// a Chat-Completions-shaped fallback. Failed and refusal-only responses
+// throw coded errors; incomplete responses return whatever text arrived.
+function parseOpenCodeResponsesPayload(payload) {
+  if (!payload || typeof payload !== 'object') {
+    const error = new Error('Model response was not a valid payload.');
+    error.code = 'EMPTY_RESPONSE';
+    throw error;
+  }
+  if (payload.error) {
+    const detail = payload.error.message || payload.error.code || 'provider error';
+    const error = new Error(`Model request failed: ${String(detail).slice(0, 300)}`);
+    const status = Number(payload.error.status) || 502;
+    error.upstreamStatus = status >= 400 && status < 500 ? 502 : status;
+    throw error;
+  }
+  const status = typeof payload.status === 'string' ? payload.status : null;
+  if (status === 'failed') {
+    const error = new Error('Model request failed: the provider reported a failed response.');
+    error.code = 'MODEL_FAILED';
+    error.upstreamStatus = 502;
+    throw error;
+  }
+
+  let content = '';
+  let refusal = '';
+  const toolCalls = [];
+  const hasOutputText = typeof payload.output_text === 'string' && payload.output_text.length > 0;
+  if (hasOutputText) content = payload.output_text;
+
+  if (Array.isArray(payload.output)) {
+    for (const item of payload.output) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.type === 'function_call') {
+        toolCalls.push({
+          id: item.call_id || item.id || `call_${toolCalls.length}`,
+          name: item.name || '',
+          args: parseResponsesArguments(item.arguments),
+          arguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments || {}),
+        });
+        continue;
+      }
+      if (item.type === 'message' || item.type === 'output_text' || item.type === undefined) {
+        if (typeof item.content === 'string' && !hasOutputText) content += item.content;
+        if (typeof item.text === 'string' && !hasOutputText) content += item.text;
+      }
+      if (Array.isArray(item.content)) {
+        for (const part of item.content) {
+          if (typeof part === 'string') {
+            if (!hasOutputText) content += part;
+          } else if (part && typeof part === 'object') {
+            if (part.type === 'refusal' && typeof part.refusal === 'string') {
+              refusal += part.refusal;
+            } else if (typeof part.text === 'string' && !hasOutputText) {
+              content += part.text;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const choice = Array.isArray(payload.choices) && payload.choices[0];
+  if (choice && choice.message) {
+    if (!content && typeof choice.message.content === 'string') content = choice.message.content;
+    if (!toolCalls.length && Array.isArray(choice.message.tool_calls)) {
+      for (const call of choice.message.tool_calls) {
+        const fn = call.function || {};
+        toolCalls.push({
+          id: call.id || `call_${toolCalls.length}`,
+          name: fn.name || '',
+          args: parseResponsesArguments(fn.arguments),
+          arguments: typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments || {}),
+        });
+      }
+    }
+  }
+
+  if (!content && !toolCalls.length && refusal) {
+    const error = new Error('Model refused the request.');
+    error.code = 'MODEL_REFUSAL';
+    error.upstreamStatus = 502;
+    throw error;
+  }
+  if (!content && !toolCalls.length) {
+    const error = new Error('Model response had no message content or tool calls.');
+    error.code = 'EMPTY_RESPONSE';
+    throw error;
+  }
+
+  return {
+    content: content || null,
+    text: content || '',
+    toolCalls,
+    usage: responsesUsage(payload.usage),
+    status,
+    incomplete: status === 'incomplete',
+    refusal: refusal || null,
+    modelId: typeof payload.model === 'string' && payload.model ? payload.model : null,
+  };
+}
+
+function convertToolsForResponsesRequest(tools) {
+  if (!Array.isArray(tools) || !tools.length) return undefined;
+  return tools.map((tool) => {
+    const fn = tool && tool.function ? tool.function : tool;
+    return {
+      type: 'function',
+      name: fn.name || '',
+      description: fn.description || '',
+      parameters: fn.parameters || { type: 'object', properties: {} },
+    };
+  });
+}
+
+function convertMessagesForResponsesRequest(messages) {
+  const instructions = [];
+  const input = [];
+  for (const message of messages || []) {
+    if (!message) continue;
+    if (message.role === 'system' || message.role === 'developer') {
+      instructions.push(String(message.content || ''));
+      continue;
+    }
+    if (message.role === 'tool') {
+      input.push({
+        type: 'function_call_output',
+        call_id: message.toolCallId || message.tool_call_id || '',
+        output: typeof message.content === 'string' ? message.content : JSON.stringify(message.content == null ? '' : message.content),
+      });
+      continue;
+    }
+    if (message.role === 'assistant') {
+      if (message.content) input.push({ role: 'assistant', content: String(message.content) });
+      for (const call of message.toolCalls || message.tool_calls || []) {
+        const fn = call.function || call;
+        const args = call.args != null ? call.args : parseResponsesArguments(fn.arguments);
+        input.push({
+          type: 'function_call',
+          call_id: call.id || call.call_id || '',
+          name: fn.name || call.name || '',
+          arguments: typeof args === 'string' ? args : JSON.stringify(args || {}),
+        });
+      }
+      continue;
+    }
+    input.push({ role: message.role || 'user', content: message.content == null ? '' : String(message.content) });
+  }
+  return { instructions: instructions.join('\n\n'), input };
+}
+
+// One non-streaming Responses call. Options: {model, input | messages,
+// instructions, tools, maxOutputTokens | maxTokens, timeoutMs, apiKey, url}.
+// `input` may be a string or an array of Responses items; `messages` (chat
+// shape) is converted when input is absent. Errors carry .code /
+// .upstreamStatus like the chat transport (TIMEOUT, EMPTY_RESPONSE,
+// MODEL_FAILED, MODEL_REFUSAL, MODEL_UNAVAILABLE for a malformed URL).
+// The parsed payload is also returned as `payload` for callers that parse
+// responses themselves.
+async function callOpenCodeResponses(options = {}) {
+  const config = resolveOpenCodeResponsesConfig(options.model);
+  if (config.reason) throw unavailableError(config.reason, config);
+
+  let input = options.input;
+  let instructions = options.instructions;
+  if (input == null && options.messages) {
+    const converted = convertMessagesForResponsesRequest(options.messages);
+    input = converted.input;
+    if (instructions == null) instructions = converted.instructions;
+  }
+  if (input == null) input = '';
+
+  const endpoint = options.url ? normalizeOpenCodeResponsesUrl(options.url) : config.url;
+  const apiKey = options.apiKey != null ? String(options.apiKey).trim() : config.apiKey;
+  const requestedTimeout = Number(options.timeoutMs);
+  const envTimeout = Number(process.env.HABITAT_MODEL_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+    ? requestedTimeout
+    : (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : RESPONSES_DEFAULT_TIMEOUT_MS);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        'User-Agent': RESPONSES_USER_AGENT,
+      },
+      body: JSON.stringify({
+        model: config.modelId,
+        instructions: instructions || undefined,
+        input,
+        tools: convertToolsForResponsesRequest(options.tools),
+        max_output_tokens: options.maxOutputTokens || options.maxTokens || 2000,
+        stream: false,
+      }),
+      signal: controller.signal,
+    });
+  } catch (fetchError) {
+    if (fetchError && fetchError.name === 'AbortError') {
+      const timeoutError = new Error('Model request timed out.');
+      timeoutError.code = 'TIMEOUT';
+      timeoutError.upstreamStatus = 503;
+      throw timeoutError;
+    }
+    const unreachable = new Error(`Model provider unreachable: ${(fetchError.cause && fetchError.cause.message) || fetchError.message}`);
+    unreachable.upstreamStatus = 503;
+    throw unreachable;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    let detail = '';
+    try {
+      const parsedBody = JSON.parse(body);
+      detail = (parsedBody && parsedBody.error && (parsedBody.error.message || parsedBody.error.code)) || '';
+    } catch {
+      detail = '';
+    }
+    const error = new Error(detail
+      ? `Model request failed (${response.status}): ${String(detail).slice(0, 300)}`
+      : `Model request failed (${response.status}).`);
+    error.upstreamStatus = response.status;
+    throw error;
+  }
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    const error = new Error('Model response was not valid JSON.');
+    error.code = 'EMPTY_RESPONSE';
+    throw error;
+  }
+  const parsed = parseOpenCodeResponsesPayload(payload);
+  return {
+    ...parsed,
+    payload,
+    modelId: parsed.modelId || config.modelId,
+    provider: config.provider,
+    transport: 'responses',
+  };
+}
+
 module.exports = {
   PROVIDER_IDS,
   createChatCompletion,
@@ -421,4 +765,11 @@ module.exports = {
   deriveModelsUrl,
   parseDsmlToolCalls,
   stripDsml,
+  OPENCODE_RESPONSES_DEFAULT_URL,
+  OPENCODE_RESPONSES_DEFAULT_MODEL,
+  OPENCODE_RESPONSES_PROVIDER_ID,
+  callOpenCodeResponses,
+  normalizeOpenCodeResponsesUrl,
+  parseOpenCodeResponsesPayload,
+  resolveOpenCodeResponsesConfig,
 };

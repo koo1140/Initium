@@ -24,4 +24,22 @@ const enhanceLimiter = rateLimit({
   message: { error: 'Too many enhancement requests. Please slow down.' },
 });
 
-module.exports = { authLimiter, chatLimiter, enhanceLimiter };
+// Habitat writes create particles/agents that persist and wake model calls,
+// so they get their own budget instead of sharing the chat composer's.
+const habitatLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'You are adding habitat inputs too quickly. Please slow down.' },
+});
+
+const habitatAgentLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many habitat agent changes. Please slow down.' },
+});
+
+module.exports = { authLimiter, chatLimiter, enhanceLimiter, habitatLimiter, habitatAgentLimiter };

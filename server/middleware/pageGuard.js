@@ -1,4 +1,4 @@
-const PROTECTED_PAGES = new Set(['/chat.html', '/chat']);
+const PROTECTED_PAGES = new Set(['/chat.html', '/chat', '/habitat.html', '/habitat']);
 const GUEST_ONLY_PAGES = new Set([
   '/login.html', '/login',
   '/register.html', '/register',
