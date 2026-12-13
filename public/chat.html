@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261206-9">
+<link rel="stylesheet" href="/styles/chat.css?v=20261206-12">
 <link rel="stylesheet" href="/styles/usage-charts.css?v=20261205-3">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
@@ -201,8 +201,8 @@
     </div>
     <div class="chat-messages" id="chat-messages">
       <div class="chat-empty" id="chat-empty">
-        <strong data-i18n="empty.title">Initium</strong>
-        <span data-i18n="empty.subtitle">Artificial General Intelligence</span>
+      <strong class="welcome-headline">What can we make happen?</strong>
+      <span class="welcome-subtitle">Artificial General Intelligence</span>
       </div>
     </div>
 
@@ -230,6 +230,20 @@
         </div>
 
         <form class="chat-form" id="chat-form">
+          <div class="welcome-prompts" role="group" aria-label="Suggested starting prompts">
+            <button type="button" class="welcome-prompt" data-welcome-prompt="Help me plan a project">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15l3-3 3 2 5-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Plan a project</span>
+            </button>
+            <button type="button" class="welcome-prompt" data-welcome-prompt="Help me brainstorm ideas">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18h6M10 21h4M8.5 14.5A6 6 0 1 1 15.5 14.5c-.9.7-1.5 1.5-1.5 2.5h-4c0-1-.6-1.8-1.5-2.5Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Brainstorm ideas</span>
+            </button>
+            <button type="button" class="welcome-prompt" data-welcome-prompt="Help me understand a difficult topic">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 9a2.5 2.5 0 1 1 3.1 2.4c-.6.2-1.1.8-1.1 1.6v.5M12 17h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              <span>Explain a topic</span>
+            </button>
+          </div>
           <div class="chat-form-toolbar">
             <div class="model-picker" id="model-picker">
               <button type="button" class="model-picker-trigger" id="model-picker-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-actions-panel" aria-label="Open chat actions" title="Chat actions" data-i18n-aria-label="composer.actions" data-i18n-title="composer.actions">
@@ -802,7 +816,7 @@
   </div>
 
   <script src="/scripts/syntax-highlight.js"></script>
-  <script src="/scripts/cosmos-mark.js?v=20261206-6"></script>
+  <script src="/scripts/cosmos-mark.js?v=20261206-8"></script>
   <script src="/scripts/languages.js?v=20261205-2"></script>
   <script src="/scripts/languages-extra.js?v=20261206-3"></script>
   <script src="/scripts/usage-charts.js?v=20261205-3"></script>

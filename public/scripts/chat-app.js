@@ -4864,6 +4864,18 @@
 
       var emptyInner = empty ? empty.innerHTML : '';
 
+      document.addEventListener('click', function (event) {
+        var target = event.target;
+        var promptButton = target && target.closest ? target.closest('[data-welcome-prompt]') : null;
+        if (!promptButton) return;
+        var value = promptButton.getAttribute('data-welcome-prompt');
+        if (!value) return;
+        input.value = value;
+        autosizeInput();
+        input.focus();
+        input.setSelectionRange(value.length, value.length);
+      });
+
       function setChatLoading(isLoading) {
         if (chatLoading) chatLoading.hidden = !isLoading;
         if (chatWrap) chatWrap.classList.toggle('is-loading', isLoading);

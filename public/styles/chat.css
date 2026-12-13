@@ -36,29 +36,6 @@
     --chat-account-surface-hover: color-mix(in srgb, var(--fg) 7%, var(--chat-sidebar-surface));
     --chat-new-button-soft: color-mix(in srgb, var(--fg) 3%, var(--chat-sidebar-surface));
     --chat-accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-    /* Idle fill for .chat-send once the composer has a draft. */
-    --chat-accent-strong: color-mix(in srgb, var(--accent) 46%, var(--bg));
-    /* Hover fill for .chat-send when the composer is EMPTY. Deliberately
-       dimmer than the draft hover fill below: hovering an empty composer is a
-       transient preview, having text is a stronger commitment, so the two
-       hover states must not read the same. Sits between transparent and the
-       46% draft tint, giving the four states a monotone ladder:
-       0% -> 30% -> 46% -> full accent. Icon stays var(--fg), which is
-       near-black on this light tint and near-white on the dark-theme
-       equivalent - ~12.6:1 and ~10.5:1 respectively. */
-    --chat-accent-hover-dim: color-mix(in srgb, var(--accent) 30%, var(--bg));
-    /* Hover fill for .chat-send when the composer HAS a draft. NOT a 56%-accent
-       tint any more: 46% -> 56% is a ~10% shift on a 32px circle and reads as
-       nothing, which is why hover looked dead once there was text. */
-    --chat-accent-strong-hover: var(--accent-hover);
-    /* Icon colour for .chat-send when it sits on the full accent fill (the
-       draft hover state only). Must NOT be var(--fg): that is near-black in
-       light theme but near-white in dark, where it lands at ~2.4:1 on the
-       accent hover fill #FF7440 and fails WCAG 1.4.11 (3:1 for non-text UI).
-       A fixed near-black clears it in both themes - ~5.0:1 on light #F04E15,
-       ~6.7:1 on dark #FF7440. Deliberately not --chat-on-accent, which is
-       the white-on-accent token for filled text buttons and is worse here. */
-    --chat-send-on-accent: #1A1815;
     /* Composer, user bubbles and the input stack match the account control. */
     --chat-input-surface: var(--chat-account-surface);
     --chat-input-focus-surface: color-mix(in srgb, var(--fg) 5%, var(--chat-input-surface));
@@ -118,25 +95,25 @@
   }
 
   html[data-theme="dark"] {
-    --chat-main-surface: var(--bg);
-    /* The sidebar band: dark paints it with the page, as always. The row
-       and account tokens above mix over it, which lands them back on
-       --bg - i.e. exactly where this theme had them before the ladder. */
-    --chat-sidebar-surface: var(--bg);
-    --chat-popover-surface: var(--bg);
-    --chat-surface: color-mix(in srgb, var(--bg) 96%, #fff);
+    --chat-main-surface: #1c1c1e;
+    /* Keep the rail darker than the brighter chat pane while lifting its
+       controls enough to remain distinct from the background. */
+    --chat-sidebar-surface: #151516;
+    --chat-popover-surface: #242426;
+    --chat-surface: #222224;
     --chat-surface-selected: color-mix(in srgb, var(--accent) 11%, var(--bg));
-    --chat-new-button-soft: color-mix(in srgb, var(--accent) 14%, var(--chat-sidebar-surface));
-    --chat-new-button: color-mix(in srgb, var(--accent) 34%, var(--bg));
-    --chat-new-button-hover: color-mix(in srgb, var(--accent) 46%, var(--bg));
+    --chat-account-surface: #242426;
+    --chat-account-surface-hover: #2c2c2f;
+    --chat-row-surface: #1d1d1f;
+    --chat-row-surface-hover: #272729;
+    --chat-new-button-soft: #222224;
+    --chat-new-button: #29292c;
+    --chat-new-button-hover: #303033;
+    --chat-input-surface: var(--chat-surface-hover);
+    --chat-input-focus-surface: #363639;
     /* Tune the hovered cell separately from the lighter row/column bands. */
     --table-cell-hover: color-mix(in srgb, var(--fg) 12%, transparent);
-    /* The shared input surface follows --chat-account-surface, which already
-       adapts to the dark sidebar surface. */
-    --chat-input-focus-surface: color-mix(in srgb, var(--bg) 90%, var(--fg));
-    /* F6: was 90% (=#2B2B2B, only 1.31:1 off the #141414 menu background, so
-       hover was nearly invisible). 87% gives #333333 = 1.45:1. */
-    --chat-surface-hover: color-mix(in srgb, var(--bg) 87%, #fff);
+    --chat-surface-hover: #303033;
     /* The highlight yellow, pulled down into the dark theme's range: a
        muted amber rather than a lit-up one, so light text on it keeps its
        contrast instead of glowing. It is a per-theme value because the
@@ -278,6 +255,10 @@
     background: var(--chat-top-control);
     box-shadow: var(--chat-shadow-menu);
     transition: background 0.15s ease;
+  }
+
+  html[data-theme="dark"] .chat-top-actions {
+    background: #242426;
   }
 
   .chat-corner-pill {
@@ -1239,7 +1220,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    margin-bottom: 28px;
+    width: min(760px, calc(100% - 32px));
+    margin: 0 auto 28px;
     transition: opacity 0.28s ease, transform 0.28s ease;
   }
 
@@ -1300,16 +1282,15 @@
   }
 
   /* ---------- Empty-state cosmos ----------
-     The whole chat pane is the scene: a comet crosses a cubic arc once,
-     seeding dust, motes, clouds and stars as it passes, and the field then
-     keeps breathing. The script paints the moving field; the pane gradient
-     lives here and flips with the theme, so the canvas never invents a
-     surface.
+     The whole chat pane is the scene: dust, motes, clouds and stars follow
+     collisionless gravity around a shared center. The script paints the
+     moving field; the pane gradient lives here and flips with the theme, so
+     the canvas never invents a surface.
 
      There is deliberately no card, frame or mask. The scene is the pane, its
      edges are the pane's edges, and the welcome copy rides on top of it. It
-     fades out the moment a conversation claims the view, then a new chat
-     restarts the reveal from cosmos-mark.js.
+     fades out while a conversation claims the view, then resumes when the
+     welcome state returns.
 
      The canvas is sized by CSS and scaled by devicePixelRatio in the script.
      prefers-reduced-motion gets one settled still frame. */
@@ -1326,12 +1307,20 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  html[data-theme="dark"] .chat-cosmos {
+    background:
+      radial-gradient(ellipse at 20% 85%, #292827 0%, transparent 55%),
+      radial-gradient(ellipse at 85% 15%, #2a2928 0%, transparent 50%),
+      radial-gradient(ellipse at 50% 50%, #1e1e20 0%, #19191b 100%);
+  }
+
   .chat-cosmos-canvas {
     position: absolute;
     inset: 0;
     display: block;
     width: 100%;
     height: 100%;
+    filter: saturate(20%) brightness(40%);
   }
 
   /* A loaded conversation owns the pane; leave the scene faded out behind
@@ -1377,6 +1366,127 @@
     letter-spacing: -0.02em;
     line-height: 1.2;
     margin-bottom: 6px;
+  }
+
+  .chat-empty {
+    margin-bottom: 42px;
+  }
+
+  .chat-empty .welcome-headline {
+    color: color-mix(in srgb, var(--fg-muted) 78%, #fff);
+    font-size: clamp(2rem, 4vw, 3.25rem);
+    font-weight: 500;
+    letter-spacing: -0.045em;
+    line-height: 1.02;
+    margin-bottom: 12px;
+  }
+
+  html[data-theme="dark"] .chat-empty .welcome-headline {
+    color: color-mix(in srgb, var(--fg) 62%, var(--fg-muted) 38%);
+  }
+
+  .welcome-subtitle {
+    margin-bottom: 24px;
+  }
+
+  html[data-theme="dark"] .welcome-subtitle {
+    color: color-mix(in srgb, var(--fg-muted) 40%, #fff 60%);
+  }
+
+  .welcome-prompts {
+    display: none;
+    flex: 0 0 100%;
+    order: 0;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin-bottom: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+  }
+
+  .welcome-prompts::-webkit-scrollbar {
+    display: none;
+  }
+
+  .welcome-prompt {
+    flex: 0 0 auto;
+    min-height: 38px;
+    padding: 8px 11px;
+    border: 0;
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--chat-input-surface) 92%, var(--fg) 8%);
+    color: var(--fg-muted);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    text-align: center;
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    scroll-snap-align: start;
+    transition: background 160ms ease, color 160ms ease;
+  }
+
+  .welcome-prompt svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+    color: var(--fg-muted);
+  }
+
+  .welcome-prompt:hover {
+    background: var(--chat-surface-hover);
+  }
+
+  .welcome-prompt:focus-visible {
+    outline: none;
+    background: var(--chat-surface-hover);
+    color: var(--fg);
+  }
+
+  html[data-theme="dark"] .welcome-prompt:hover,
+  html[data-theme="dark"] .welcome-prompt:focus-visible {
+    background: color-mix(in srgb, var(--chat-surface-hover) 70%, #fff 30%);
+    color: #fff;
+  }
+
+  html[data-theme="dark"] .welcome-prompt:hover svg,
+  html[data-theme="dark"] .welcome-prompt:focus-visible svg {
+    color: #fff;
+  }
+
+  html[data-theme="light"] .welcome-prompt:hover,
+  html[data-theme="light"] .welcome-prompt:focus-visible {
+    background: color-mix(in srgb, var(--chat-input-surface) 75%, var(--fg) 25%);
+    color: var(--fg);
+  }
+
+  html[data-theme="light"] .welcome-prompt:hover svg,
+  html[data-theme="light"] .welcome-prompt:focus-visible svg {
+    color: var(--fg);
+  }
+
+  .chat-wrap:not(.has-messages) ~ .chat-input-area .chat-form:not(.has-draft) .welcome-prompts {
+    display: flex;
+  }
+
+  @media (max-width: 700px) {
+    .chat-empty {
+      width: calc(100% - 24px);
+      margin-bottom: 24px;
+    }
+
+    .chat-empty .welcome-headline {
+      font-size: clamp(1.75rem, 9vw, 2.35rem);
+    }
+
+
   }
 
   .chat-bubble {
@@ -3033,9 +3143,6 @@
     overflow: visible;
   }
 
-  /* has-draft no longer changes the composer layout - the wrap rule above is
-     the same in both states - it only tints .chat-send (see below). */
-
   .chat-form-actions {
     display: flex;
     align-items: center;
@@ -3467,38 +3574,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    /* `color` is in the transition list on purpose: the icon changes colour in
-       every hover state, so without it the icon would snap while the
-       background is still animating. */
-    transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    transition: background 0.15s ease;
   }
 
-  /* Four colour states, in increasing commitment:
-       1. empty, idle    -> transparent (zero colour)
-       2. empty, hover   -> --chat-accent-hover-dim      (muted tint)
-       3. draft, idle    -> --chat-accent-strong         (46% tint)
-       4. draft, hover   -> --chat-accent-strong-hover   (full accent)
-     The two hover rules must stay separate - they intentionally render
-     differently. And `.chat-send:hover` (0,2,0) can never beat
-     `.chat-form.has-draft .chat-send` (0,3,0), so state 4 needs its own
-     `:hover` selector at 0,4,0 rather than sharing the bare one. Keep all of
-     this here: a second bare `.chat-send:hover` further down the sheet cannot
-     out-specify state 4, it only shadows state 2. */
+  /* The composer's three controls share the voice input button's surface:
+     transparent at rest, a faint outline fill on hover. The send button no
+     longer paints an accent circle when there is a draft. */
   .chat-send:hover {
-    background: var(--chat-accent-hover-dim);
-    color: var(--fg);
-    transform: none;
-  }
-
-  .chat-form.has-draft .chat-send:hover {
-    background: var(--chat-accent-strong-hover);
-    color: var(--chat-send-on-accent);
-    transform: none;
-  }
-
-  .chat-form.has-draft .chat-send {
-    background: var(--chat-accent-strong);
-    color: var(--fg);
+    background: var(--btn-outline-hover);
   }
 
   /* Empty composer stays a compact single row (textarea + controls inline).
@@ -3575,11 +3658,11 @@
 
   .chat-expand {
     position: absolute;
-    top: 8px;
-    right: 10px;
+    top: 6px;
+    right: 8px;
     z-index: 3;
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -3605,13 +3688,13 @@
   }
 
   .chat-expand:hover {
-    background: var(--chat-surface-hover);
+    background: var(--btn-outline-hover);
     color: var(--fg);
   }
 
   .chat-expand svg {
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
   }
 
   .chat-expand .chat-expand-close { display: none; }
@@ -4793,6 +4876,14 @@
       gap: 4px;
     }
 
+    .chat-form .welcome-prompts {
+      flex: 0 0 auto;
+    }
+
+    .chat-form .welcome-prompt {
+      min-height: 42px;
+    }
+
     /* flex:0 0 auto resets the basis - in a column container `flex-basis`
        is a HEIGHT, so the inherited `flex:1 1 220px` from the row layout
        above would otherwise give the input a 220px tall box on every phone.
@@ -5567,12 +5658,12 @@
   }
 
   .model-picker-trigger:hover {
-    background: var(--chat-surface-hover);
+    background: var(--btn-outline-hover);
     color: var(--fg);
   }
 
   .model-picker.is-open .model-picker-trigger {
-    background: var(--chat-surface-hover);
+    background: var(--btn-outline-hover);
     color: var(--fg);
   }
 
