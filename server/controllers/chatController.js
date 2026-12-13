@@ -4,7 +4,7 @@ const modelSettings = require('../services/modelSettings');
 const { REPLY_SYNTAX_PROMPT, parseReply, stripHighlights } = require('../services/replySyntax');
 const { TOOL_DEFINITIONS, runTool, isTerminalTool, isShellToolEnabled, isWebToolEnabled, resolveToolName, parseToolArguments, normalizeToolArgs } = require('../services/tools');
 const { isFileToolEnabled } = require('../services/fileTool');
-const { readIdentity, combinePrompts } = require('../services/identity');
+const { readIdentity, resetIdentityFromArchive, combinePrompts } = require('../services/identity');
 const activeTurns = require('../services/activeTurns');
 const conversations = require('../services/conversationService');
 const activityService = require('../services/activityService');
@@ -1069,6 +1069,25 @@ async function updateModelSettings(req, res, next) {
   }
 }
 
+async function resetIdentity(req, res, next) {
+  try {
+    const identity = await resetIdentityFromArchive();
+    res.json({
+      ok: true,
+      identity: {
+        file: identity.file,
+        path: identity.path,
+        bytes: identity.bytes,
+      },
+    });
+  } catch (error) {
+    if (error && (error.code === 'IDENTITY_DISABLED' || error.code === 'IDENTITY_ARCHIVE_MISSING')) {
+      return res.status(error.code === 'IDENTITY_DISABLED' ? 409 : 404).json({ error: error.message });
+    }
+    next(error);
+  }
+}
+
 async function getStats(req, res, next) {
   try {
     const userId = req.user.id;
@@ -1359,6 +1378,7 @@ module.exports = {
   getUsage,
   getModelSettings,
   updateModelSettings,
+  resetIdentity,
   getStats,
   getStorage,
   listConversations,

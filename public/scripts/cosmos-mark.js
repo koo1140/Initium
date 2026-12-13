@@ -20,11 +20,26 @@
   var SCENE_SCALE_X = 0.35;
   var SCENE_SCALE_Y = 0.5;
 
+  // Saturation is painted on the particles instead of the canvas element, so
+  // the pointer can warm just the dust under it. The stylesheet keeps the
+  // brightness dim; these values reproduce the old saturate(20%) base and
+  // push past full colour around the cursor so the bloom reads clearly.
+  var BASE_SATURATION = 0.2;
+  var HOT_SATURATION = 1.35;
+  var HOT_BRIGHTNESS = 1.22;
+  var SAT_LEVELS = 16;
+  var SAT_RISE_SECONDS = 0.14;
+  var SAT_FALL_SECONDS = 1.3;
+  var POINTER_RADIUS_SCALE = 0.42;
+  var POINTER_RADIUS_MIN = 150;
+  var POINTER_RADIUS_MAX = 380;
+
   var motionQuery = window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : null;
 
   var sprites = {};
+  var assets = {};
   var marks = [];
   var resizeFrame = 0;
   var pane = document.querySelector('.chat-wrap');
@@ -205,7 +220,7 @@
     if (!mark.physicsLastTime) {
       mark.physicsLastTime = now;
       projectAllParticles(mark);
-      return;
+      return 0;
     }
 
     elapsed = clamp((now - mark.physicsLastTime) / 1000, 0, 0.05);
@@ -250,6 +265,123 @@
     }
 
     projectAllParticles(mark);
+    return elapsed;
+  }
+
+  // Saturation lives on the particles rather than on the canvas, so the
+  // pointer warms only the dust around it. Each value chases a radial target
+  // and falls back slowly, letting the field cool after the cursor moves on
+  // or leaves the pane.
+  function updateSaturation(mark, elapsed) {
+    if (!mark.pointerActive && !mark.saturationActive) return;
+
+    var groups = [mark.stars, mark.dust, mark.motes, mark.clouds, mark.backgroundStars];
+    var radius = mark.pointerRadius;
+    var radiusSquared = radius * radius;
+    var rise = 1 - Math.exp(-elapsed / SAT_RISE_SECONDS);
+    var fall = 1 - Math.exp(-elapsed / SAT_FALL_SECONDS);
+    var px = mark.pointerX;
+    var py = mark.pointerY;
+    var lit = false;
+    var group;
+    var particle;
+    var dx;
+    var dy;
+    var distanceSquared;
+    var edge;
+    var target;
+    var delta;
+    var i;
+    var j;
+
+    for (i = 0; i < groups.length; i++) {
+      group = groups[i];
+      for (j = 0; j < group.length; j++) {
+        particle = group[j];
+        target = 0;
+
+        if (mark.pointerActive) {
+          dx = particle.x - px;
+          dy = particle.y - py;
+          distanceSquared = dx * dx + dy * dy;
+          if (distanceSquared < radiusSquared) {
+            edge = 1 - Math.sqrt(distanceSquared) / radius;
+            target = edge * edge * (3 - 2 * edge);
+          }
+        }
+
+        delta = target - particle.sat;
+        if (delta > 0) {
+          particle.sat += delta * rise;
+        } else if (delta < 0) {
+          particle.sat += delta * fall;
+        }
+        if (particle.sat > 0.002) lit = true;
+      }
+    }
+
+    mark.saturationActive = lit;
+  }
+
+  function parseColor(value) {
+    var hex;
+    var parts;
+
+    if (typeof value !== 'string') return value;
+    if (value.charAt(0) === '#') {
+      hex = value.slice(1);
+      if (hex.length === 3) {
+        hex = hex.charAt(0) + hex.charAt(0) +
+          hex.charAt(1) + hex.charAt(1) +
+          hex.charAt(2) + hex.charAt(2);
+      }
+      return [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16)
+      ];
+    }
+    parts = value.split(',');
+    return [parseInt(parts[0], 10), parseInt(parts[1], 10), parseInt(parts[2], 10)];
+  }
+
+  // CSS saturate(s) is a luminance mix using the filter spec's Rec. 601
+  // weights. Level 0 is the resting field, the last level oversaturates and
+  // lifts a touch, and building the ramp once turns per-particle work into a
+  // single lookup.
+  function saturationRamp(value) {
+    var rgb = parseColor(value);
+    var luma = 0.213 * rgb[0] + 0.715 * rgb[1] + 0.072 * rgb[2];
+    var ramp = [];
+    var i;
+    var t;
+    var s;
+    var lift;
+
+    for (i = 0; i < SAT_LEVELS; i++) {
+      t = i / (SAT_LEVELS - 1);
+      s = BASE_SATURATION + (HOT_SATURATION - BASE_SATURATION) * t;
+      lift = 1 + (HOT_BRIGHTNESS - 1) * t;
+      ramp.push([
+        clamp(Math.round((luma + (rgb[0] - luma) * s) * lift), 0, 255),
+        clamp(Math.round((luma + (rgb[1] - luma) * s) * lift), 0, 255),
+        clamp(Math.round((luma + (rgb[2] - luma) * s) * lift), 0, 255)
+      ]);
+    }
+    return ramp;
+  }
+
+  function rampStrings(ramp) {
+    return ramp.map(function (color) {
+      return 'rgb(' + color[0] + ',' + color[1] + ',' + color[2] + ')';
+    });
+  }
+
+  function saturationLevel(sat) {
+    var level = Math.round(sat * (SAT_LEVELS - 1));
+    if (level < 0) return 0;
+    if (level > SAT_LEVELS - 1) return SAT_LEVELS - 1;
+    return level;
   }
 
   function makeSprite(r, g, b) {
@@ -275,9 +407,27 @@
     var palette = PALETTES[theme] || PALETTES.dark;
     if (sprites[theme]) return sprites[theme];
     sprites[theme] = palette.sprites.map(function (color) {
-      return makeSprite(color[0], color[1], color[2]);
+      return saturationRamp(color).map(function (level) {
+        return makeSprite(level[0], level[1], level[2]);
+      });
     });
     return sprites[theme];
+  }
+
+  function getAssets(theme) {
+    var palette = PALETTES[theme] || PALETTES.dark;
+    if (assets[theme]) return assets[theme];
+    assets[theme] = {
+      dust: palette.dust.map(function (color) {
+        return rampStrings(saturationRamp(color));
+      }),
+      backgroundStar: rampStrings(saturationRamp(palette.backgroundStar)),
+      flare: rampStrings(saturationRamp(palette.flare)),
+      flareSoft: rampStrings(saturationRamp(palette.flareSoft)),
+      starCore: rampStrings(saturationRamp(palette.starCore)),
+      sphereGlow: saturationRamp(palette.sphereGlow)[0].join(',')
+    };
+    return assets[theme];
   }
 
   function currentTheme() {
@@ -298,6 +448,7 @@
       mark.dust.push({
         position: orbit.position,
         velocity: orbit.velocity,
+        sat: 0,
         r: 0.4 + Math.random() * Math.random() * 1.8,
         c: (Math.random() * 5) | 0,
         ph: Math.random() * TAU,
@@ -312,6 +463,7 @@
       mark.motes.push({
         position: orbit.position,
         velocity: orbit.velocity,
+        sat: 0,
         s: size * (0.012 + Math.random() * 0.03),
         ph: Math.random() * TAU,
         sp: 0.2 + Math.random() * 0.6
@@ -325,6 +477,7 @@
       mark.clouds.push({
         position: orbit.position,
         velocity: orbit.velocity,
+        sat: 0,
         s: size * (0.16 + Math.random() * 0.3),
         c: (Math.random() * 4) | 0,
         ph: Math.random() * TAU,
@@ -342,6 +495,7 @@
       mark.stars.push({
         position: orbit.position,
         velocity: orbit.velocity,
+        sat: 0,
         r: size * (0.0025 + Math.random() * 0.0015),
         ph: Math.random() * TAU,
         sp: 1 + Math.random() * 1.5
@@ -357,6 +511,7 @@
       mark.backgroundStars.push({
         position: orbit.position,
         velocity: orbit.velocity,
+        sat: 0,
         r: 0.3 + Math.random(),
         ph: Math.random() * TAU,
         sp: 0.6 + Math.random() * 2.5
@@ -365,10 +520,11 @@
     projectAllParticles(mark);
   }
 
-  function flare(context, x, y, length, alpha, palette) {
+  function flare(context, x, y, length, alpha, color, softColor) {
     var diagonal = length * 0.45;
 
-    context.strokeStyle = 'rgba(' + palette.flare + ',' + alpha + ')';
+    context.strokeStyle = color;
+    context.globalAlpha = alpha * 0.6;
     context.lineWidth = 1;
     context.beginPath();
     context.moveTo(x - length, y);
@@ -377,7 +533,8 @@
     context.lineTo(x, y + length);
     context.stroke();
 
-    context.strokeStyle = 'rgba(' + palette.flareSoft + ',' + alpha * 0.5 + ')';
+    context.strokeStyle = softColor;
+    context.globalAlpha = alpha * 0.3;
     context.beginPath();
     context.moveTo(x - diagonal, y - diagonal);
     context.lineTo(x + diagonal, y + diagonal);
@@ -386,7 +543,7 @@
     context.stroke();
   }
 
-  function paintGravityWell(mark, palette) {
+  function paintGravityWell(mark, asset) {
     var context = mark.ctx;
     var centerX = mark.width / 2;
     var centerY = mark.height / 2;
@@ -409,9 +566,9 @@
       radiusY
     );
 
-    glow.addColorStop(0, 'rgba(' + palette.sphereGlow + ',0.16)');
-    glow.addColorStop(0.65, 'rgba(' + palette.sphereGlow + ',0.06)');
-    glow.addColorStop(1, 'rgba(' + palette.sphereGlow + ',0)');
+    glow.addColorStop(0, 'rgba(' + asset.sphereGlow + ',0.16)');
+    glow.addColorStop(0.65, 'rgba(' + asset.sphereGlow + ',0.06)');
+    glow.addColorStop(1, 'rgba(' + asset.sphereGlow + ',0)');
 
     context.globalAlpha = 1;
     context.fillStyle = glow;
@@ -425,6 +582,7 @@
     var context = mark.ctx;
     var width = mark.width;
     var palette = PALETTES[mark.theme] || PALETTES.dark;
+    var asset = getAssets(mark.theme);
     var spriteSheet = getSprites(mark.theme);
     var i;
     var item;
@@ -432,16 +590,18 @@
     var pulse;
     var drawSize;
     var boost;
+    var level;
 
     context.clearRect(0, 0, width, mark.height);
     context.globalCompositeOperation = palette.composite;
-    paintGravityWell(mark, palette);
+    paintGravityWell(mark, asset);
 
     for (i = 0; i < mark.backgroundStars.length; i++) {
       item = mark.backgroundStars[i];
       alpha = 0.25 + 0.5 * (0.5 + 0.5 * Math.sin(time * item.sp + item.ph));
+      level = saturationLevel(item.sat);
       context.globalAlpha = alpha * palette.backgroundStarAlpha;
-      context.fillStyle = palette.backgroundStar;
+      context.fillStyle = asset.backgroundStar[level];
       context.beginPath();
       context.arc(item.x, item.y, item.r * 1.3, 0, TAU);
       context.fill();
@@ -451,9 +611,10 @@
       item = mark.clouds[i];
       pulse = 0.75 + 0.25 * Math.sin(time * item.sp + item.ph);
       drawSize = item.s * 1.25 * (1 + 0.06 * Math.sin(time * item.sp * 0.7 + item.ph));
+      level = saturationLevel(item.sat);
       context.globalAlpha = item.a * palette.cloudAlpha * pulse;
       context.drawImage(
-        spriteSheet[item.c],
+        spriteSheet[item.c][level],
         item.x - drawSize / 2,
         item.y - drawSize / 2,
         drawSize,
@@ -465,9 +626,10 @@
       item = mark.motes[i];
       pulse = 0.5 + 0.5 * Math.sin(time * item.sp + item.ph);
       drawSize = item.s * 1.25 * (0.8 + 0.5 * pulse);
+      level = saturationLevel(item.sat);
       context.globalAlpha = 0.12 + 0.38 * pulse;
       context.drawImage(
-        spriteSheet[5],
+        spriteSheet[5][level],
         item.x - drawSize / 2,
         item.y - drawSize / 2,
         drawSize,
@@ -478,8 +640,9 @@
     for (i = 0; i < mark.dust.length; i++) {
       item = mark.dust[i];
       pulse = 0.55 + 0.45 * Math.sin(time * item.sp + item.ph);
+      level = saturationLevel(item.sat);
       context.globalAlpha = pulse * palette.dustAlpha;
-      context.fillStyle = 'rgb(' + palette.dust[item.c] + ')';
+      context.fillStyle = asset.dust[item.c][level];
       context.beginPath();
       context.arc(item.x, item.y, item.r * 1.35, 0, TAU);
       context.fill();
@@ -490,18 +653,26 @@
       pulse = 0.7 + 0.3 * Math.sin(time * item.sp + item.ph);
       boost = 1 + 0.18 * Math.sin(time * 0.5 + item.ph);
       drawSize = item.r * 9.5 * pulse * boost * item.depth;
+      level = saturationLevel(item.sat);
       context.globalAlpha = palette.starLineAlpha * 0.84;
       context.drawImage(
-        spriteSheet[4],
+        spriteSheet[4][level],
         item.x - drawSize / 2,
         item.y - drawSize / 2,
         drawSize,
         drawSize
       );
-      context.globalAlpha = pulse;
-      flare(context, item.x, item.y, item.r * 2.5 * pulse * boost, 0.6, palette);
+      flare(
+        context,
+        item.x,
+        item.y,
+        item.r * 2.5 * pulse * boost,
+        pulse,
+        asset.flare[level],
+        asset.flareSoft[level]
+      );
       context.globalAlpha = 1;
-      context.fillStyle = palette.starCore;
+      context.fillStyle = asset.starCore[level];
       context.beginPath();
       context.arc(item.x, item.y, item.r * 0.6, 0, TAU);
       context.fill();
@@ -541,7 +712,8 @@
       return;
     }
 
-    advanceParticles(mark, now);
+    var elapsed = advanceParticles(mark, now);
+    updateSaturation(mark, elapsed);
     paint(mark, now / 1000);
     mark.frameId = requestAnimationFrame(mark.step);
   }
@@ -572,6 +744,11 @@
     mark.width = width;
     mark.height = height;
     mark.size = Math.min(width, height);
+    mark.pointerRadius = clamp(
+      mark.size * POINTER_RADIUS_SCALE,
+      POINTER_RADIUS_MIN,
+      POINTER_RADIUS_MAX
+    );
     mark.dpr = dpr;
     mark.canvas.width = Math.max(1, Math.round(width * dpr));
     mark.canvas.height = Math.max(1, Math.round(height * dpr));
@@ -592,6 +769,13 @@
   function stopMark(mark) {
     cancelFrame(mark);
     if (resizeObserver) resizeObserver.unobserve(mark.host);
+
+    if (mark.pointerTarget) {
+      mark.pointerTarget.removeEventListener('pointermove', mark.onPointerMove);
+      mark.pointerTarget.removeEventListener('pointerleave', mark.onPointerLeave);
+      mark.pointerTarget.removeEventListener('pointercancel', mark.onPointerLeave);
+      mark.pointerTarget = null;
+    }
 
     var index = marks.indexOf(mark);
     if (index !== -1) marks.splice(index, 1);
@@ -630,6 +814,14 @@
       dpr: 0,
       theme: currentTheme(),
       frameId: 0,
+      pointerX: 0,
+      pointerY: 0,
+      pointerRadius: 0,
+      pointerActive: false,
+      pointerTarget: null,
+      saturationActive: false,
+      onPointerMove: null,
+      onPointerLeave: null,
       dust: [],
       motes: [],
       clouds: [],
@@ -639,6 +831,27 @@
 
     mark.step = function (now) { step(mark, now); };
     marks.push(mark);
+
+    // The canvas is a pointer-events:none backdrop, so the pane around it is
+    // the hover surface. Pointer coordinates live in the same CSS-pixel space
+    // the particles are projected into, which keeps the warm zone under the
+    // cursor when the pane resizes or changes theme.
+    mark.pointerTarget = host.parentElement;
+    if (mark.pointerTarget) {
+      mark.onPointerMove = function (event) {
+        if (event.pointerType === 'touch') return;
+        var rect = mark.canvas.getBoundingClientRect();
+        mark.pointerX = event.clientX - rect.left;
+        mark.pointerY = event.clientY - rect.top;
+        mark.pointerActive = true;
+      };
+      mark.onPointerLeave = function () {
+        mark.pointerActive = false;
+      };
+      mark.pointerTarget.addEventListener('pointermove', mark.onPointerMove, { passive: true });
+      mark.pointerTarget.addEventListener('pointerleave', mark.onPointerLeave, { passive: true });
+      mark.pointerTarget.addEventListener('pointercancel', mark.onPointerLeave, { passive: true });
+    }
 
     if (resizeObserver) resizeObserver.observe(host);
     build(mark);

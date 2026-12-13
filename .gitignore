@@ -24,5 +24,6 @@
 /node_modules/
 
 # The assistant's identity file is local to this machine: it is personal
-# context, not something to publish or overwrite on a pull.
+# context, not something to publish or overwrite on a pull. The shipped default
+# lives in archive/INITIUM.md and is restored from there on first run/reset.
 /INITIUM.md

@@ -28,6 +28,11 @@
     --chat-surface-hover: color-mix(in srgb, var(--bg) 90%, #000);
     --chat-surface-selected: color-mix(in srgb, var(--fg) 8%, var(--chat-sidebar-surface));
     --chat-popover-surface: var(--chat-main-surface);
+    /* Text fields inside the floating dialogs (the history search and the
+       rename prompt). --bg works as a bright well on the light popover, but
+       in dark it is darker than the dialog it sits in, so the theme override
+       below lifts it instead. */
+    --chat-dialog-field-surface: var(--bg);
     --chat-sidebar-surface: color-mix(in srgb, var(--fg) 8%, var(--bg));
     /* Rows stay close to the rail at rest and deepen on hover. */
     --chat-row-surface: color-mix(in srgb, var(--fg) 2%, var(--chat-sidebar-surface));
@@ -100,6 +105,8 @@
        controls enough to remain distinct from the background. */
     --chat-sidebar-surface: #151516;
     --chat-popover-surface: #242426;
+    /* One step up from the popover so the field does not read as a hole. */
+    --chat-dialog-field-surface: color-mix(in srgb, var(--fg) 5%, var(--chat-popover-surface));
     --chat-surface: #222224;
     --chat-surface-selected: color-mix(in srgb, var(--accent) 11%, var(--bg));
     --chat-account-surface: #242426;
@@ -1320,7 +1327,9 @@
     display: block;
     width: 100%;
     height: 100%;
-    filter: saturate(20%) brightness(40%);
+    /* The script paints saturation onto the particles themselves so it can
+       follow the pointer. The element keeps only the dimming brightness. */
+    filter: brightness(40%);
   }
 
   /* A loaded conversation owns the pane; leave the scene faded out behind
@@ -3889,31 +3898,30 @@
     flex-shrink: 0;
     margin: 0 0 10px;
     padding: 0 10px;
-    border: 1px solid var(--nav-border);
+    border: none;
     border-radius: 8px;
-    background: var(--chat-row-surface);
-    color: var(--fg-muted);
+    background: var(--chat-new-button-soft);
+    color: var(--fg);
     font: inherit;
     font-size: 13px;
     text-align: left;
     cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease;
   }
 
   .sidebar-search-btn:hover {
-    background: var(--chat-row-surface-hover);
+    background: var(--chat-new-button);
     color: var(--fg);
   }
 
   .sidebar-search-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
+    outline: none;
   }
 
   .sidebar-search-btn svg {
     flex: none;
-    width: 16px;
-    height: 16px;
+    width: 19px;
+    height: 19px;
   }
 
   .sidebar-search-label {
@@ -4163,7 +4171,9 @@
     align-items: flex-start;
     justify-content: center;
     padding: 7vh 24px 24px;
-    background: var(--chat-backdrop);
+    /* No dimming: the dialog floats over the page and the rest of the UI
+       stays at full brightness behind it. */
+    background: transparent;
     opacity: 0;
     visibility: hidden;
     transition: opacity 0.18s ease, visibility 0.18s;
@@ -4184,22 +4194,40 @@
     transition: transform 0.2s cubic-bezier(.22, 1, .36, 1);
   }
   .history-nav-overlay.is-visible .history-nav-dialog { transform: translateY(0) scale(1); }
-  .history-nav-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-shrink: 0; }
+  /* The heading is centred on the dialog itself; the close button hangs off
+     the right edge so it does not pull the title off-centre. */
+  .history-nav-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 38px;
+    padding: 0 48px;
+    flex-shrink: 0;
+  }
+  .history-nav-head > div { min-width: 0; text-align: center; }
   .history-nav-head h2 { color: var(--fg); font-size: 1.4rem; font-weight: 600; letter-spacing: -0.015em; }
   .history-nav-dialog .settings-modal-close { width: 38px; height: 38px; }
+  .history-nav-head .settings-modal-close { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
   .history-nav-dialog .settings-modal-close svg { width: 15px; height: 15px; }
+  /* Search field and mode switch share one row: the field keeps its 50px
+     height and the switch is docked onto the bottom edge, centred and only
+     as wide as its chips, so it claims no extra room on either side. */
+  .history-nav-search-panel {
+    position: relative;
+    margin-top: 20px;
+    border: 1px solid var(--nav-border);
+    border-radius: 14px;
+    background: var(--chat-dialog-field-surface);
+    flex-shrink: 0;
+  }
   .history-nav-search-wrap {
     display: flex;
     align-items: center;
     gap: 12px;
     height: 50px;
-    margin-top: 20px;
     padding: 0 16px;
-    border: 1px solid var(--nav-border);
-    border-radius: 14px;
-    background: var(--bg);
     color: var(--fg-muted);
-    flex-shrink: 0;
     /* Focus is carried by the caret and the results updating as you type;
        the field draws no active outline of its own. */
     outline: none;
@@ -4211,28 +4239,51 @@
   .history-nav-search-wrap input:focus,
   .history-nav-search-wrap input:focus-visible { outline: none; }
   .history-nav-search-wrap input::placeholder { color: var(--fg-muted); }
-  .history-nav-mode-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-shrink: 0; }
-  .history-nav-mode-label { color: var(--fg-muted); font-size: 12px; font-weight: 650; letter-spacing: 0.02em; }
-  .history-nav-modes { display: inline-flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--chat-row-surface); }
+  /* Flush under the field: the switch's top edge meets the bar's bottom
+     edge, and its top border is dropped so the two outlines never double up
+     where they touch. */
+  .history-nav-mode-row {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    z-index: 1;
+  }
+  /* Track lifts off the field in dark and recesses into it in light, so the
+     chips keep their own step instead of disappearing into the frame. Its
+     top corners are square because that edge is fused to the search bar. */
+  .history-nav-modes {
+    display: inline-flex;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--nav-border);
+    border-top: 0;
+    border-radius: 0 0 11px 11px;
+    background: color-mix(in srgb, var(--fg) 7%, var(--chat-dialog-field-surface));
+  }
   .history-nav-mode {
-    min-height: 32px;
-    padding: 0 16px;
+    min-height: 28px;
+    padding: 0 11px;
     border: 0;
     border-radius: 8px;
     background: transparent;
     color: var(--fg-muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease, padding 0.18s ease;
   }
-  .history-nav-mode:hover { color: var(--fg); }
+  /* Chips sit compact at rest and stretch a little under the pointer. */
+  .history-nav-mode:hover { padding: 0 15px; color: var(--fg); }
   /* Warm yellow, deliberately short of white so the selected chip still
      separates from the dialog surface in both themes. */
   .history-nav-mode.is-active { background: #F2CD5C; color: #2A230D; }
   .history-nav-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .history-nav-list { display: flex; flex-direction: column; gap: 6px; margin: 16px -6px 0; padding: 0 6px; overflow-y: auto; }
+  /* The top margin clears the switch hanging under the search bar. */
+  .history-nav-list { display: flex; flex-direction: column; gap: 6px; margin: 50px -6px 0; padding: 0 6px; overflow-y: auto; }
 
   /* The result list is the search surface's only scrollbar; theme it so it
      belongs to the popup instead of the operating system. */
@@ -4427,7 +4478,7 @@
     color: var(--fg);
     font: inherit;
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 400;
     line-height: 1.35;
     cursor: pointer;
     box-shadow: none;
@@ -4457,6 +4508,8 @@
     width: 19px;
     height: 19px;
     flex-shrink: 0;
+    /* The same hairline as the search glyph: the icons read as one set. */
+    stroke-width: 1.7;
   }
 
   /* ---------- Desktop: flat sidebar rows ----------
@@ -4472,13 +4525,17 @@
       background: transparent;
     }
 
+    .sidebar-search-btn {
+      background: transparent;
+    }
+
     .history-item {
       background: transparent;
     }
   }
 
   .new-chat-label {
-    font-weight: 600;
+    font-weight: 400;
   }
 
   /* ---------- Utilities section ----------
@@ -5512,7 +5569,7 @@
     border-radius: 8px;
     /* Same CALCULATED hairline as the composer: --outline-subtle. */
     border: 1px solid var(--outline-subtle);
-    background: var(--bg);
+    background: var(--chat-dialog-field-surface);
     color: var(--fg);
     font: inherit;
     font-size: 13px;
@@ -5527,7 +5584,7 @@
   .confirm-input:focus,
   .confirm-input:focus-visible {
     border-color: var(--outline-subtle);
-    background: var(--bg);
+    background: var(--chat-dialog-field-surface);
     outline: none;
   }
 

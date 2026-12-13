@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261206-12">
+<link rel="stylesheet" href="/styles/chat.css?v=20261213-2">
 <link rel="stylesheet" href="/styles/usage-charts.css?v=20261205-3">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
@@ -202,7 +202,7 @@
     <div class="chat-messages" id="chat-messages">
       <div class="chat-empty" id="chat-empty">
       <strong class="welcome-headline">What can we make happen?</strong>
-      <span class="welcome-subtitle">Artificial General Intelligence</span>
+      <span class="welcome-subtitle">Advanced AI Agent</span>
       </div>
     </div>
 
@@ -439,6 +439,16 @@
               <select class="settings-select settings-language-select" id="settings-language" aria-label="Language" data-i18n-aria-label="settings.language">
                 <option value="auto">Auto Detect</option>
               </select>
+            </div>
+            <div class="settings-modal-row">
+              <div class="settings-modal-row-text">
+                <h3 data-i18n="settings.identity">Identity</h3>
+                <p data-i18n="settings.identityDesc">Restore the shipped Initium personality from the archived identity file. This replaces the current INITIUM.md.</p>
+              </div>
+              <div class="settings-modal-actions">
+                <span class="settings-profile-status" id="settings-identity-status" aria-live="polite"></span>
+                <button class="btn btn-outline" id="settings-reset-identity" type="button" data-i18n="settings.resetIdentity">Reset personality</button>
+              </div>
             </div>
           </section>
 
@@ -727,16 +737,17 @@
           <svg viewBox="0 0 16 16"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
       </div>
-      <label class="history-nav-search-wrap" for="history-nav-search">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <input id="history-nav-search" type="search" autocomplete="off" placeholder="Search chats" data-i18n-placeholder="historyNav.search">
-      </label>
-      <div class="history-nav-mode-row">
-        <span class="history-nav-mode-label" data-i18n="historyNav.modeLabel">Search in</span>
-        <div class="history-nav-modes" id="history-nav-modes" role="radiogroup" aria-label="Search in" data-i18n-aria-label="historyNav.modeLabel">
-          <button class="history-nav-mode" type="button" role="radio" aria-checked="false" tabindex="-1" data-history-mode="title" data-i18n="historyNav.modeTitle">Title</button>
-          <button class="history-nav-mode" type="button" role="radio" aria-checked="false" tabindex="-1" data-history-mode="content" data-i18n="historyNav.modeContent">Content</button>
-          <button class="history-nav-mode is-active" type="button" role="radio" aria-checked="true" tabindex="0" data-history-mode="both" data-i18n="historyNav.modeBoth">Both</button>
+      <div class="history-nav-search-panel">
+        <label class="history-nav-search-wrap" for="history-nav-search">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <input id="history-nav-search" type="search" autocomplete="off" placeholder="Search chats" data-i18n-placeholder="historyNav.search">
+        </label>
+        <div class="history-nav-mode-row">
+          <div class="history-nav-modes" id="history-nav-modes" role="radiogroup" aria-label="Search in" data-i18n-aria-label="historyNav.modeLabel">
+            <button class="history-nav-mode" type="button" role="radio" aria-checked="false" tabindex="-1" data-history-mode="title" data-i18n="historyNav.modeTitle">Title</button>
+            <button class="history-nav-mode is-active" type="button" role="radio" aria-checked="true" tabindex="0" data-history-mode="both" data-i18n="historyNav.modeBoth">Both</button>
+            <button class="history-nav-mode" type="button" role="radio" aria-checked="false" tabindex="-1" data-history-mode="content" data-i18n="historyNav.modeContent">Content</button>
+          </div>
         </div>
       </div>
       <div class="history-nav-list" id="history-nav-list" role="listbox" aria-label="Chat history"></div>
@@ -816,10 +827,10 @@
   </div>
 
   <script src="/scripts/syntax-highlight.js"></script>
-  <script src="/scripts/cosmos-mark.js?v=20261206-8"></script>
+  <script src="/scripts/cosmos-mark.js?v=20261213-2"></script>
   <script src="/scripts/languages.js?v=20261205-2"></script>
   <script src="/scripts/languages-extra.js?v=20261206-3"></script>
   <script src="/scripts/usage-charts.js?v=20261205-3"></script>
-  <script src="/scripts/chat-app.js?v=20261206-6"></script>
+  <script src="/scripts/chat-app.js?v=20261213-1"></script>
 </body>
 </html>

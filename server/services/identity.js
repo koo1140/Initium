@@ -1,7 +1,8 @@
 // The identity file is how the assistant wakes up knowing who it is. It lives
 // in the project root as INITIUM.md, is read once per turn, and is cached by
 // path + mtime + size so editing it takes effect on the next message without
-// restarting the server.
+// restarting the server. A missing working copy is restored from the shipped
+// archive/INITIUM.md, which is also what "reset personality" copies back.
 //
 // This is server-owned configuration, not user input: the file is authored by
 // the operator of the host, so it is enabled everywhere (including
@@ -12,6 +13,10 @@ const { isFileToolEnabled } = require('./fileTool');
 
 const WORKSPACE_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_IDENTITY_FILE = 'INITIUM.md';
+// The default identity ships with the repo; the working copy is git-ignored so
+// personal notes never conflict on a pull. The archive is the base to start
+// from and the source for "reset personality".
+const DEFAULT_ARCHIVE_FILE = path.join('archive', 'INITIUM.md');
 // An identity is meant to be read, not to eat the context window. Anything
 // longer is cut, and the model is told that it was.
 const MAX_IDENTITY_CHARS = 24000;
@@ -29,6 +34,41 @@ function resolveIdentityPath() {
   const configured = String(process.env.INITIUM_IDENTITY_FILE || '').trim();
   if (!configured) return path.join(WORKSPACE_ROOT, DEFAULT_IDENTITY_FILE);
   return path.resolve(WORKSPACE_ROOT, configured);
+}
+
+// The archive is server-owned as well. It is only a template: editing the
+// working identity never touches it, so a reset stays predictable.
+function resolveArchivePath() {
+  const configured = String(process.env.INITIUM_IDENTITY_ARCHIVE || '').trim();
+  if (!configured) return path.join(WORKSPACE_ROOT, DEFAULT_ARCHIVE_FILE);
+  return path.resolve(WORKSPACE_ROOT, configured);
+}
+
+async function statsIfFile(file) {
+  try {
+    const stats = await fs.stat(file);
+    return stats.isFile() ? stats : null;
+  } catch {
+    return null;
+  }
+}
+
+// A fresh checkout has no working identity, so restore the archived default
+// before the turn reads it. "wx" makes the write a no-op if another turn won
+// the race and created the file first; a read-only host simply keeps running
+// on the built-in prompt.
+async function seedFromArchive(file) {
+  const archive = resolveArchivePath();
+  if (path.resolve(file) === path.resolve(archive)) return false;
+  if (!await statsIfFile(archive)) return false;
+  try {
+    const text = await fs.readFile(archive, 'utf8');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text, { encoding: 'utf8', flag: 'wx' });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function emptyIdentity(file, overrides) {
@@ -50,17 +90,15 @@ async function readIdentity() {
   }
 
   const file = resolveIdentityPath();
-  let stats;
-  try {
-    stats = await fs.stat(file);
-  } catch {
-    // A missing file is a normal state, not an error: the assistant simply has
-    // no identity file and runs on the built-in prompt alone.
+  let stats = await statsIfFile(file);
+  if (!stats) {
+    // A missing working copy is the normal first run, not an error: start from
+    // the archived default. If there is no archive either, the assistant runs
+    // on the built-in prompt alone.
     cache = { key: null, value: null };
-    return emptyIdentity(file);
+    if (await seedFromArchive(file)) stats = await statsIfFile(file);
   }
-  if (!stats.isFile()) {
-    cache = { key: null, value: null };
+  if (!stats) {
     return emptyIdentity(file);
   }
 
@@ -93,6 +131,32 @@ async function readIdentity() {
   };
   cache = { key, value };
   return value;
+}
+
+// Reset is deliberately a plain overwrite: whatever the user wrote in the
+// working file is replaced by the shipped default, and the next turn reads it
+// immediately because the cache is dropped here.
+async function resetIdentityFromArchive() {
+  if (!isIdentityEnabled()) {
+    const error = new Error('The identity file is turned off, so it cannot be reset.');
+    error.code = 'IDENTITY_DISABLED';
+    throw error;
+  }
+
+  const archive = resolveArchivePath();
+  const archiveStats = await statsIfFile(archive);
+  if (!archiveStats) {
+    const error = new Error('The archived identity file is missing, so there is nothing to restore.');
+    error.code = 'IDENTITY_ARCHIVE_MISSING';
+    throw error;
+  }
+
+  const file = resolveIdentityPath();
+  const text = await fs.readFile(archive, 'utf8');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, text, 'utf8');
+  resetIdentityCache();
+  return readIdentity();
 }
 
 // A missing file is not the assistant's problem to ignore: nobody has written
@@ -141,9 +205,12 @@ function resetIdentityCache() {
 module.exports = {
   MAX_IDENTITY_CHARS,
   DEFAULT_IDENTITY_FILE,
+  DEFAULT_ARCHIVE_FILE,
   isIdentityEnabled,
   resolveIdentityPath,
+  resolveArchivePath,
   readIdentity,
+  resetIdentityFromArchive,
   identitySection,
   combinePrompts,
   buildSystemPrompt,

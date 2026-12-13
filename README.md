@@ -18,9 +18,11 @@ A reply keeps generating on the server if the browser tab is closed or another c
 
 ## Identity
 
-`INITIUM.md` in the project root is the assistant's identity file. It is read at the start of every turn and added to the system prompt behind the built-in rules (tools, reply markup), so the assistant wakes up knowing who it is, how it speaks and where it lives. Editing the file takes effect on the next message — no restart, no code change. An empty file leaves the built-in prompt standing alone. If the file is missing and the file tools are enabled, the assistant is told to create it before doing anything else.
+The default identity ships as `archive/INITIUM.md`. The working identity is `INITIUM.md` in the project root: it is git-ignored, so personal notes never conflict on a pull, and it is read at the start of every turn and added to the system prompt behind the built-in rules (tools, reply markup). The assistant therefore wakes up knowing who it is, how it speaks and where it lives. Editing the file takes effect on the next message — no restart, no code change. An empty file leaves the built-in prompt standing alone.
 
-Point `INITIUM_IDENTITY_FILE` at another file (relative paths resolve against the project root) to use a different identity, and set `INITIUM_IDENTITY_ENABLED=false` to ignore it entirely.
+If the working file is missing, the server restores it from the archive automatically, so a fresh checkout starts with the default personality. **Settings → General → Reset personality** does the same thing on demand: it copies the archived default over the current `INITIUM.md`. If the archive is missing too and file tools are enabled, the assistant is told to create an identity before doing anything else.
+
+Point `INITIUM_IDENTITY_FILE` at another file and `INITIUM_IDENTITY_ARCHIVE` at another base (relative paths resolve against the project root) to use a different pair, and set `INITIUM_IDENTITY_ENABLED=false` to ignore the identity entirely.
 
 ## Run
 
@@ -44,6 +46,7 @@ The server strips the `>>` line, turns its items into follow-up chips, leaves ev
 - `public/` — the only directory served over HTTP (pages, styles, scripts, images).
 - `server/` — Express app, routes, controllers and the SQLite-backed services.
 - `data/` — local database files, never served.
+- `archive/` — shipped defaults, including the identity base used on first run and by Reset personality.
 
 ## Checks
 

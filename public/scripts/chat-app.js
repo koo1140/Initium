@@ -4097,6 +4097,46 @@
         });
       }
 
+      /* The archived identity is the shipped base, so a reset only replaces
+         the working INITIUM.md: the user's own file is lost, which is why it
+         asks first. The next turn reads the restored text from disk. */
+      function resetPersonality() {
+        customConfirm({
+          title: translate('settings.resetIdentityTitle'),
+          message: translate('settings.resetIdentityConfirm'),
+          confirmText: translate('settings.resetIdentity'),
+          danger: true
+        }).then(function (confirmed) {
+          if (!confirmed) return;
+          settingsResetIdentityBtn.disabled = true;
+          if (settingsIdentityStatus) {
+            settingsIdentityStatus.textContent = translate('settings.identityResetting');
+          }
+          fetch('/api/chat/identity/reset', { method: 'POST' })
+            .then(function (response) {
+              return response.json().catch(function () { return {}; }).then(function (body) {
+                if (!response.ok) {
+                  throw new Error(body.error || translate('settings.identityResetFailed'));
+                }
+                return body;
+              });
+            })
+            .then(function () {
+              if (settingsIdentityStatus) {
+                settingsIdentityStatus.textContent = translate('settings.identityResetDone');
+              }
+            })
+            .catch(function (error) {
+              if (settingsIdentityStatus) {
+                settingsIdentityStatus.textContent = error.message || translate('settings.identityResetFailed');
+              }
+            })
+            .then(function () {
+              settingsResetIdentityBtn.disabled = false;
+            });
+        });
+      }
+
       /* Deleting the account is permanent and takes the chats with it, so
          the user confirms, waits through a cooling-off period, confirms once
          more, and then enters their password before the request goes out. */
@@ -8409,6 +8449,9 @@
       if (settingsDeleteAllBtn) settingsDeleteAllBtn.addEventListener('click', deleteAllConversations);
       var settingsDeleteAccountBtn = document.getElementById('settings-delete-account');
       if (settingsDeleteAccountBtn) settingsDeleteAccountBtn.addEventListener('click', deleteAccount);
+      var settingsResetIdentityBtn = document.getElementById('settings-reset-identity');
+      var settingsIdentityStatus = document.getElementById('settings-identity-status');
+      if (settingsResetIdentityBtn) settingsResetIdentityBtn.addEventListener('click', resetPersonality);
 
       // Appearance controls
       var USER_OUTLINE_STYLE_KEY = 'initium-user-outline-style';
@@ -9257,6 +9300,14 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'settings.close': 'Close settings',
           'settings.language': 'Language',
           'settings.languageDesc': 'Choose the interface language. Auto Detect follows your browser.',
+          'settings.identity': 'Identity',
+          'settings.identityDesc': 'Restore the shipped Initium personality from the archived identity file. This replaces the current INITIUM.md.',
+          'settings.resetIdentity': 'Reset personality',
+          'settings.resetIdentityTitle': 'Reset personality',
+          'settings.resetIdentityConfirm': 'Replace your current INITIUM.md with the archived default? Your personal notes in that file will be lost.',
+          'settings.identityResetting': 'Restoring the archived identity…',
+          'settings.identityResetDone': 'Default personality restored.',
+          'settings.identityResetFailed': 'Could not reset the identity file.',
           'settings.theme': 'Theme',
           'settings.themeDesc': 'Choose light or dark.',
           'settings.style': 'Style',
