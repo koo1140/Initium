@@ -36,13 +36,27 @@ async function withIdentityFile(contents, run) {
   }
 }
 
-test('the project ships an identity file that is read by default', async () => {
+test('the default identity file resolves to the workspace root and is read', async () => {
+  const previousFile = process.env.INITIUM_IDENTITY_FILE;
+  delete process.env.INITIUM_IDENTITY_FILE;
   resetIdentityCache();
-  const identity = await readIdentity();
-  assert.equal(identity.found, true);
-  assert.equal(identity.file, 'INITIUM.md');
-  assert.match(identity.text, /Initium/);
-  assert.equal(identity.enabled, true);
+  try {
+    // INITIUM.md is local, git-ignored configuration, so a clean checkout
+    // has no file. The default read must report whether it exists instead of
+    // requiring one, while still pointing at the project root.
+    assert.equal(resolveIdentityPath(), path.resolve(__dirname, '..', '..', 'INITIUM.md'));
+    const stats = await fs.stat(resolveIdentityPath()).catch(() => null);
+    const expectedFound = Boolean(stats && stats.isFile());
+    const identity = await readIdentity();
+    assert.equal(identity.found, expectedFound);
+    assert.equal(identity.file, 'INITIUM.md');
+    assert.equal(identity.enabled, true);
+    if (expectedFound) assert.ok(identity.text.length > 0);
+  } finally {
+    if (previousFile === undefined) delete process.env.INITIUM_IDENTITY_FILE;
+    else process.env.INITIUM_IDENTITY_FILE = previousFile;
+    resetIdentityCache();
+  }
 });
 
 test('a relative override resolves against the workspace root', () => {
