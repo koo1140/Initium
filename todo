@@ -1,1 +1,12 @@
-ill have to update settings , search chats, rename popup, smart suggestions (non AI), agent settings in input bar, remove activities, remake context window calculator from ground up + image inputs + assistant response md highlighting and display and tool calls collapse 
+ill have to update settings 
+
+
+smart suggestions (non AI), 
+agent settings in input bar, 
+remove activities,
+ remake context window calculator from ground up 
+ + image inputs 
+ + assistant response md highlighting and display and tool calls collapse 
+
+ make search chat and chat history load in chunks. 
+ make chat history have some separators that show like "today", "yesterday", "this week", "last week", "last month" then "{date}" (based on month) and if no today then doesnt show the separator etc.
