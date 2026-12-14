@@ -33,12 +33,16 @@
        in dark it is darker than the dialog it sits in, so the theme override
        below lifts it instead. */
     --chat-dialog-field-surface: var(--bg);
-    --chat-sidebar-surface: color-mix(in srgb, var(--fg) 8%, var(--bg));
+    --chat-sidebar-surface: color-mix(in srgb, var(--fg) 4%, var(--bg));
     /* Rows stay close to the rail at rest and deepen on hover. */
     --chat-row-surface: color-mix(in srgb, var(--fg) 2%, var(--chat-sidebar-surface));
     --chat-row-surface-hover: color-mix(in srgb, var(--fg) 5%, var(--chat-sidebar-surface));
     --chat-account-surface: color-mix(in srgb, var(--fg) 3%, var(--chat-sidebar-surface));
-    --chat-account-surface-hover: color-mix(in srgb, var(--fg) 7%, var(--chat-sidebar-surface));
+    /* The sidebar foot button sits a step darker than the shared account
+       surface above (which also drives the composer and top controls), so
+       it keeps its own token; its hover token was already button-only. */
+    --chat-sidebar-account-surface: color-mix(in srgb, var(--fg) 7%, var(--chat-sidebar-surface));
+    --chat-account-surface-hover: color-mix(in srgb, var(--fg) 11%, var(--chat-sidebar-surface));
     --chat-new-button-soft: color-mix(in srgb, var(--fg) 3%, var(--chat-sidebar-surface));
     --chat-accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
     /* Composer, user bubbles and the input stack match the account control. */
@@ -103,19 +107,22 @@
     --chat-main-surface: #1c1c1e;
     /* Keep the rail darker than the brighter chat pane while lifting its
        controls enough to remain distinct from the background. */
-    --chat-sidebar-surface: #151516;
+    --chat-sidebar-surface: #1c1c1d;
     --chat-popover-surface: #242426;
     /* One step up from the popover so the field does not read as a hole. */
     --chat-dialog-field-surface: color-mix(in srgb, var(--fg) 5%, var(--chat-popover-surface));
     --chat-surface: #222224;
     --chat-surface-selected: color-mix(in srgb, var(--accent) 11%, var(--bg));
-    --chat-account-surface: #242426;
-    --chat-account-surface-hover: #2c2c2f;
-    --chat-row-surface: #1d1d1f;
-    --chat-row-surface-hover: #272729;
-    --chat-new-button-soft: #222224;
-    --chat-new-button: #29292c;
-    --chat-new-button-hover: #303033;
+    --chat-account-surface: #28282a;
+    /* Dark counterpart of the light sidebar-account token above: the foot
+       button sits darker than the shared account surface (top controls). */
+    --chat-sidebar-account-surface: #232325;
+    --chat-account-surface-hover: #2b2b2d;
+    --chat-row-surface: #242426;
+    --chat-row-surface-hover: #2e2e30;
+    --chat-new-button-soft: #29292b;
+    --chat-new-button: #303033;
+    --chat-new-button-hover: #37373a;
     --chat-input-surface: var(--chat-surface-hover);
     --chat-input-focus-surface: #363639;
     /* Tune the hovered cell separately from the lighter row/column bands. */
@@ -4082,9 +4089,75 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--fg);
+  }
+
+  /* Hover marquee for long titles: the track holds two identical copies and
+     travels by exactly one copy's width (--history-title-marquee-distance,
+     set from JS where the copy is measured), so the loop point lands the
+     second copy where the first started and the seam is invisible. The
+     28px right padding on each copy is part of that distance and is the
+     gap between the end of one copy and the start of the next; the JS
+     measurement subtracts the same 28px to learn the text's own width.
+     Short titles never get .is-overflowing and never move. */
+  .history-item-title-track {
+    display: flex;
+    width: max-content;
+    white-space: nowrap;
+  }
+
+  .history-item-title-text {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding-right: 28px;
+  }
+
+  /* At rest a long title is clipped by the same fade the foot uses instead
+     of an ellipsis (text-overflow cannot reach text inside the flex track);
+     the fade lifts while the marquee plays. */
+  .history-item-title.is-overflowing {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+  }
+
+  html[dir="rtl"] .history-item-title.is-overflowing {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 16px), transparent);
+  }
+
+  @keyframes history-title-marquee {
+    to { transform: translateX(calc(-1 * var(--history-title-marquee-distance, 50%))); }
+  }
+
+  @keyframes history-title-marquee-rtl {
+    to { transform: translateX(var(--history-title-marquee-distance, 50%)); }
+  }
+
+  @media (hover: hover) {
+    .history-item:hover .history-item-title.is-overflowing,
+    .history-item:focus-visible .history-item-title.is-overflowing {
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+
+    .history-item:hover .history-item-title.is-overflowing .history-item-title-track,
+    .history-item:focus-visible .history-item-title.is-overflowing .history-item-title-track {
+      animation: history-title-marquee var(--history-title-marquee-duration, 6s) linear 0.35s infinite;
+      will-change: transform;
+    }
+
+    html[dir="rtl"] .history-item:hover .history-item-title.is-overflowing .history-item-title-track,
+    html[dir="rtl"] .history-item:focus-visible .history-item-title.is-overflowing .history-item-title-track {
+      animation-name: history-title-marquee-rtl;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .history-item:hover .history-item-title.is-overflowing .history-item-title-track,
+    .history-item:focus-visible .history-item-title.is-overflowing .history-item-title-track {
+      animation: none;
+    }
   }
 
   .history-section-label {
@@ -4210,27 +4283,66 @@
   .history-nav-dialog .settings-modal-close { width: 38px; height: 38px; }
   .history-nav-head .settings-modal-close { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
   .history-nav-dialog .settings-modal-close svg { width: 15px; height: 15px; }
-  /* Search field and mode switch share one row: the field keeps its 50px
-     height and the switch is docked onto the bottom edge, centred and only
-     as wide as its chips, so it claims no extra room on either side. */
+  /* Search field and mode switch share one row: the switch is docked onto
+     the bottom edge, centred, and sized as a share of the panel so it
+     resizes along with the bar. At rest the panel is compact (narrower and a
+     little shorter) and centred; while it holds focus, or has a query, it
+     expands to the dialog's full width. The sizing lives on the panel
+     because the panel carries the border and surface the wrap sits on. */
   .history-nav-search-panel {
     position: relative;
-    margin-top: 20px;
+    width: 68%;
+    min-width: min(360px, 100%);
+    margin: 20px auto 0;
     border: 1px solid var(--nav-border);
     border-radius: 14px;
     background: var(--chat-dialog-field-surface);
     flex-shrink: 0;
+    /* Scale is the bounce layer: layout width/height below do the plain
+       expansion (undistorted text, correct flow), while this transform
+       sits at .97 at rest and springs through the keyframes on expansion,
+       so the overshoot lands on both axes at once. */
+    transform: scale(.97);
+    transform-origin: center;
+    transition: width 0.38s cubic-bezier(.22, 1, .36, 1), transform 0.38s cubic-bezier(.22, 1, .36, 1);
+  }
+  @keyframes history-nav-search-bounce {
+    0% { transform: scale(.97); }
+    55% { transform: scale(1.06, 1.09); }
+    78% { transform: scale(.99, .98); }
+    100% { transform: scale(1); }
+  }
+  .history-nav-search-panel:focus-within,
+  .history-nav-search-panel:has(input:not(:placeholder-shown)) {
+    width: 100%;
+    transform: scale(1);
+    transition: width 0.55s cubic-bezier(.22, 1, .36, 1);
+    animation: history-nav-search-bounce 0.55s cubic-bezier(.22, 1, .36, 1) both;
   }
   .history-nav-search-wrap {
     display: flex;
     align-items: center;
     gap: 12px;
-    height: 50px;
+    height: 44px;
     padding: 0 16px;
     color: var(--fg-muted);
     /* Focus is carried by the caret and the results updating as you type;
        the field draws no active outline of its own. */
     outline: none;
+    transition: height 0.38s cubic-bezier(.22, 1, .36, 1);
+  }
+  .history-nav-search-panel:focus-within .history-nav-search-wrap,
+  .history-nav-search-panel:has(input:not(:placeholder-shown)) .history-nav-search-wrap {
+    height: 50px;
+    transition: height 0.55s cubic-bezier(.22, 1, .36, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .history-nav-search-panel,
+    .history-nav-search-wrap { transition: none; }
+    .history-nav-search-panel:focus-within,
+    .history-nav-search-panel:has(input:not(:placeholder-shown)) { animation: none; transition: none; }
+    .history-nav-search-panel:focus-within .history-nav-search-wrap,
+    .history-nav-search-panel:has(input:not(:placeholder-shown)) .history-nav-search-wrap { transition: none; }
   }
   .history-nav-search-wrap:focus,
   .history-nav-search-wrap:focus-within { outline: none; }
@@ -4251,9 +4363,12 @@
     align-items: center;
     z-index: 1;
   }
-  /* Track lifts off the field in dark and recesses into it in light, so the
-     chips keep their own step instead of disappearing into the frame. Its
-     top corners are square because that edge is fused to the search bar. */
+  /* Track shares the search bar's surface so the two read as one field. Its
+     top corners are square because that edge is fused to the search bar.
+     It keeps its natural (content) size and scales uniformly instead of
+     stretching: .93 at rest (compound with the panel's own .97, so almost
+     the same rendered size), 1 when expanded, growing down from the docked
+     top edge. The panel's scale bounce carries it past 1 on both axes too. */
   .history-nav-modes {
     display: inline-flex;
     gap: 3px;
@@ -4261,11 +4376,19 @@
     border: 1px solid var(--nav-border);
     border-top: 0;
     border-radius: 0 0 11px 11px;
-    background: color-mix(in srgb, var(--fg) 7%, var(--chat-dialog-field-surface));
+    background: var(--chat-dialog-field-surface);
+    transform: scale(.93);
+    transform-origin: top center;
+    transition: transform 0.38s cubic-bezier(.22, 1, .36, 1);
+  }
+  .history-nav-search-panel:focus-within .history-nav-modes,
+  .history-nav-search-panel:has(input:not(:placeholder-shown)) .history-nav-modes {
+    transform: scale(1);
+    transition: transform 0.55s cubic-bezier(.34, 1.42, .64, 1);
   }
   .history-nav-mode {
     min-height: 28px;
-    padding: 0 11px;
+    padding: 0 15px;
     border: 0;
     border-radius: 8px;
     background: transparent;
@@ -4276,12 +4399,17 @@
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease, padding 0.18s ease;
   }
-  /* Chips sit compact at rest and stretch a little under the pointer. */
-  .history-nav-mode:hover { padding: 0 15px; color: var(--fg); }
+  /* Chips sit at their natural width and stretch a little under the pointer. */
+  .history-nav-mode:hover { padding: 0 19px; color: var(--fg); }
   /* Warm yellow, deliberately short of white so the selected chip still
      separates from the dialog surface in both themes. */
   .history-nav-mode.is-active { background: #F2CD5C; color: #2A230D; }
   .history-nav-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) {
+    .history-nav-modes { transition: none; }
+    .history-nav-search-panel:focus-within .history-nav-modes,
+    .history-nav-search-panel:has(input:not(:placeholder-shown)) .history-nav-modes { transition: none; }
+  }
   /* The top margin clears the switch hanging under the search bar. */
   .history-nav-list { display: flex; flex-direction: column; gap: 6px; margin: 50px -6px 0; padding: 0 6px; overflow-y: auto; }
 
@@ -4571,7 +4699,7 @@
     padding: 10px;
     border-radius: 8px;
     border: none;
-    background: var(--chat-account-surface);
+    background: var(--chat-sidebar-account-surface);
     color: var(--fg);
     font: inherit;
     text-align: left;

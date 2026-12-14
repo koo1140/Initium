@@ -3490,6 +3490,48 @@
         return cleaned || 'New chat';
       }
 
+      /* Sidebar titles that overflow their row play as a looping marquee on
+         hover. The title element holds a track with two identical copies;
+         refreshHistoryTitleMarquee() measures one copy against the visible
+         box and, only when the text is wider, marks the element
+         .is-overflowing and hands the CSS animation its travel distance
+         (one copy incl. its trailing gap) and a duration at a fixed
+         reading speed, so short titles loop quickly and long ones do not
+         race. Measured on hover/focus (the box the user actually sees,
+         action buttons and all), on load, on rename and on resize. The
+         28px here mirrors the copy padding in chat.css. */
+      var HISTORY_TITLE_MARQUEE_GAP = 28;
+      var HISTORY_TITLE_MARQUEE_PX_PER_SEC = 70;
+
+      function refreshHistoryTitleMarquee(titleEl) {
+        if (!titleEl) return;
+        var copy = titleEl.querySelector('.history-item-title-text');
+        if (!copy) return;
+        var containerWidth = titleEl.clientWidth;
+        var copyWidth = copy.getBoundingClientRect().width;
+        if (!containerWidth || !copyWidth) return;
+        var overflowing = copyWidth - HISTORY_TITLE_MARQUEE_GAP > containerWidth + 1;
+        titleEl.classList.toggle('is-overflowing', overflowing);
+        if (overflowing) {
+          titleEl.style.setProperty('--history-title-marquee-distance', copyWidth.toFixed(1) + 'px');
+          titleEl.style.setProperty('--history-title-marquee-duration', Math.max(1.5, copyWidth / HISTORY_TITLE_MARQUEE_PX_PER_SEC).toFixed(2) + 's');
+        }
+      }
+
+      function setHistoryItemTitle(titleEl, title) {
+        if (!titleEl) return;
+        titleEl.querySelectorAll('.history-item-title-text').forEach(function (textEl) {
+          textEl.textContent = title;
+        });
+        refreshHistoryTitleMarquee(titleEl);
+      }
+
+      window.addEventListener('resize', function () {
+        historyList.querySelectorAll('.history-item-title').forEach(function (titleEl) {
+          refreshHistoryTitleMarquee(titleEl);
+        });
+      });
+
       function applyConversationTitle(conversationId, title) {
         if (!conversationId || typeof title !== 'string' || !title) return;
         conversationTitles[conversationId] = title;
@@ -3498,7 +3540,7 @@
         historyList.querySelectorAll('.history-item').forEach(function (item) {
           if (item.getAttribute('data-id') !== conversationId) return;
           var titleEl = item.querySelector('.history-item-title');
-          if (titleEl) titleEl.textContent = title;
+          if (titleEl) setHistoryItemTitle(titleEl, title);
         });
 
         // The row's options popup is appended to document.body, so it is not
@@ -3574,8 +3616,26 @@
         var displayTitle = currentTitleFor(conversation.id);
         var title = document.createElement('span');
         title.className = 'history-item-title';
-        title.textContent = displayTitle;
+        // Two copies for the hover marquee (see refreshHistoryTitleMarquee);
+        // the second is hidden from assistive tech so the row's name is
+        // still read once. setHistoryItemTitle() keeps both in step.
+        var titleTrack = document.createElement('span');
+        titleTrack.className = 'history-item-title-track';
+        var titleText = document.createElement('span');
+        titleText.className = 'history-item-title-text';
+        titleText.textContent = displayTitle;
+        var titleTextLoop = document.createElement('span');
+        titleTextLoop.className = 'history-item-title-text';
+        titleTextLoop.setAttribute('aria-hidden', 'true');
+        titleTextLoop.textContent = displayTitle;
+        titleTrack.appendChild(titleText);
+        titleTrack.appendChild(titleTextLoop);
+        title.appendChild(titleTrack);
         item.appendChild(title);
+        // The row is measured on hover/focus from here on; this first pass
+        // (after the caller appends the row) marks long titles so their
+        // resting fade is in place before the first hover.
+        requestAnimationFrame(function () { refreshHistoryTitleMarquee(title); });
 
         var actionMenu = document.createElement('div');
         actionMenu.className = 'history-item-menu';
@@ -3622,6 +3682,16 @@
         actionMenu.appendChild(renameBtn);
         actionMenu.appendChild(del);
         document.body.appendChild(actionMenu);
+        // Re-measure for the hover marquee on entry (and on keyboard focus,
+        // where there is no hover): the box can differ from load time when
+        // the sidebar has been resized or the font has swapped in.
+        item.addEventListener('pointerenter', function (event) {
+          if (event.pointerType === 'touch') return;
+          refreshHistoryTitleMarquee(title);
+        });
+        item.addEventListener('focus', function () {
+          refreshHistoryTitleMarquee(title);
+        });
         // Hover opens the popup straight from the row. It waits a beat so
         // merely dragging across the list does not strobe every row's popup,
         // and it closes late enough to let the pointer travel into the popup.
@@ -10805,7 +10875,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
         var stored = currentTitleFor(conversationId);
         if (stored) return stored;
         var item = historyList.querySelector('.history-item[data-id="' + conversationId + '"] .history-item-title');
-        return item ? item.textContent : null;
+        if (!item) return null;
+        // The sidebar title holds two marquee copies; read only the first.
+        var firstText = item.querySelector('.history-item-title-text');
+        return firstText ? firstText.textContent : item.textContent;
       }
 
       window.addEventListener('popstate', function (event) {
