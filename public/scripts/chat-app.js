@@ -3625,7 +3625,9 @@
         titleText.className = 'history-item-title-text';
         titleText.textContent = displayTitle;
         var titleTextLoop = document.createElement('span');
-        titleTextLoop.className = 'history-item-title-text';
+        // The -loop copy stays display:none until the title is measured as
+        // overflowing (see chat.css), so fitting titles are never doubled.
+        titleTextLoop.className = 'history-item-title-text history-item-title-text-loop';
         titleTextLoop.setAttribute('aria-hidden', 'true');
         titleTextLoop.textContent = displayTitle;
         titleTrack.appendChild(titleText);

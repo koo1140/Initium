@@ -4113,6 +4113,18 @@
     padding-right: 28px;
   }
 
+  /* The loop copy only renders when the title actually overflows: a title
+     that fits keeps a single copy, so no duplicate peeks in after the gap
+     at the end of the first copy. An overflowing first copy is wider than
+     the box, so its loop copy starts offscreen either way. */
+  .history-item-title-text-loop {
+    display: none;
+  }
+
+  .history-item-title.is-overflowing .history-item-title-text-loop {
+    display: block;
+  }
+
   /* At rest a long title is clipped by the same fade the foot uses instead
      of an ellipsis (text-overflow cannot reach text inside the flex track);
      the fade lifts while the marquee plays. */
@@ -4143,7 +4155,7 @@
 
     .history-item:hover .history-item-title.is-overflowing .history-item-title-track,
     .history-item:focus-visible .history-item-title.is-overflowing .history-item-title-track {
-      animation: history-title-marquee var(--history-title-marquee-duration, 6s) linear 0.35s infinite;
+      animation: history-title-marquee var(--history-title-marquee-duration, 6s) linear infinite;
       will-change: transform;
     }
 
