@@ -101,6 +101,22 @@
     --chat-foot-avatar-h: 36px;
     --chat-foot-row-h: 56px;
     --chat-foot-pad-b: 12px;
+    /* ---------- Settings page surfaces ----------
+       Settings is a full-page workspace inside the chat shell, so it climbs
+       the chat surface ladder (page -> card -> inset -> field) instead of
+       the global --bg/--surface-raised pair. That pair collapses in dark:
+       --surface-raised IS --bg there, so every settings card flattened into
+       the page and only its border said a new layer had started. The chat
+       tokens already step apart in both themes - main surface, then the
+       popover surface, then the main surface again as the inset - and the
+       hairline is the same --outline-subtle the composer and dialogs use.
+       Page and border need no dark override: they reference tokens that
+       flip themselves. Only the steps that diverge get one below. */
+    --settings-page-surface: var(--chat-main-surface);
+    --settings-card-surface: var(--surface-raised);
+    --settings-inset-surface: var(--bg);
+    --settings-field-surface: var(--surface-raised);
+    --settings-border: var(--outline-subtle);
   }
 
   html[data-theme="dark"] {
@@ -147,6 +163,13 @@
     --chat-backdrop: rgba(0, 0, 0, .66);
     --chat-shadow-menu: 0 10px 28px rgba(0, 0, 0, .42);
     --chat-shadow-dialog: 0 24px 64px rgba(0, 0, 0, .58);
+    /* Settings steps that diverge from the light pair: cards lift to the
+       popover surface above the page, insets drop back to the main surface
+       below them, and fields use the lifted dialog-field surface so they
+       stay readable inside an inset card. */
+    --settings-card-surface: var(--chat-popover-surface);
+    --settings-inset-surface: var(--chat-main-surface);
+    --settings-field-surface: var(--chat-dialog-field-surface);
   }
   /* The shared outline token follows the foreground color in each theme. */
   html[data-theme="light"] {
@@ -4185,6 +4208,17 @@
     text-transform: uppercase;
   }
 
+  /* Date separators in the history list reuse the section label's voice.
+     The first one opens the list, so it keeps the full 18px gap below the
+     Utilities section; later groups sit a touch tighter. */
+  .history-group-label {
+    padding-top: 14px;
+  }
+
+  .history-list .history-group-label:first-child {
+    padding-top: 18px;
+  }
+
   .history-item:hover {
     background: var(--chat-row-surface-hover);
   }
@@ -4266,11 +4300,12 @@
   .history-nav-overlay[hidden] { display: none; }
   .history-nav-overlay.is-visible { opacity: 1; visibility: visible; }
   .history-nav-dialog {
+    position: relative;
     display: flex;
     flex-direction: column;
     width: min(820px, 100%);
     max-height: min(80vh, 780px);
-    padding: 28px 32px 20px;
+    padding: 20px 32px 20px;
     border: 1px solid var(--outline-subtle);
     border-radius: 24px;
     background: var(--chat-popover-surface);
@@ -4279,21 +4314,12 @@
     transition: transform 0.2s cubic-bezier(.22, 1, .36, 1);
   }
   .history-nav-overlay.is-visible .history-nav-dialog { transform: translateY(0) scale(1); }
-  /* The heading is centred on the dialog itself; the close button hangs off
-     the right edge so it does not pull the title off-centre. */
-  .history-nav-head {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 38px;
-    padding: 0 48px;
-    flex-shrink: 0;
-  }
-  .history-nav-head > div { min-width: 0; text-align: center; }
-  .history-nav-head h2 { color: var(--fg); font-size: 1.4rem; font-weight: 600; letter-spacing: -0.015em; }
-  .history-nav-dialog .settings-modal-close { width: 38px; height: 38px; }
-  .history-nav-head .settings-modal-close { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+  /* No visible heading: the close button floats in the dialog's top-right
+     corner on its own, so the centred title row (and the search panel's
+     20px gap under it) is gone. The panel's top margin below clears the
+     button, since the panel expands to the dialog's full width on focus
+     and would otherwise slide underneath it. */
+  .history-nav-dialog .settings-modal-close { position: absolute; top: 14px; right: 16px; width: 38px; height: 38px; }
   .history-nav-dialog .settings-modal-close svg { width: 15px; height: 15px; }
   /* Search field and mode switch share one row: the switch is docked onto
      the bottom edge, centred, and sized as a share of the panel so it
@@ -4305,7 +4331,8 @@
     position: relative;
     width: 68%;
     min-width: min(360px, 100%);
-    margin: 20px auto 0;
+    /* Clears the floating close button in the corner above (see .history-nav-dialog). */
+    margin: 40px auto 0;
     border: 1px solid var(--nav-border);
     border-radius: 14px;
     background: var(--chat-dialog-field-surface);
@@ -4464,6 +4491,18 @@
   .history-nav-list::-webkit-scrollbar-corner {
     background: transparent;
   }
+  /* Date separators in the search results, in the sidebar label's voice
+     but sized for the dialog's wider rows. */
+  .history-nav-group-label {
+    margin: 12px 0 0;
+    padding: 0 16px;
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .history-nav-list .history-nav-group-label:first-child { margin-top: 4px; }
   .history-nav-row { position: relative; display: flex; width: 100%; }
   .history-nav-item {
     display: flex;
@@ -4526,13 +4565,35 @@
   }
   .history-nav-item-meta { width: 100%; overflow: hidden; color: var(--fg-muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
   .history-nav-empty { margin: 22px 0 4px; color: var(--fg-muted); font-size: 13px; text-align: center; }
+  /* Pinned under the scrolling list, so the next chunk is reachable
+     without scrolling to the end of the results first. */
+  .history-nav-load-more {
+    flex-shrink: 0;
+    width: 100%;
+    min-height: 36px;
+    margin-top: 10px;
+    padding: 6px 10px;
+    border: 1px dashed var(--nav-border);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .history-nav-load-more:hover { color: var(--fg); background: var(--chat-surface-hover); }
+  .history-nav-load-more[disabled] { opacity: 0.55; cursor: wait; }
+  .history-nav-load-more[hidden] { display: none; }
   .history-nav-status { margin-top: 8px; color: var(--fg-muted); font-size: 12px; text-align: center; }
   .history-nav-status:empty { display: none; }
   @media (max-width: 600px) {
     .history-nav-overlay { align-items: flex-end; padding: 0; }
     .history-nav-dialog { width: 100%; max-height: 88vh; border-radius: 24px 24px 0 0; padding: 22px 18px calc(16px + env(safe-area-inset-bottom)); transform: translateY(18px); }
     .history-nav-overlay.is-visible .history-nav-dialog { transform: translateY(0); }
-    .history-nav-dialog .settings-modal-close { width: 34px; height: 34px; }
+    .history-nav-dialog .settings-modal-close { top: 12px; right: 18px; width: 34px; height: 34px; }
+    /* In the bottom sheet the search panel runs full width, so it drops
+       below the floating close button instead of sliding underneath it. */
+    .history-nav-search-panel { margin-top: 36px; }
   }
 
   .history-item:hover .history-item-rename,
@@ -5287,11 +5348,11 @@
     flex-shrink: 0;
     margin-top: 20px;
     padding: 20px 22px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 20px;
     background:
       radial-gradient(120% 180% at 100% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 55%),
-      var(--surface-raised);
+      var(--settings-card-surface);
     display: flex;
     align-items: center;
     gap: 18px;
@@ -5319,7 +5380,7 @@
     overflow: hidden;
     background-size: cover;
     background-position: center;
-    box-shadow: 0 0 0 3px var(--surface-raised), 0 0 0 4px var(--nav-border);
+    box-shadow: 0 0 0 3px var(--settings-card-surface), 0 0 0 4px var(--settings-border);
   }
 
   .settings-identity-status {
@@ -5328,7 +5389,7 @@
     bottom: -2px;
     width: 22px;
     height: 22px;
-    border: 2px solid var(--surface-raised);
+    border: 2px solid var(--settings-card-surface);
     border-radius: 50%;
     background: var(--chat-success);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--chat-success) 35%, transparent);
@@ -5600,7 +5661,7 @@
       align-items: stretch;
       justify-content: stretch;
       padding: 0;
-      background: var(--bg);
+      background: var(--settings-page-surface);
     }
 
     .settings-modal {
@@ -5632,7 +5693,7 @@
       top: 0;
       z-index: 2;
       padding: calc(12px + env(safe-area-inset-top)) 18px 12px;
-      background: var(--bg);
+      background: var(--settings-page-surface);
     }
 
     /* The identity card is inset from the edges like the rows below it. */
@@ -5918,12 +5979,14 @@
     .model-picker-trigger { transition: none; }
   }
 
-  /* Settings is a workspace page at every viewport size. */
+  /* Settings is a workspace page at every viewport size. It wears the
+     settings surface ladder defined with the theme tokens above: page,
+     then cards, then insets, each a step apart in both themes. */
   .settings-modal-overlay {
     align-items: stretch;
     justify-content: stretch;
     padding: 0;
-    background: var(--bg);
+    background: var(--settings-page-surface);
   }
 
   .settings-modal {
@@ -5935,7 +5998,7 @@
     padding: 0;
     border: 0;
     border-radius: 0;
-    background: var(--bg);
+    background: var(--settings-page-surface);
     box-shadow: none;
     transform: translateY(8px);
     transition: transform 0.2s ease;
@@ -5948,17 +6011,17 @@
     top: 0;
     z-index: 5;
     padding: 14px clamp(20px, 5vw, 64px);
-    border-bottom: 1px solid var(--nav-border);
-    background: var(--bg);
+    border-bottom: 1px solid var(--settings-border);
+    background: var(--settings-page-surface);
   }
 
   .settings-identity {
     width: min(100% - 48px, 1680px);
     margin: 24px auto 0;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     background:
       radial-gradient(120% 180% at 100% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 55%),
-      var(--surface-raised);
+      var(--settings-card-surface);
   }
 
   .settings-content {
@@ -5978,9 +6041,9 @@
     gap: 9px;
     height: 40px;
     padding: 0 11px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 10px;
-    background: var(--surface-raised);
+    background: var(--settings-card-surface);
     color: var(--fg-muted);
   }
   .settings-search-wrap svg { flex: none; width: 17px; height: 17px; }
@@ -6011,13 +6074,13 @@
     transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
   }
   .settings-nav-item:hover { color: var(--fg); background: var(--btn-outline-hover); }
-  .settings-nav-item.is-active { color: var(--fg); border-color: var(--nav-border); background: var(--surface-raised); }
+  .settings-nav-item.is-active { color: var(--fg); border-color: var(--settings-border); background: var(--settings-card-surface); }
   .settings-main { min-width: 0; }
-  .settings-page-section { padding: 20px 22px; border: 1px solid var(--nav-border); border-radius: 16px; background: var(--surface-raised); }
+  .settings-page-section { padding: 20px 22px; border: 1px solid var(--settings-border); border-radius: 16px; background: var(--settings-card-surface); }
   .settings-page-section + .settings-page-section { margin-top: 16px; }
   .settings-page-section[hidden] { display: none; }
   .settings-page-section .settings-section-title { margin-bottom: 12px; color: var(--fg); font-size: 1.05rem; font-weight: 600; text-transform: none; letter-spacing: -0.01em; }
-  .settings-page-section .settings-modal-row { border-top: 1px solid var(--nav-border); }
+  .settings-page-section .settings-modal-row { border-top: 1px solid var(--settings-border); }
   .settings-page-section .settings-modal-row:first-of-type { border-top: 0; }
 
   /* A compact card under each category that links to related settings
@@ -6036,9 +6099,9 @@
     gap: 7px;
     min-height: 34px;
     padding: 6px 12px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 999px;
-    background: var(--bg);
+    background: var(--settings-inset-surface);
     color: var(--fg-muted);
     font: inherit;
     font-size: 12.5px;
@@ -6049,7 +6112,7 @@
   }
 
   .settings-related-link:hover {
-    border-color: color-mix(in srgb, var(--accent) 34%, var(--nav-border));
+    border-color: color-mix(in srgb, var(--accent) 34%, var(--settings-border));
     background: var(--chat-accent-soft);
     color: var(--accent-text);
   }
@@ -6077,14 +6140,14 @@
   }
 
   @keyframes settings-related-highlight {
-    0%, 100% { background-color: var(--surface-raised); }
-    30% { background-color: color-mix(in srgb, var(--accent) 11%, var(--surface-raised)); }
+    0%, 100% { background-color: var(--settings-card-surface); }
+    30% { background-color: color-mix(in srgb, var(--accent) 11%, var(--settings-card-surface)); }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .settings-page-section.is-related-highlight {
       animation: none;
-      background-color: color-mix(in srgb, var(--accent) 11%, var(--surface-raised));
+      background-color: color-mix(in srgb, var(--accent) 11%, var(--settings-card-surface));
     }
   }
 
@@ -6093,10 +6156,10 @@
     min-width: 170px;
     min-height: 38px;
     padding: 7px 32px 7px 11px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 9px;
     color: var(--fg);
-    background: var(--bg);
+    background: var(--settings-inset-surface);
     font: inherit;
     font-size: 13px;
   }
@@ -6112,9 +6175,9 @@
     flex-direction: column;
     gap: 14px;
     padding: 18px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 16px;
-    background: var(--bg);
+    background: var(--settings-inset-surface);
   }
 
   .settings-model-card-head {
@@ -6156,7 +6219,7 @@
     flex: none;
     margin-left: auto;
     padding: 3px 8px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 999px;
     color: var(--fg-muted);
     font-size: 10px;
@@ -6210,10 +6273,10 @@
     min-width: 0;
     min-height: 38px;
     padding: 7px 11px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 9px;
     color: var(--fg);
-    background: var(--surface-raised);
+    background: var(--settings-field-surface);
     font: inherit;
     font-size: 13px;
   }
@@ -6261,9 +6324,9 @@
     flex-direction: column;
     gap: 2px;
     padding: 12px 13px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 12px;
-    background: var(--bg);
+    background: var(--settings-inset-surface);
     min-width: 0;
   }
 
@@ -6299,9 +6362,9 @@
   .settings-usage-card {
     min-width: 0;
     padding: 16px 18px 14px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 16px;
-    background: var(--bg);
+    background: var(--settings-inset-surface);
   }
 
   .settings-usage-card--wide { grid-column: span 2; }
@@ -6353,7 +6416,7 @@
   .settings-usage-wrap { overflow-x: auto; }
   .settings-usage-table { width: 100%; min-width: 500px; border-collapse: collapse; font-size: 13px; }
   .settings-usage-table th,
-  .settings-usage-table td { padding: 11px 14px 11px 0; border-bottom: 1px solid var(--nav-border); text-align: left; vertical-align: top; color: var(--fg-muted); line-height: 1.5; }
+  .settings-usage-table td { padding: 11px 14px 11px 0; border-bottom: 1px solid var(--settings-border); text-align: left; vertical-align: top; color: var(--fg-muted); line-height: 1.5; }
   .settings-usage-table th { color: var(--fg); font-weight: 600; white-space: nowrap; }
   .settings-usage-table thead th { color: var(--fg-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
   .settings-usage-table tbody tr:last-child th,
@@ -6371,9 +6434,9 @@
     align-items: center;
     gap: 12px;
     padding: 12px 14px;
-    border: 1px solid var(--nav-border);
+    border: 1px solid var(--settings-border);
     border-radius: 12px;
-    background: var(--bg);
+    background: var(--settings-inset-surface);
   }
   .settings-status-glyph {
     flex: none;

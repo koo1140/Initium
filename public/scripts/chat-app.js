@@ -3011,6 +3011,74 @@
       if (historyList) historyList.addEventListener('scroll', closeHistoryMenu, { passive: true });
       window.addEventListener('resize', closeHistoryMenu);
 
+      /* ---------- Chat-history date groups ----------
+         Both history surfaces (the sidebar list and the search dialog)
+         split their rows under date separators, bucketed by when the chat
+         was last active (updatedAt, falling back to createdAt) in the
+         reader's own timezone: Today, Yesterday, This week (earlier in
+         the current Monday-start week), Last week (the week before that),
+         Last month (the previous calendar month), and then one separator
+         per month ("October 2026") for anything older - which also covers
+         the first days of the current month that fall before last week.
+         A separator is only emitted when a row lands in its bucket, so a
+         list with no chat from today simply starts at Yesterday (or at
+         whichever bucket its newest chat belongs to). Rows arrive
+         newest-first and in chunks, so each caller keeps the last group
+         key across pages: a chunk boundary never repeats a separator. */
+      function startOfLocalDay(date) {
+        return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      }
+
+      function mondayStartOf(date) {
+        var day = startOfLocalDay(date);
+        day.setDate(day.getDate() - ((day.getDay() + 6) % 7));
+        return day;
+      }
+
+      function historyGroupFor(conversation) {
+        if (!conversation) return null;
+        var date = parseServerDate(conversation.updatedAt || conversation.createdAt);
+        if (!date || isNaN(date.getTime())) return null;
+        var today = startOfLocalDay(new Date());
+        var dayStart = startOfLocalDay(date);
+        if (dayStart.getTime() === today.getTime()) {
+          return { key: 'today', label: translate('historyGroups.today') };
+        }
+        var yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+        if (dayStart.getTime() === yesterday.getTime()) {
+          return { key: 'yesterday', label: translate('historyGroups.yesterday') };
+        }
+        if (dayStart.getTime() >= mondayStartOf(today).getTime()) {
+          return { key: 'this-week', label: translate('historyGroups.thisWeek') };
+        }
+        var lastMonday = mondayStartOf(today);
+        lastMonday.setDate(lastMonday.getDate() - 7);
+        if (dayStart.getTime() >= lastMonday.getTime()) {
+          return { key: 'last-week', label: translate('historyGroups.lastWeek') };
+        }
+        var lastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+        if (date.getFullYear() === lastMonth.getFullYear() && date.getMonth() === lastMonth.getMonth()) {
+          return { key: 'last-month', label: translate('historyGroups.lastMonth') };
+        }
+        return {
+          key: 'month-' + date.getFullYear() + '-' + (date.getMonth() + 1),
+          label: date.toLocaleDateString([], { month: 'long', year: 'numeric' })
+        };
+      }
+
+      function buildHistoryGroupSeparator(group, surface) {
+        var label = document.createElement('p');
+        label.className = surface === 'nav'
+          ? 'history-nav-group-label'
+          : 'history-section-label history-group-label';
+        label.setAttribute('data-group', group.key);
+        // The search list is a listbox: a separator is not an option.
+        if (surface === 'nav') label.setAttribute('role', 'presentation');
+        label.textContent = group.label;
+        return label;
+      }
+
       /* ---------- Navigate chat history ----------
          A lightweight command palette launched from the sidebar search field
          or the "+" carousel. It searches the account's chats by title, by
@@ -3027,15 +3095,31 @@
       var historyNavModeButtons = historyNavModes
         ? Array.prototype.slice.call(historyNavModes.querySelectorAll('[data-history-mode]'))
         : [];
+      var historyNavLoadMore = document.getElementById('history-nav-load-more');
       var historyNavOpen = false;
       var historyNavItems = [];
       var historyNavRequest = 0;
       var historyNavMode = 'both';
       var historyNavSearchTimer = null;
+      /* Results arrive one page at a time: the first load fetches a page,
+         scrolling to the bottom (or the load-more button) fetches the
+         next, and a new query or mode starts again from offset zero. */
+      var HISTORY_NAV_PAGE_SIZE = 30;
+      var historyNavHasMore = false;
+      var historyNavLoading = false;
+      var historyNavLastGroupKey = null;
+      /* The query/mode that produced the loaded pages. Later pages must
+         reuse it, not whatever is currently typed: the input can already
+         hold a new search whose debounce has not reset the list yet. */
+      var historyNavActiveQuery = '';
+      var historyNavActiveMode = 'both';
 
       function hideHistoryNavigator() {
         historyNavOpen = false;
         historyNavRequest += 1;
+        historyNavLoading = false;
+        historyNavHasMore = false;
+        if (historyNavLoadMore) historyNavLoadMore.hidden = true;
         if (historyNavSearchTimer) {
           clearTimeout(historyNavSearchTimer);
           historyNavSearchTimer = null;
@@ -3070,11 +3154,23 @@
         if (changed && historyNavSearch && historyNavSearch.value.trim()) loadHistoryNavigator();
       }
 
-      function renderHistoryNavigator() {
-        if (!historyNavList) return;
-        historyNavList.innerHTML = '';
-        if (historyNavEmpty) historyNavEmpty.hidden = historyNavItems.length > 0;
-        historyNavItems.forEach(function (item) {
+      function updateHistoryNavLoadMore() {
+        if (!historyNavLoadMore) return;
+        historyNavLoadMore.hidden = !historyNavHasMore;
+        historyNavLoadMore.disabled = historyNavLoading;
+        if (!historyNavLoading) historyNavLoadMore.textContent = translate('historyNav.loadMore');
+      }
+
+      // Append one page of rows. Separators go in wherever the date group
+      // changes, and the last group is remembered across pages, so loading
+      // the next chunk continues the group instead of repeating its label.
+      function appendHistoryNavigatorItems(items) {
+        (items || []).forEach(function (item) {
+          var group = historyGroupFor(item);
+          if (group && group.key !== historyNavLastGroupKey) {
+            historyNavLastGroupKey = group.key;
+            historyNavList.appendChild(buildHistoryGroupSeparator(group, 'nav'));
+          }
           // The row is layout only: it stacks the option and its action
           // buttons, and the presentation role keeps the option a logical
           // child of the listbox.
@@ -3140,37 +3236,106 @@
           row.appendChild(actions);
           historyNavList.appendChild(row);
         });
+        if (historyNavEmpty) historyNavEmpty.hidden = historyNavItems.length > 0;
       }
 
+      function renderHistoryNavigator() {
+        if (!historyNavList) return;
+        historyNavList.innerHTML = '';
+        historyNavLastGroupKey = null;
+        appendHistoryNavigatorItems(historyNavItems);
+        updateHistoryNavLoadMore();
+      }
+
+      function historyNavigatorUrl(offset) {
+        var url = '/api/chat/conversations?limit=' + HISTORY_NAV_PAGE_SIZE + '&offset=' + offset;
+        if (historyNavActiveQuery) {
+          url += '&q=' + encodeURIComponent(historyNavActiveQuery) + '&mode=' + encodeURIComponent(historyNavActiveMode);
+        }
+        return url;
+      }
+
+      // First page of a fresh browse/search. Bumping the request id is what
+      // invalidates any page still in flight for the previous query.
       function loadHistoryNavigator() {
         var requestId = ++historyNavRequest;
         var query = historyNavSearch ? historyNavSearch.value.trim() : '';
-        var url = '/api/chat/conversations?limit=100&offset=0';
-        if (query) {
-          url += '&q=' + encodeURIComponent(query) + '&mode=' + encodeURIComponent(historyNavMode);
-        }
+        historyNavActiveQuery = query;
+        historyNavActiveMode = historyNavMode;
+        historyNavLoading = true;
+        historyNavHasMore = false;
+        updateHistoryNavLoadMore();
         if (historyNavStatus) {
           historyNavStatus.textContent = query
             ? translate('historyNav.searching')
             : translate('historyNav.loading');
         }
-        fetch(url)
+        fetch(historyNavigatorUrl(0))
           .then(function (response) {
             if (!response.ok) throw new Error('history_unavailable');
             return response.json();
           })
           .then(function (data) {
             if (requestId !== historyNavRequest) return;
+            historyNavLoading = false;
             historyNavItems = data.conversations || [];
+            historyNavHasMore = Boolean(data.hasMore);
             if (historyNavStatus) historyNavStatus.textContent = '';
             renderHistoryNavigator();
+            maybeLoadMoreHistoryNavigator();
           })
           .catch(function () {
             if (requestId !== historyNavRequest) return;
+            historyNavLoading = false;
             historyNavItems = [];
+            historyNavHasMore = false;
             if (historyNavStatus) historyNavStatus.textContent = translate('historyNav.loadError');
             renderHistoryNavigator();
           });
+      }
+
+      // Next page, appended in place so scroll position and focus survive.
+      // The request id is captured, not bumped: a reset (new query, mode,
+      // reopen) bumps it and this page's late response is then ignored.
+      function loadMoreHistoryNavigator() {
+        if (!historyNavOpen || historyNavLoading || !historyNavHasMore || !historyNavList) return;
+        var requestId = historyNavRequest;
+        historyNavLoading = true;
+        if (historyNavLoadMore) {
+          historyNavLoadMore.disabled = true;
+          historyNavLoadMore.textContent = translate('historyNav.loadingMore');
+        }
+        fetch(historyNavigatorUrl(historyNavItems.length))
+          .then(function (response) {
+            if (!response.ok) throw new Error('history_unavailable');
+            return response.json();
+          })
+          .then(function (data) {
+            if (requestId !== historyNavRequest) return;
+            historyNavLoading = false;
+            if (historyNavStatus) historyNavStatus.textContent = '';
+            var page = data.conversations || [];
+            historyNavHasMore = Boolean(data.hasMore);
+            historyNavItems = historyNavItems.concat(page);
+            appendHistoryNavigatorItems(page);
+            updateHistoryNavLoadMore();
+            maybeLoadMoreHistoryNavigator();
+          })
+          .catch(function () {
+            if (requestId !== historyNavRequest) return;
+            historyNavLoading = false;
+            if (historyNavStatus) historyNavStatus.textContent = translate('historyNav.loadError');
+            // hasMore is unchanged, so the button stays available to retry.
+            updateHistoryNavLoadMore();
+          });
+      }
+
+      // A dialog taller than one page should still be scrollable: keep
+      // pulling pages until the list overflows it (or runs out of chats).
+      function maybeLoadMoreHistoryNavigator() {
+        if (!historyNavOpen || historyNavLoading || !historyNavHasMore || !historyNavList) return;
+        if (!historyNavList.clientHeight) return;
+        if (historyNavList.scrollHeight <= historyNavList.clientHeight) loadMoreHistoryNavigator();
       }
 
       function scheduleHistoryNavigatorLoad() {
@@ -3246,7 +3411,17 @@
             }
           });
         }
+        if (historyNavLoadMore) {
+          historyNavLoadMore.addEventListener('click', loadMoreHistoryNavigator);
+        }
         if (historyNavList) {
+          // Scrolling near the bottom pulls the next chunk in; the
+          // load-more button below the list does the same on demand.
+          historyNavList.addEventListener('scroll', function () {
+            if (historyNavLoading || !historyNavHasMore) return;
+            var remaining = historyNavList.scrollHeight - historyNavList.scrollTop - historyNavList.clientHeight;
+            if (remaining <= 200) loadMoreHistoryNavigator();
+          }, { passive: true });
           historyNavList.addEventListener('keydown', function (event) {
             var items = Array.prototype.slice.call(historyNavList.querySelectorAll('.history-nav-item'));
             // Arrow keys can be pressed while one of the row's action
@@ -3260,6 +3435,9 @@
             if (!items.length) return;
             if (event.key === 'ArrowDown') {
               event.preventDefault();
+              // At the last loaded row, fetch the next chunk: the rows it
+              // appends are there for the following ArrowDown.
+              if (index >= items.length - 1) loadMoreHistoryNavigator();
               items[Math.min(items.length - 1, index + 1)].focus();
             } else if (event.key === 'ArrowUp') {
               event.preventDefault();
@@ -3270,6 +3448,7 @@
               items[0].focus();
             } else if (event.key === 'End') {
               event.preventDefault();
+              loadMoreHistoryNavigator();
               items[items.length - 1].focus();
             }
           });
@@ -3761,81 +3940,168 @@
          from the server when the turn ends, which is where the confirmed
          order comes from. */
       function promoteHistoryItem(conversationId) {
-        if (!conversationId) return;
+        if (!conversationId || !historyList) return;
         var item = historyList.querySelector('.history-item[data-id="' + conversationId + '"]');
         if (!item) return;
-        var label = historyList.querySelector('.history-section-label');
-        // The rows live under the "Chats" heading, so the top of the rows
-        // is the heading's next sibling.
-        if (label) {
-          if (label.nextSibling === item) return;
-          historyList.insertBefore(item, label.nextSibling);
-          return;
+        function precedingSeparator(node) {
+          var current = node ? node.previousElementSibling : null;
+          while (current && !current.classList.contains('history-group-label')) {
+            current = current.previousElementSibling;
+          }
+          return current;
         }
-        historyList.insertBefore(item, historyList.firstChild);
+        var previousSeparator = precedingSeparator(item);
+        // A chat that was just used belongs under Today at the top, even
+        // when its old group (say, Last month) is where it used to sit.
+        if (previousSeparator
+          && previousSeparator.getAttribute('data-group') === 'today'
+          && previousSeparator.nextElementSibling === item) return;
+        var todaySeparator = historyList.querySelector('.history-group-label[data-group="today"]');
+        if (!todaySeparator) {
+          todaySeparator = buildHistoryGroupSeparator(
+            { key: 'today', label: translate('historyGroups.today') }, 'sidebar');
+          historyList.insertBefore(todaySeparator, historyList.firstChild);
+        }
+        historyList.insertBefore(item, todaySeparator.nextSibling);
+        item.setAttribute('data-group', 'today');
+        // A separator left heading nothing is removed, so an emptied group
+        // never shows a label with no chats under it.
+        if (previousSeparator && previousSeparator !== todaySeparator) {
+          var next = previousSeparator.nextElementSibling;
+          if (!next || next.classList.contains('history-group-label') || next.classList.contains('history-load-more')) {
+            previousSeparator.remove();
+          }
+        }
       }
 
+      /* The sidebar history loads in chunks of this many chats: the
+         first chunk on (re)load, then the next whenever the list is
+         scrolled near its bottom (or the load-older button at its end is
+         used). `generation` invalidates a page still in flight when the
+         list is reloaded, and `lastGroupKey` carries the date group
+         across chunk boundaries so a separator is never repeated. */
       var HISTORY_PAGE_SIZE = 30;
+      var historyListState = {
+        loaded: 0,
+        hasMore: false,
+        loading: false,
+        generation: 0,
+        lastGroupKey: null
+      };
+
+      function appendHistoryItems(list) {
+        (list || []).forEach(function (conversation) {
+          // Seed the title store from the server, but never overwrite a
+          // title this session already set: a rename that landed after
+          // this request went out is newer than what the list returns.
+          if (!conversationTitles[conversation.id]) conversationTitles[conversation.id] = conversation.title;
+          var group = historyGroupFor(conversation);
+          if (group && group.key !== historyListState.lastGroupKey) {
+            historyListState.lastGroupKey = group.key;
+            historyList.appendChild(buildHistoryGroupSeparator(group, 'sidebar'));
+          }
+          var item = buildHistoryItem(conversation);
+          if (group) item.setAttribute('data-group', group.key);
+          historyList.appendChild(item);
+        });
+        historyListState.loaded += (list || []).length;
+      }
+
+      // The button element is reused (only moved to the end after a page
+      // lands), so a keyboard user who activated it keeps focus on it.
+      function renderHistoryLoadMore() {
+        if (!historyList) return;
+        var button = historyList.querySelector('.history-load-more');
+        if (!historyListState.hasMore) {
+          if (button) button.remove();
+          return;
+        }
+        if (!button) {
+          button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'history-load-more';
+          button.addEventListener('click', function () {
+            loadMoreHistoryItems();
+          });
+        }
+        button.disabled = historyListState.loading;
+        button.textContent = historyListState.loading
+          ? translate('sidebar.loadingOlder')
+          : translate('sidebar.loadOlder');
+        historyList.appendChild(button);
+      }
+
+      function loadMoreHistoryItems() {
+        if (!historyList || historyListState.loading || !historyListState.hasMore) return;
+        var generation = historyListState.generation;
+        historyListState.loading = true;
+        renderHistoryLoadMore();
+        fetch('/api/chat/conversations?limit=' + HISTORY_PAGE_SIZE + '&offset=' + historyListState.loaded)
+          .then(function (response) { return response.ok ? response.json() : { conversations: [], hasMore: false }; })
+          .then(function (data) {
+            if (generation !== historyListState.generation) return;
+            historyListState.loading = false;
+            appendHistoryItems(data.conversations || []);
+            historyListState.hasMore = Boolean(data.hasMore);
+            renderHistoryLoadMore();
+            maybeLoadMoreHistoryItems();
+          })
+          .catch(function (error) {
+            if (generation !== historyListState.generation) return;
+            historyListState.loading = false;
+            // hasMore is unchanged, so the button is re-enabled to retry.
+            renderHistoryLoadMore();
+            console.error(error);
+          });
+      }
+
+      // A sidebar taller than one chunk should still be scrollable: keep
+      // pulling pages until the list overflows it (or runs out of chats).
+      function maybeLoadMoreHistoryItems() {
+        if (!historyList || historyListState.loading || !historyListState.hasMore) return;
+        if (!historyList.clientHeight) return;
+        if (historyList.scrollHeight <= historyList.clientHeight) loadMoreHistoryItems();
+      }
+
+      if (historyList) {
+        historyList.addEventListener('scroll', function () {
+          if (historyListState.loading || !historyListState.hasMore) return;
+          var remaining = historyList.scrollHeight - historyList.scrollTop - historyList.clientHeight;
+          if (remaining <= 240) loadMoreHistoryItems();
+        }, { passive: true });
+      }
 
       function loadHistoryList(activeId) {
         closeHistoryMenu();
         document.querySelectorAll('.history-item-menu[data-conversation-id]').forEach(function (menu) { menu.remove(); });
-
-        function appendItems(list) {
-          list.forEach(function (conversation) {
-            // Seed the title store from the server, but never overwrite a
-            // title this session already set: a rename that landed after
-            // this request went out is newer than what the list returns.
-            if (!conversationTitles[conversation.id]) conversationTitles[conversation.id] = conversation.title;
-            historyList.appendChild(buildHistoryItem(conversation));
-          });
-        }
-
-        function addLoadMore(hasMore) {
-          var old = historyList.querySelector('.history-load-more');
-          if (old) old.remove();
-          if (!hasMore) return;
-          var button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'history-load-more';
-          button.textContent = translate ? translate('sidebar.loadOlder') : 'Load older chats';
-          button.addEventListener('click', function () {
-            button.disabled = true;
-            var offset = historyList.querySelectorAll('.history-item').length;
-            fetch('/api/chat/conversations?limit=' + HISTORY_PAGE_SIZE + '&offset=' + offset)
-              .then(function (response) { return response.ok ? response.json() : { conversations: [], hasMore: false }; })
-              .then(function (data) {
-                appendItems(data.conversations || []);
-                addLoadMore(Boolean(data.hasMore));
-              })
-              .catch(function (error) {
-                button.disabled = false;
-                console.error(error);
-              });
-          });
-          historyList.appendChild(button);
-        }
+        var generation = ++historyListState.generation;
+        historyListState.loading = true;
 
         fetch('/api/chat/conversations?limit=' + HISTORY_PAGE_SIZE + '&offset=0')
           .then(function (response) { return response.ok ? response.json() : { conversations: [] }; })
           .then(function (data) {
+            if (generation !== historyListState.generation) return;
+            historyListState.loading = false;
             var list = data.conversations || [];
             historyList.innerHTML = '';
+            historyListState.loaded = 0;
+            historyListState.lastGroupKey = null;
+            historyListState.hasMore = Boolean(data.hasMore);
             if (!list.length) {
+              historyListState.hasMore = false;
               historyList.appendChild(historyEmpty);
               if (!activeId) setChatLoading(false);
               return;
             }
-            var label = document.createElement('p');
-            label.className = 'history-section-label';
-            label.textContent = translate ? translate('sidebar.chats') : 'Chats';
-            historyList.appendChild(label);
-            appendItems(list);
-            addLoadMore(Boolean(data.hasMore));
+            appendHistoryItems(list);
+            renderHistoryLoadMore();
             if (activeId) setActiveHistoryItem(activeId);
             if (!activeId) setChatLoading(false);
+            maybeLoadMoreHistoryItems();
           })
           .catch(function (error) {
+            if (generation !== historyListState.generation) return;
+            historyListState.loading = false;
             if (!activeId) setChatLoading(false);
             console.error(error);
           });
@@ -9393,6 +9659,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'sidebar.noConversations': 'No conversations yet.',
           'sidebar.chats': 'Chats',
           'sidebar.loadOlder': 'Load older chats',
+          'sidebar.loadingOlder': 'Loading older chats…',
           'sidebar.account': 'Account',
           'account.standard': 'Standard basic',
           'account.premiumUltra': 'Premium Ultra',
@@ -9664,6 +9931,13 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'historyNav.loadError': 'Could not load your chats. Please try again.',
           'historyNav.current': 'Current chat',
           'historyNav.lastActive': 'Last active {time}',
+          'historyNav.loadMore': 'Load more chats',
+          'historyNav.loadingMore': 'Loading more chats…',
+          'historyGroups.today': 'Today',
+          'historyGroups.yesterday': 'Yesterday',
+          'historyGroups.thisWeek': 'This week',
+          'historyGroups.lastWeek': 'Last week',
+          'historyGroups.lastMonth': 'Last month',
           'actions.delete': 'Delete chat',
           'actions.openToDelete': 'Open a chat to delete',
           'actions.renameCurrentDesc': "Change this chat's title",
@@ -10102,6 +10376,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           // Labels built by scripts (the history heading, usage alerts,
           // status words) are re-rendered in the new language.
           if (typeof loadHistoryList === 'function') loadHistoryList(currentConversationId);
+          if (typeof loadHistoryNavigator === 'function' && historyNavOpen) loadHistoryNavigator();
           if (typeof refreshUsageStats === 'function') refreshUsageStats();
           if (typeof refreshStorageStats === 'function') refreshStorageStats();
           if (typeof refreshChatActionAvailability === 'function') refreshChatActionAvailability();

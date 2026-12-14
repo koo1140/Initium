@@ -16,7 +16,10 @@
   --uc-rule: var(--nav-border, rgba(127, 127, 127, 0.22));
   --uc-grid: color-mix(in srgb, var(--nav-border, rgba(127, 127, 127, 0.22)) 82%, transparent);
   --uc-track: color-mix(in srgb, var(--fg-muted, #6b7280) 16%, var(--bg, transparent));
-  --uc-empty-surface: var(--surface-raised, transparent);
+  /* Inside Settings the empty state sits on an inset card, so it takes the
+     settings card surface (one step up from that inset) when one is in
+     scope; elsewhere it keeps the app's raised surface. */
+  --uc-empty-surface: var(--settings-card-surface, var(--surface-raised, transparent));
   --uc-hover-surface: color-mix(in srgb, var(--chat-popover-surface, transparent) 58%, transparent);
   --uc-band: color-mix(in srgb, var(--fg-muted, #6b7280) 9%, transparent);
 
