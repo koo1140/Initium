@@ -1432,86 +1432,126 @@
     color: color-mix(in srgb, var(--fg-muted) 40%, #fff 60%);
   }
 
+  /* The list hangs out of flow below the composer so the empty-state
+     centring (hero + composer) stays exactly where it is without prompts.
+     Its height is capped against the free space below the composer so the
+     scroll box never runs off the viewport floor. */
   .welcome-prompts {
     display: none;
-    flex: 0 0 100%;
-    order: 0;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    margin-bottom: 2px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    position: absolute;
+    top: calc(100% + 22px);
+    left: var(--chat-input-gutter);
+    right: var(--chat-input-gutter);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    max-height: min(320px, calc(50dvh - 190px));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: none;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity;
+    -ms-overflow-style: none;
+    scroll-snap-type: y proximity;
+    -webkit-overflow-scrolling: touch;
   }
 
   .welcome-prompts::-webkit-scrollbar {
     display: none;
   }
 
+  @property --welcome-fade-solid {
+    syntax: "<length-percentage>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @property --welcome-fade-clear {
+    syntax: "<length-percentage>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  /* Rows approaching the scroll box's bottom edge dissolve out while there
+     is still more of the list to scroll to. */
+  .welcome-prompts.has-fade,
+  .welcome-prompts.is-defading,
+  .history-list.has-fade,
+  .history-list.is-defading {
+    --welcome-fade-solid: calc(100% - 56px);
+    --welcome-fade-clear: 100%;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 var(--welcome-fade-solid), transparent var(--welcome-fade-clear));
+    mask-image: linear-gradient(to bottom, #000 0%, #000 var(--welcome-fade-solid), transparent var(--welcome-fade-clear));
+  }
+
+  /* First paint starts fully transparent across the whole list, then a
+     masked reveal sweeps down until only the bottom 56px stays faded. */
+  .welcome-prompts.is-defading,
+  .history-list.is-defading {
+    animation: welcome-prompts-defade 2.4s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+  }
+
+  @keyframes welcome-prompts-defade {
+    from {
+      --welcome-fade-solid: 0px;
+      --welcome-fade-clear: 0px;
+    }
+    to {
+      --welcome-fade-solid: calc(100% - 56px);
+      --welcome-fade-clear: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .welcome-prompts.is-defading,
+    .history-list.is-defading { animation: none; }
+  }
+
   .welcome-prompt {
     flex: 0 0 auto;
-    min-height: 38px;
-    padding: 8px 11px;
+    width: 100%;
+    min-height: 52px;
+    padding: 14px 12px;
     border: 0;
-    border-radius: 11px;
-    background: color-mix(in srgb, var(--chat-input-surface) 92%, var(--fg) 8%);
+    border-radius: 12px;
+    background: transparent;
     color: var(--fg-muted);
     display: flex;
     align-items: center;
-    gap: 7px;
-    text-align: center;
+    gap: 13px;
+    text-align: left;
     font: inherit;
-    font-size: 12.5px;
+    font-size: 14.5px;
+    line-height: 1.3;
     cursor: pointer;
-    white-space: nowrap;
     scroll-snap-align: start;
     transition: background 160ms ease, color 160ms ease;
   }
 
   .welcome-prompt svg {
-    width: 16px;
-    height: 16px;
+    width: 19px;
+    height: 19px;
     flex: 0 0 auto;
     color: var(--fg-muted);
+    transition: color 160ms ease;
   }
 
-  .welcome-prompt:hover {
-    background: var(--chat-surface-hover);
+  .welcome-prompt:hover,
+  .welcome-prompt:focus-visible {
+    background: var(--btn-outline-hover);
+    color: var(--fg);
+  }
+
+  .welcome-prompt:hover svg,
+  .welcome-prompt:focus-visible svg {
+    color: var(--fg);
   }
 
   .welcome-prompt:focus-visible {
     outline: none;
-    background: var(--chat-surface-hover);
-    color: var(--fg);
+    box-shadow: inset 0 0 0 1px var(--outline-subtle);
   }
 
-  html[data-theme="dark"] .welcome-prompt:hover,
-  html[data-theme="dark"] .welcome-prompt:focus-visible {
-    background: color-mix(in srgb, var(--chat-surface-hover) 70%, #fff 30%);
-    color: #fff;
-  }
-
-  html[data-theme="dark"] .welcome-prompt:hover svg,
-  html[data-theme="dark"] .welcome-prompt:focus-visible svg {
-    color: #fff;
-  }
-
-  html[data-theme="light"] .welcome-prompt:hover,
-  html[data-theme="light"] .welcome-prompt:focus-visible {
-    background: color-mix(in srgb, var(--chat-input-surface) 75%, var(--fg) 25%);
-    color: var(--fg);
-  }
-
-  html[data-theme="light"] .welcome-prompt:hover svg,
-  html[data-theme="light"] .welcome-prompt:focus-visible svg {
-    color: var(--fg);
-  }
-
-  .chat-wrap:not(.has-messages) ~ .chat-input-area .chat-form:not(.has-draft) .welcome-prompts {
+  .chat-wrap:not(.has-messages) ~ .chat-input-area .chat-form:not(.has-draft) ~ .welcome-prompts {
     display: flex;
   }
 
@@ -2374,6 +2414,16 @@
     transform: translate(var(--ring-dx, 0px), var(--ring-dy, 0px)) scale(var(--ring-scale, 1));
   }
 
+  /* Paused is not generating: the logo rests as the static mark, with no
+     spin and no timer-like motion. */
+  .bot-logo.is-generating.is-paused svg {
+    animation: none;
+  }
+
+  .bot-logo.is-generating.is-paused circle {
+    transform: translate(0, 0) scale(1);
+  }
+
   .bot-logo circle:nth-child(1) { --ring-dx: 0px; --ring-dy: 0px; --ring-scale: 0.62; }
   .bot-logo circle:nth-child(2) { --ring-dx: 0px; --ring-dy: -1.5px; --ring-scale: 1.2; }
   .bot-logo circle:nth-child(3) { --ring-dx: 1.06px; --ring-dy: -1.06px; --ring-scale: 1.14; }
@@ -2725,25 +2775,29 @@
     transform: translateY(0);
   }
 
+  /* Follow-up prompts sit above the composer, right-aligned as a stack of
+     fully rounded outline pills instead of hanging off the message bubble. */
   .followup-row {
     display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     gap: 8px;
-    flex-wrap: wrap;
-    margin: 6px 0 0;
-    align-self: flex-start;
+    width: 100%;
+    margin: 0 0 10px;
+    padding: 0 2px;
   }
 
-  /* Suggestions use the shared .btn-outline hairline and hover surface.
-     Smaller corners and padding keep them secondary to the reply while
-     still matching the rest of the chat controls. */
+  /* Suggestions use the shared .btn-outline hairline and hover surface. */
   .followup-chip {
+    display: inline-flex;
+    align-items: center;
     background: transparent;
     color: var(--fg);
-    border-radius: 9px;
-    padding: 6px 11px;
+    border-radius: 999px;
+    padding: 9px 16px;
     font: inherit;
-    font-size: 12.5px;
-    line-height: 1.3;
+    font-size: 13px;
+    line-height: 1.35;
     cursor: pointer;
     max-width: 100%;
     overflow: hidden;
@@ -2918,27 +2972,33 @@
     color: var(--chat-danger);
   }
 
+  /* Same 15px slot as .thought-brain so thought and tool icons share a
+     vertical axis. */
   .tool-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+
+  .tool-dot::before {
+    content: "";
     width: 7px;
     height: 7px;
     border-radius: 50%;
     background: var(--accent);
-    flex-shrink: 0;
     opacity: 0.35;
   }
 
-  .tool-step.is-active .tool-dot {
+  .tool-step.is-active .tool-dot::before {
     opacity: 0.7;
   }
 
-  .tool-step.is-done .tool-dot {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 12px;
-    height: 12px;
-    background: transparent;
-    opacity: 1;
+  .tool-step.is-done .tool-dot::before,
+  .tool-step.is-failed .tool-dot::before {
+    display: none;
   }
 
   .tool-step.is-done .tool-dot::after {
@@ -2952,16 +3012,6 @@
   /* A finished call that returned an error is still finished, but it must
      not wear the success check. The dot becomes a cross and the
      summary label follows the danger colour. */
-  .tool-step.is-failed .tool-dot {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 12px;
-    height: 12px;
-    background: transparent;
-    opacity: 1;
-  }
-
   .tool-step.is-failed .tool-dot::after {
     content: "✕";
     color: var(--chat-danger);
@@ -3061,8 +3111,15 @@
 
   /* Caption above the composer, ChatGPT-style. Lives BEFORE the queue/composer
      bands, first child of .chat-input-area, so nothing breaks the queue
-     welded seam. It is the topmost band of the input cluster WHILE IT IS UP,
-     and positionScrollBtn() anchors the scroll pill to it then.
+     welded seam.
+
+     The band is a SHARED slot directly above the input stack: the caption,
+     the scroll-to-bottom pill, and (when present) the follow-up suggestion
+     chips all occupy this same stretch of space instead of stacking further
+     and further above the composer. The slot is one pill tall (32px) plus the
+     8px bottom clearance (.scroll-bottom's own footprint), so the pill fits
+     exactly where the caption sits. The follow-up row sits ahead of it and is
+     skipped by positionScrollBtn()'s anchor scan.
 
      It doubles as an end-of-scroll affordance: hidden while you're reading
      back through history, and it only settles in once the pane rests exactly
@@ -3073,6 +3130,11 @@
      exactly when the caption is hidden, so positionScrollBtn() skips a faded
      caption and lets the pill drop down into the slot it vacated. */
   .chat-disclaimer {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
     margin: 0 0 8px;
     text-align: center;
     font-size: 11.5px;
@@ -3565,6 +3627,77 @@
     background: var(--chat-accent-soft);
     color: var(--accent-text);
     font-weight: 600;
+  }
+
+  .chat-pause {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .chat-pause[hidden] {
+    display: none;
+  }
+
+  .chat-pause:hover {
+    background: var(--btn-outline-hover);
+    color: var(--fg);
+  }
+
+  .chat-pause:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .chat-pause svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .chat-pause .chat-resume-icon { display: none; }
+  .chat-pause.is-paused {
+    background: var(--chat-accent-soft);
+    color: var(--accent-text);
+  }
+  .chat-pause.is-paused .chat-pause-icon { display: none; }
+  .chat-pause.is-paused .chat-resume-icon { display: block; }
+
+  .chat-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 96px;
+    z-index: 260;
+    max-width: min(360px, calc(100vw - 32px));
+    padding: 8px 14px;
+    border: 1px solid var(--outline-subtle);
+    border-radius: 999px;
+    background: var(--chat-input-surface);
+    box-shadow: var(--chat-shadow-menu);
+    color: var(--fg);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, 6px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  .chat-toast.is-visible {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-toast { transition: none; }
   }
 
   .chat-mic {
@@ -4986,12 +5119,14 @@
      topmost band so the pair reads as a single rounded slab rather than two
      floating cards. The composer's inset top hairline separates the bands.
 
-     The scroll pill floats just above whatever is topmost. --scroll-bottom-gap
-     is the clearance under it and --scroll-bottom-offset is the measured
-     distance from the bottom of .chat-input-area up to that topmost band;
-     positionScrollBtn() keeps the offset current and the literal here is only
-     the pre-script fallback. The faded caption does not count: while it is
-     hidden the pill drops onto the next band and takes the caption's slot. */
+     The scroll pill floats just above the input stack (question dock / queue
+     bar / composer), never above the follow-up suggestions row, so it stays
+     anchored in the shared caption slot directly above the composer.
+     --scroll-bottom-gap is the clearance under it and --scroll-bottom-offset
+     is the measured distance from the bottom of .chat-input-area up to that
+     band; positionScrollBtn() keeps the offset current and the literal here
+     is only the pre-script fallback. The faded caption does not count: while
+     it is hidden the pill drops into its slot right above the composer. */
   .scroll-bottom {
     --scroll-bottom-offset: 140px;
     --scroll-bottom-gap: 8px;
@@ -5134,12 +5269,18 @@
       gap: 4px;
     }
 
-    .chat-form .welcome-prompts {
-      flex: 0 0 auto;
+    /* Phones pin the composer to the floor, so there is no free space below
+       it: fall back to an in-flow list under the composer. */
+    .welcome-prompts {
+      position: static;
+      width: 100%;
+      margin-top: 22px;
+      max-height: min(240px, 30vh);
     }
 
-    .chat-form .welcome-prompt {
-      min-height: 42px;
+    .welcome-prompt {
+      min-height: 54px;
+      font-size: 15px;
     }
 
     /* flex:0 0 auto resets the basis - in a column container `flex-basis`
@@ -6597,14 +6738,6 @@
   .tool-details-table th { color: var(--fg); font-weight: 600; white-space: nowrap; }
   .tool-details-table tr:last-child td { border-bottom: 0; }
 
-  .chat-bubble.bot .md-table-frame { border-color: var(--nav-border); border-radius: 12px; }
-  .chat-bubble.bot .md-table-head { border-bottom-color: var(--nav-border); }
-  .chat-bubble.bot .md-table th,
-  .chat-bubble.bot .md-table td { padding: 9px 14px 9px 0; border-bottom-color: var(--nav-border); }
-  .chat-bubble.bot .md-table th { background: transparent; }
-  .chat-bubble.bot .md-table th + th,
-  .chat-bubble.bot .md-table td + td { border-left: 0; }
-
   /* The corner pills are animated by the pointer/spring loop, not by CSS.
      A transform transition on either pill makes one follow the pointer
      late and the other immediately, which is what made the two feel like
@@ -6835,19 +6968,18 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 5px 10px;
-    border: 1px solid var(--outline-subtle);
-    border-radius: 999px;
-    background: var(--chat-surface-hover);
+    padding: 4px 0;
+    border: none;
+    background: transparent;
     color: var(--fg-muted);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 13.5px;
+    font-weight: 700;
     line-height: 1.25;
     cursor: pointer;
     list-style: none;
     user-select: none;
     -webkit-user-select: none;
-    transition: color 0.15s ease, background 0.15s ease;
+    transition: color 0.15s ease;
   }
   .tool-group-summary::-webkit-details-marker { display: none; }
   .tool-group-summary:hover { color: var(--fg); }
@@ -6884,9 +7016,6 @@
     display: block;
     width: fit-content;
     max-width: 100%;
-    border: 1px solid var(--outline-subtle);
-    border-radius: 10px;
-    background: var(--chat-surface-hover);
     color: var(--fg-muted);
     overflow: hidden;
   }
@@ -6894,7 +7023,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 10px;
+    padding: 2px 0;
     cursor: pointer;
     list-style: none;
     font-size: 12.5px;
@@ -6918,11 +7047,9 @@
     0%, 100% { opacity: 0.55; transform: scale(0.96); }
     50% { opacity: 1; transform: scale(1.06); }
   }
-  .thought-step[open] { background: var(--chat-surface-hover); }
   .thought-body {
     margin: 0;
     padding: 9px 12px 11px;
-    border-top: 1px solid color-mix(in srgb, var(--btn-outline-border) 55%, transparent);
     color: var(--fg-muted);
     font-size: 12.5px;
     line-height: 1.62;

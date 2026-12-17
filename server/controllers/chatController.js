@@ -717,8 +717,23 @@ async function sendMessage(req, res, next) {
     const seenCalls = new Set();
     const toolsEnabled = effort !== 'chat';
     let forceFinalAnswer = false;
-    let lastSimplifiedAt = turnStartedAt;
     let reportedActionCount = 0;
+
+    // A paused turn stays alive on the server: the wait parks between model
+    // rounds and between tool calls until the user resumes or the turn ends.
+    // There is no deadline; a pause lasts as long as the user needs.
+    const waitWhilePaused = async () => {
+      while (activeTurns.isPaused(req.user.id, activeConversationId)) {
+        await activeTurns.waitIfPaused(req.user.id, activeConversationId);
+      }
+    };
+
+    // Elapsed running time for this turn, with paused stretches excluded.
+    const currentActiveElapsedMs = () => {
+      const elapsed = activeTurns.elapsedMs(req.user.id, activeConversationId);
+      return elapsed == null ? Date.now() - turnStartedAt : elapsed;
+    };
+    let lastSimplifiedActiveMs = currentActiveElapsedMs();
 
     const injectSteeredMessages = () => {
       const pending = activeTurns.drainMessages(req.user.id, activeConversationId);
@@ -737,6 +752,7 @@ async function sendMessage(req, res, next) {
     };
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      await waitWhilePaused();
       injectSteeredMessages();
       sendEvent({
         type: 'thinking',
@@ -753,13 +769,15 @@ async function sendMessage(req, res, next) {
         onUsage: addAnswerUsage,
         onReasoning: (delta) => sendEvent({ type: 'reasoning_delta', delta, conversationId: activeConversationId }),
         onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
+        waitWhilePaused,
       });
-      const now = Date.now();
-      const seconds = Math.max(1, Math.round((now - lastSimplifiedAt) / 1000));
+      await waitWhilePaused();
+      const activeNow = currentActiveElapsedMs();
+      const seconds = Math.max(1, Math.round((activeNow - lastSimplifiedActiveMs) / 1000));
       const replyToolCalls = toolsEnabled ? (reply.tool_calls || []) : [];
       const pendingActions = replyToolCalls.length;
       const actions = toolCalls.length - reportedActionCount + pendingActions;
-      lastSimplifiedAt = now;
+      lastSimplifiedActiveMs = activeNow;
       reportedActionCount = toolCalls.length + pendingActions;
       // Reasoning comes before the round's tools/prose in the timeline, so
       // the saved trace puts it ahead of the simplified label and tool calls.
@@ -791,6 +809,7 @@ async function sendMessage(req, res, next) {
 
       let sawRepeat = false;
       for (const [index, call] of reply.tool_calls.entries()) {
+        await waitWhilePaused();
         // Malformed arguments are repaired where possible. Anything still
         // unusable goes back to the model as the tool result so it can send
         // the call again, instead of failing the turn.
@@ -849,6 +868,7 @@ async function sendMessage(req, res, next) {
 
     // Pull in any messages the user sent while the tool rounds were running
     // so the final answer can account for them too.
+    await waitWhilePaused();
     injectSteeredMessages();
     sendEvent({
       type: 'thinking',
@@ -869,9 +889,10 @@ async function sendMessage(req, res, next) {
       onUsage: addAnswerUsage,
       onReasoning: (delta) => sendEvent({ type: 'reasoning_delta', delta, conversationId: activeConversationId }),
       onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
+      waitWhilePaused,
     });
-    const now = Date.now();
-    const seconds = Math.max(1, Math.round((now - lastSimplifiedAt) / 1000));
+    await waitWhilePaused();
+    const seconds = Math.max(1, Math.round((currentActiveElapsedMs() - lastSimplifiedActiveMs) / 1000));
     const actions = toolCalls.length - reportedActionCount;
     if (finalReply.reasoning) {
       trace.push({ type: 'reasoning', content: finalReply.reasoning, round: MAX_TOOL_ROUNDS + 1 });
@@ -1293,7 +1314,9 @@ async function getActiveTurn(req, res, next) {
     const turn = activeTurns.get(req.user.id, req.params.id);
     res.json({
       active: Boolean(turn),
+      paused: Boolean(turn && turn.paused),
       startedAt: turn ? new Date(turn.startedAt).toISOString() : null,
+      elapsedMs: turn ? turn.elapsedMs : null,
     });
   } catch (error) {
     next(error);
@@ -1385,6 +1408,8 @@ async function streamActiveTurn(req, res, next) {
       type: 'resume',
       conversationId: req.params.id,
       startedAt: new Date(subscription.startedAt).toISOString(),
+      elapsedMs: subscription.elapsedMs,
+      paused: subscription.paused,
       replayed: subscription.events.length,
       truncated: subscription.truncated,
     });
@@ -1412,6 +1437,31 @@ async function streamActiveTurn(req, res, next) {
       }
       return;
     }
+    next(error);
+  }
+}
+
+// Pause or resume the running turn. The turn itself stays in flight; the
+// loop parks between rounds/tool calls and picks up where it left off.
+async function pauseTurn(req, res, next) {
+  try {
+    const { conversationId } = req.body || {};
+    if (!conversationId) return res.status(400).json({ error: 'conversationId is required.' });
+    const owns = await conversations.ownsConversation(req.user.id, conversationId);
+    if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
+
+    const wantPaused = req.body && req.body.paused !== undefined ? Boolean(req.body.paused) : true;
+    const state = activeTurns.setPaused(req.user.id, conversationId, wantPaused);
+    if (!state) {
+      return res.status(409).json({ error: 'No active turn to pause.', active: false });
+    }
+    activeTurns.publish(req.user.id, conversationId, {
+      type: 'paused',
+      paused: state.paused,
+      conversationId,
+    });
+    res.json({ ok: true, conversationId, paused: state.paused, elapsedMs: state.elapsedMs, active: true });
+  } catch (error) {
     next(error);
   }
 }
@@ -1533,6 +1583,7 @@ async function deleteAllConversations(req, res, next) {
 
 module.exports = {
   sendMessage,
+  pauseTurn,
   steerMessage,
   enhanceReply,
   updateOperations,

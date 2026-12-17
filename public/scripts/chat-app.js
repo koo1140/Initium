@@ -1,6 +1,7 @@
 (function () {
       var form = document.getElementById('chat-form');
       var input = document.getElementById('chat-input');
+      var pauseBtn = document.getElementById('chat-pause');
       var messages = document.getElementById('chat-messages');
       var empty = document.getElementById('chat-empty');
       var chatLoading = document.getElementById('chat-loading');
@@ -889,11 +890,13 @@
         if (!contextToggle) return;
         var hasChat = contextMeterHasChat();
         var busy = contextBusyCount > 0;
+        var paused = busy && Boolean(agentPaused);
         setHidden(contextToggle, !hasChat && !busy);
         if (!hasChat && contextMenuOpen) setContextMenuOpen(false);
-        setHidden(contextLoader, !busy);
+        setHidden(contextLoader, !busy || paused);
         setHidden(contextLabel, !busy);
-        if (contextLabel) contextLabel.textContent = busy ? translate('context.working') : '';
+        if (contextLabel) contextLabel.textContent = busy ? translate(paused ? 'context.paused' : 'context.working') : '';
+        if (contextToggle) contextToggle.classList.toggle('is-paused', paused);
         setHidden(contextMeter, !hasChat);
         if (!hasChat) {
           if (typeof layoutPills === 'function') layoutPills();
@@ -2715,6 +2718,27 @@
         generation: 0,
         lastGroupKey: null
       };
+      var historyIntroPlayed = false;
+
+      function updateHistoryFade() {
+        if (!historyList) return;
+        var moreBelow = historyList.scrollHeight - historyList.clientHeight - historyList.scrollTop > 2;
+        historyList.classList.toggle('has-fade', moreBelow);
+      }
+
+      function playHistoryIntroFade() {
+        if (!historyList || historyIntroPlayed) return;
+        historyIntroPlayed = true;
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduceMotion) return;
+        historyList.classList.add('is-defading');
+        historyList.addEventListener('animationend', function onHistoryIntroFade(event) {
+          if (event.target !== historyList) return;
+          historyList.classList.remove('is-defading');
+          historyList.removeEventListener('animationend', onHistoryIntroFade);
+          updateHistoryFade();
+        });
+      }
 
       function appendHistoryItems(list) {
         (list || []).forEach(function (conversation) {
@@ -2772,6 +2796,7 @@
             historyListState.hasMore = Boolean(data.hasMore);
             renderHistoryLoadMore();
             maybeLoadMoreHistoryItems();
+            updateHistoryFade();
           })
           .catch(function (error) {
             if (generation !== historyListState.generation) return;
@@ -2796,6 +2821,9 @@
           var remaining = historyList.scrollHeight - historyList.scrollTop - historyList.clientHeight;
           if (remaining <= 240) loadMoreHistoryItems();
         }, { passive: true });
+        historyList.addEventListener('scroll', updateHistoryFade, { passive: true });
+        if (window.ResizeObserver) new ResizeObserver(updateHistoryFade).observe(historyList);
+        window.addEventListener('resize', updateHistoryFade);
       }
 
       function loadHistoryList(activeId) {
@@ -2817,6 +2845,8 @@
             if (!list.length) {
               historyListState.hasMore = false;
               historyList.appendChild(historyEmpty);
+              updateHistoryFade();
+              playHistoryIntroFade();
               if (!activeId) setChatLoading(false);
               return;
             }
@@ -2825,6 +2855,8 @@
             if (activeId) setActiveHistoryItem(activeId);
             if (!activeId) setChatLoading(false);
             maybeLoadMoreHistoryItems();
+            updateHistoryFade();
+            playHistoryIntroFade();
           })
           .catch(function (error) {
             if (generation !== historyListState.generation) return;
@@ -2841,18 +2873,79 @@
         return typeof result.exitCode === 'number' && result.exitCode !== 0;
       }
 
+      function shortenTail(text, max) {
+        text = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+        if (text.length <= max) return text;
+        return '…' + text.slice(-(max - 1));
+      }
+
+      function formatToolPath(value) {
+        return shortenTail(String(value == null ? '' : value).replace(/\\/g, '/'), 56);
+      }
+
       function toolLabel(call) {
-        var label = TOOL_LABELS[call.name] || call.name;
-        if (call.name === 'get_time' && call.result && call.result.time) {
-          label += ' → ' + call.result.time;
+        var name = call && call.name;
+        var args = (call && call.args) || {};
+        var result = (call && call.result) || {};
+        var pathValue = args.path != null && args.path !== '' ? args.path : result.path;
+        var path = formatToolPath(pathValue);
+        var label;
+        switch (name) {
+          case 'get_time':
+            label = 'get time';
+            break;
+          case 'ask_question':
+            label = 'ask a question';
+            break;
+          case 'run_command':
+            label = 'run command';
+            var command = args.command || result.command || '';
+            command = String(command).split('\n')[0];
+            if (command) label += ' → ' + shortenTail(command, 70);
+            break;
+          case 'list_files':
+            label = 'list files in ' + (path || '.');
+            break;
+          case 'read_file':
+            label = 'read ' + (path || 'file');
+            break;
+          case 'write_file':
+            label = 'write ' + (path || 'file');
+            break;
+          case 'edit_file':
+            label = 'edit ' + (path || 'file');
+            break;
+          case 'grep':
+            var pattern = args.pattern || result.pattern || '';
+            pattern = String(pattern).replace(/\s+/g, ' ');
+            var include = args.include || result.include || '';
+            label = 'search' + (pattern ? ' "' + shortenTail(pattern, 32) + '"' : '');
+            if (path && path !== '.') label += ' in ' + path;
+            else if (include) label += ' in ' + include;
+            if (path && path !== '.' && include) label += ' (' + include + ')';
+            break;
+          case 'fetch_url':
+            var url = args.url || result.url || '';
+            label = 'fetch ' + (url ? shortenTail(url, 60) : 'url');
+            break;
+          default:
+            label = TOOL_LABELS[name] || name || 'tool';
         }
-        if (call.name === 'run_command') {
-          var command = (call.args && call.args.command) || (call.result && call.result.command) || '';
-          command = String(command).split('\n')[0];
-          if (command) label += ' → ' + (command.length > 70 ? command.slice(0, 69) + '…' : command);
+        if (name === 'get_time' && result.time) {
+          label += ' → ' + result.time;
         }
         if (toolCallFailed(call)) label += ' · Failed';
         return label;
+      }
+
+      // Cheap title for a thought: its last handful of words, so the list
+      // reads like a trail of where the model was heading.
+      function summarizeThought(text) {
+        var words = String(text || '').match(/\S+/g);
+        if (!words || !words.length) return '';
+        var tail = words.slice(-9).join(' ');
+        if (tail.length > 110) tail = '…' + tail.slice(-109);
+        return (words.length > 9 ? '… ' : '') + tail;
       }
 
       function humanizeKey(key) {
@@ -3086,7 +3179,7 @@
         dot.className = 'tool-dot';
         var label = document.createElement('span');
         label.className = 'tool-label';
-        label.textContent = isActive ? (TOOL_LABELS[call.name] || call.name) + '...' : toolLabel(call);
+        label.textContent = toolLabel(call) + (isActive ? '...' : '');
         var chevron = document.createElement('span');
         chevron.className = 'tool-summary-chevron';
         chevron.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -3136,7 +3229,7 @@
         brain.innerHTML = BRAIN_ICON_SVG;
         var label = document.createElement('span');
         label.className = 'thought-label';
-        label.textContent = translate('chat.thought');
+        label.textContent = summarizeThought(initialText) || translate('chat.thought');
         var chevron = document.createElement('span');
         chevron.className = 'tool-summary-chevron';
         chevron.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -3416,8 +3509,9 @@
             return;
           }
           if (entry.type === 'reasoning' && entry.content) {
-            var thought = createThoughtStep(entry.content, false);
-            ensureSegment().timeline.appendChild(thought);
+            var thoughtSeg = ensureSegment();
+            var thoughtGroup = ensureToolGroupFor(thoughtSeg);
+            thoughtGroup.querySelector('.tool-group-body').appendChild(createThoughtStep(entry.content, false));
             return;
           }
           if (entry.type === 'text' && entry.content) {
@@ -3701,8 +3795,7 @@
           var savedSuggestions = lastAnswer && lastAnswer.details && lastAnswer.details.suggestions;
           if (savedSuggestions && savedSuggestions.length) {
             setSuggestions(savedSuggestions);
-            var botRows = messages.querySelectorAll('.bot-row');
-            if (botRows.length) showFollowup(botRows[botRows.length - 1]);
+            showFollowup();
           }
         }
         if (lastMessage && lastMessage.role === 'assistant' && lastMessage.question && lastMessage.question.length) {
@@ -3746,6 +3839,7 @@
         currentConversationId = conversationId;
         var requestGeneration = viewGeneration;
         isResponding = false;
+        setAgentPaused(false);
         followOutput = false;
         // Whatever was running belongs to the chat that is being left.
         liveContext = null;
@@ -3849,10 +3943,102 @@
       }
 
       var isResponding = false;
+      var agentPaused = false;
+      var activeThinkingClockSync = null;
+      var pauseRequestPending = false;
       var queue = [];
       // Set by the running turn so a steer can cut the assistant timeline at
       // the moment the user sent it, not only when the server injects it.
       var activeAssistantSplit = null;
+
+      function syncPauseButton() {
+        if (!pauseBtn) return;
+        var active = Boolean(isResponding);
+        pauseBtn.hidden = !active;
+        var paused = active && Boolean(agentPaused);
+        pauseBtn.classList.toggle('is-paused', paused);
+        pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+        var label = translate(paused ? 'composer.resume' : 'composer.pause');
+        pauseBtn.setAttribute('aria-label', label);
+        pauseBtn.setAttribute('title', label);
+        pauseBtn.setAttribute('data-tooltip', label);
+      }
+
+      function setAgentPaused(paused) {
+        agentPaused = Boolean(paused);
+        syncPauseButton();
+        if (typeof document !== 'undefined') {
+          document.querySelectorAll('.thinking-phase').forEach(function (phaseEl) {
+            var base = phaseEl.getAttribute('data-phase-label') || 'Thinking';
+            phaseEl.textContent = agentPaused ? translate('composer.paused') : base + '...';
+          });
+          document.querySelectorAll('.bot-logo.is-generating').forEach(function (logoEl) {
+            logoEl.classList.toggle('is-paused', agentPaused);
+          });
+        }
+        syncFaviconGenerating();
+        paintContextUsage();
+        if (activeThinkingClockSync) activeThinkingClockSync();
+      }
+
+      var chatToastEl = null;
+      var chatToastTimer = null;
+      function showChatToast(message) {
+        if (!message) return;
+        if (!chatToastEl) {
+          chatToastEl = document.createElement('div');
+          chatToastEl.className = 'chat-toast';
+          chatToastEl.setAttribute('role', 'status');
+          chatToastEl.setAttribute('aria-live', 'polite');
+          document.body.appendChild(chatToastEl);
+        }
+        chatToastEl.textContent = message;
+        chatToastEl.classList.add('is-visible');
+        if (chatToastTimer) clearTimeout(chatToastTimer);
+        chatToastTimer = setTimeout(function () {
+          chatToastTimer = null;
+          if (chatToastEl) chatToastEl.classList.remove('is-visible');
+        }, 3000);
+      }
+
+      function toggleAgentPause() {
+        if (!pauseBtn || pauseRequestPending || !isResponding || !currentConversationId) return;
+        var conversationId = currentConversationId;
+        var nextPaused = !agentPaused;
+        pauseRequestPending = true;
+        pauseBtn.disabled = true;
+        fetch('/api/chat/pause', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: conversationId, paused: nextPaused }),
+        })
+          .then(function (response) {
+            return response.json().catch(function () { return {}; }).then(function (body) {
+              if (!response.ok) {
+                var error = new Error(body.error || translate('composer.pauseFailed'));
+                error.inactive = response.status === 409;
+                throw error;
+              }
+              return body;
+            });
+          })
+          .then(function (body) {
+            if (currentConversationId === conversationId) setAgentPaused(Boolean(body.paused));
+          })
+          .catch(function (error) {
+            if (!error || !error.inactive) {
+              console.error(error);
+              showChatToast(translate('composer.pauseFailed'));
+            }
+          })
+          .then(function () {
+            pauseRequestPending = false;
+            if (pauseBtn) pauseBtn.disabled = false;
+            syncPauseButton();
+          });
+      }
+
+      if (pauseBtn) pauseBtn.addEventListener('click', toggleAgentPause);
 
       function setComposerToolLock(locked) {
         if (!form) return;
@@ -3967,6 +4153,7 @@
 
       function onBotDone() {
         isResponding = false;
+        setAgentPaused(false);
         setComposerToolLock(false);
         // Any steer that never made it into a model round is saved for the
         // next one, so it must stop looking like it is about to be read.
@@ -4036,6 +4223,20 @@
 
       var emptyInner = empty ? empty.innerHTML : '';
 
+      function syncFaviconGenerating() {
+        if (window.initiumFavicon && typeof window.initiumFavicon.setGenerating === 'function') {
+          window.initiumFavicon.setGenerating(Boolean(document.querySelector('.bot-logo.is-generating:not(.is-paused)')));
+        }
+      }
+
+      function setLogoGenerating(logoEl, generating) {
+        if (!logoEl) return;
+        var active = Boolean(generating);
+        logoEl.classList.toggle('is-generating', active);
+        logoEl.classList.toggle('is-paused', active && Boolean(agentPaused));
+        syncFaviconGenerating();
+      }
+
       function setChatLoading(isLoading) {
         if (chatLoading) chatLoading.hidden = !isLoading;
         if (chatWrap) chatWrap.classList.toggle('is-loading', isLoading);
@@ -4050,6 +4251,7 @@
       function resetChatView() {
         if (activeMessageEditor) closeMessageEditor();
         messages.innerHTML = '';
+        syncFaviconGenerating();
         resetMessageTimeGap();
         var d = document.createElement('div');
         d.className = 'chat-empty';
@@ -4079,6 +4281,7 @@
         }
         chatWrap.scrollTop = 0;
         updateScrollBtn();
+        syncPauseButton();
       }
 
       function startNewChat(options) {
@@ -4089,6 +4292,7 @@
         // New chat is purely local — never show the loader here, and clear
         // any loader left behind by an in-flight conversation fetch.
         isResponding = false;
+        setAgentPaused(false);
         setComposerToolLock(false);
         setChatLoading(false);
         currentConversationId = null;
@@ -4101,6 +4305,7 @@
         if (chatTopTitle) chatTopTitle.textContent = '';
         document.title = 'Chat — Initium';
         resetChatView();
+        renderWelcomePrompts();
         setActiveHistoryItem(null);
         closeMobileSidebar();
         clearLastConversationCookie();
@@ -5156,10 +5361,26 @@
       // state. They reuse the prompt templates (not slash commands): clicking
       // one opens the compact parameter form above the composer.
       var welcomePromptsEl = document.getElementById('welcome-prompts');
+      function shuffledPrompts(list) {
+        var copy = list.slice();
+        for (var i = copy.length - 1; i > 0; i--) {
+          var j = Math.floor(Math.random() * (i + 1));
+          var item = copy[i];
+          copy[i] = copy[j];
+          copy[j] = item;
+        }
+        return copy;
+      }
+      function updateWelcomePromptFade() {
+        if (!welcomePromptsEl) return;
+        var moreBelow = welcomePromptsEl.scrollHeight - welcomePromptsEl.clientHeight - welcomePromptsEl.scrollTop > 2;
+        welcomePromptsEl.classList.toggle('has-fade', moreBelow);
+      }
       function renderWelcomePrompts() {
         if (!welcomePromptsEl) return;
         welcomePromptsEl.textContent = '';
-        PROMPT_TEMPLATES.forEach(function (prompt) {
+        welcomePromptsEl.scrollTop = 0;
+        shuffledPrompts(PROMPT_TEMPLATES).forEach(function (prompt) {
           var button = document.createElement('button');
           button.type = 'button';
           button.className = 'welcome-prompt';
@@ -5180,12 +5401,27 @@
           });
           welcomePromptsEl.appendChild(button);
         });
+        updateWelcomePromptFade();
       }
       renderWelcomePrompts();
+      if (welcomePromptsEl) {
+        welcomePromptsEl.addEventListener('scroll', updateWelcomePromptFade, { passive: true });
+        if (window.ResizeObserver) new ResizeObserver(updateWelcomePromptFade).observe(welcomePromptsEl);
+        window.addEventListener('resize', updateWelcomePromptFade);
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reduceMotion) {
+          welcomePromptsEl.classList.add('is-defading');
+          welcomePromptsEl.addEventListener('animationend', function onIntroFade(event) {
+            if (event.target !== welcomePromptsEl) return;
+            welcomePromptsEl.classList.remove('is-defading');
+            welcomePromptsEl.removeEventListener('animationend', onIntroFade);
+          });
+        }
+      }
 
-      // The row is a plain horizontal scroller with its own visible
-      // scrollbar: the wheel, a drag of the bar, a trackpad and a touch
-      // swipe are all native, so there is nothing to wire up here.
+      // The list is a vertical scroller: the wheel, a drag of the scrollbar,
+      // a trackpad and a touch swipe are all native, so there is nothing to
+      // wire up here. Its order is reshuffled on every new chat below.
 
       if (suggestionFormBack) {
         suggestionFormBack.addEventListener('click', function () {
@@ -5459,10 +5695,14 @@
         // slot the caption vacated. The pill is only ever visible once you
         // have scrolled away from the floor, and that is exactly when the
         // caption is hidden, so the pill never floats over reserved space.
+        // Follow-up suggestion chips share that same slot above the input
+        // stack, not an anchor of their own: anchoring to them would hoist
+        // the pill above the chips and far away from the composer.
         for (var i = 0; i < area.children.length; i++) {
           var child = area.children[i];
           if (child === scrollBtn || child.hidden || child.offsetParent === null) continue;
           if (!child.offsetHeight) continue;
+          if (child.classList.contains('followup-row')) continue;
           if (child === disclaimer && !child.classList.contains('is-visible')) continue;
           anchorTop = child.offsetTop;
           break;
@@ -6228,11 +6468,10 @@
         currentSuggestions = suggestions || [];
       }
 
-      function showFollowup(targetRow) {
+      function showFollowup() {
         hideFollowup();
-        if (!currentSuggestions.length) return;
-        var rows = messages.querySelectorAll('.bot-row');
-        if (!rows.length) return;
+        if (!currentSuggestions.length || !chatInputArea) return;
+        if (!messages.querySelector('.bot-row')) return;
 
         followupRow.innerHTML = '';
         currentSuggestions.forEach(function (suggestion) {
@@ -6247,9 +6486,10 @@
           followupRow.appendChild(chip);
         });
 
-        var target = targetRow && targetRow.isConnected ? targetRow : rows[rows.length - 1];
-        var content = target.querySelector('.bot-content') || target;
-        content.appendChild(followupRow);
+        // Sit above the input cluster but under nothing that belongs to the
+        // composer: the disclaimer keeps its slot directly above the input
+        // stack, so tuck the chips ahead of it instead of between the two.
+        chatInputArea.insertBefore(followupRow, disclaimer || questionDock || form);
         if (followOutput) scrollPageBottom(false);
       }
 
@@ -6369,6 +6609,7 @@
       var activeMessageEditor = null;
 
       function refreshEdit() {
+        syncPauseButton();
         var rows = messages.querySelectorAll('.msg-user');
         rows.forEach(function (row) {
           var old = row.querySelector('.meta-edit');
@@ -6660,13 +6901,15 @@
       }
 
       var TOOL_LABELS = {
-        get_time: 'Checking the time',
-        ask_question: 'Asking a question',
-        run_command: 'Running a command',
-        list_files: 'Listing files',
-        read_file: 'Reading a file',
-        write_file: 'Writing a file',
-        edit_file: 'Editing a file'
+        get_time: 'get time',
+        ask_question: 'ask a question',
+        run_command: 'run command',
+        list_files: 'list files',
+        read_file: 'read file',
+        write_file: 'write file',
+        edit_file: 'edit file',
+        grep: 'search files',
+        fetch_url: 'fetch URL'
       };
 
       function retryResponse(row) {
@@ -6981,6 +7224,7 @@
 
       function sendBotReply(sourceMessage, options) {
         options = options || {};
+        setAgentPaused(false);
         var retryOf = options.retryOf || null;
         var retryRequest = Boolean(options.retry || retryOf);
         var editRequest = Boolean(options.edit);
@@ -7037,6 +7281,7 @@
         var groupSeconds = 0;
         var activeThought = null;   // streaming reasoning element for the current round
         var activeThinking = null;  // waiting indicator, reused by the next prose
+        var thinkingPhaseText = 'Thinking';
         var pendingSteerSplitRow = null;
         var streamRenderFrame = null;
         var currentRound = 1;
@@ -7046,9 +7291,11 @@
         function createThinkingBlock() {
           var el = document.createElement('div');
           el.className = 'chat-bubble bot';
-          el.innerHTML = '<span class="thinking-indicator"><span class="thinking-phase">Thinking...</span><span class="thinking-elapsed">0 sec</span></span>';
+          el.innerHTML = '<span class="thinking-indicator"><span class="thinking-phase"></span><span class="thinking-elapsed">0 sec</span></span>';
           timeline.appendChild(el);
           activeThinking = el;
+          setThinkingPhase(thinkingPhaseText);
+          paintThinkingElapsed();
           return el;
         }
 
@@ -7083,7 +7330,11 @@
         function ensureToolGroup() {
           if (activeToolGroup) return activeToolGroup;
           activeToolGroup = createToolGroup();
-          timeline.appendChild(activeToolGroup);
+          if (activeThinking && activeThinking.parentNode === timeline) {
+            timeline.insertBefore(activeToolGroup, activeThinking);
+          } else {
+            timeline.appendChild(activeToolGroup);
+          }
           updateToolGroupSummary(activeToolGroup, groupSeconds, true);
           return activeToolGroup;
         }
@@ -7105,40 +7356,112 @@
           if (!piece) return;
           if (!activeThought) {
             activeThought = createThoughtStep('', true);
-            if (activeThinking && activeThinking.parentNode === timeline) {
-              timeline.insertBefore(activeThought, activeThinking);
-            } else {
-              timeline.appendChild(activeThought);
-            }
+            ensureToolGroup().querySelector('.tool-group-body').appendChild(activeThought);
           }
           var body = activeThought.querySelector('.thought-body');
-          if (body) body.textContent += String(piece);
+          if (body) {
+            body.textContent += String(piece);
+            var thoughtLabelEl = activeThought.querySelector('.thought-label');
+            if (thoughtLabelEl) {
+              thoughtLabelEl.textContent = summarizeThought(body.textContent) || translate('chat.thought');
+            }
+          }
           if (followOutput) scrollPageBottom(false);
         }
 
+        var thinkingElapsedMs = 0;
+        var thinkingRunningSince = null;
+        var thinkingTimer = null;
+        var thinkingClockStopped = false;
+
+        function currentThinkingElapsedMs() {
+          if (thinkingRunningSince == null) return thinkingElapsedMs;
+          return thinkingElapsedMs + Math.max(0, Date.now() - thinkingRunningSince);
+        }
+
+        function paintThinkingElapsed() {
+          if (!activeThinking) return;
+          var elapsedEl = activeThinking.querySelector('.thinking-elapsed');
+          if (!elapsedEl) return;
+          // Pausing is not a timed state: no counter is shown and no clock runs.
+          elapsedEl.hidden = Boolean(agentPaused);
+          elapsedEl.textContent = agentPaused ? '' : formatElapsed(currentThinkingElapsedMs() / 1000);
+        }
+
+        function stopThinkingTimer() {
+          if (thinkingTimer != null) {
+            clearInterval(thinkingTimer);
+            thinkingTimer = null;
+          }
+        }
+
+        function startThinkingClock() {
+          if (thinkingClockStopped || agentPaused) return;
+          if (requestGeneration !== viewGeneration) {
+            stopThinking();
+            return;
+          }
+          if (thinkingRunningSince == null) thinkingRunningSince = Date.now();
+          paintThinkingElapsed();
+          if (thinkingTimer != null) return;
+          thinkingTimer = setInterval(function () {
+            if (requestGeneration !== viewGeneration) {
+              stopThinking();
+              return;
+            }
+            if (!activeThinking || agentPaused) return;
+            paintThinkingElapsed();
+          }, 1000);
+        }
+
+        function pauseThinkingClock() {
+          if (thinkingRunningSince != null) {
+            thinkingElapsedMs += Math.max(0, Date.now() - thinkingRunningSince);
+            thinkingRunningSince = null;
+          }
+          stopThinkingTimer();
+          paintThinkingElapsed();
+        }
+
+        function syncThinkingClock() {
+          if (agentPaused) pauseThinkingClock();
+          else if (!thinkingClockStopped) startThinkingClock();
+        }
+
+        function setThinkingElapsed(elapsedMs) {
+          thinkingElapsedMs = Math.max(0, Number(elapsedMs) || 0);
+          thinkingRunningSince = agentPaused ? null : Date.now();
+          if (agentPaused) stopThinkingTimer();
+          else if (!thinkingClockStopped) startThinkingClock();
+          paintThinkingElapsed();
+        }
+
+        function stopThinking() {
+          thinkingClockStopped = true;
+          if (thinkingRunningSince != null) {
+            thinkingElapsedMs += Math.max(0, Date.now() - thinkingRunningSince);
+            thinkingRunningSince = null;
+          }
+          stopThinkingTimer();
+          if (activeThinkingClockSync === syncThinkingClock) activeThinkingClockSync = null;
+        }
+
+        activeThinkingClockSync = syncThinkingClock;
         createThinkingBlock();
+        startThinkingClock();
         requestAnimationFrame(function () {
-          if (!responseSettled) logo.classList.add('is-generating');
+          if (!responseSettled) setLogoGenerating(logo, true);
         });
         chatWrap.scrollTop = chatWrap.scrollHeight;
 
-        var thinkingStartedAt = Date.now();
-        var thinkingTimer = setInterval(function () {
-          if (requestGeneration !== viewGeneration) {
-            clearInterval(thinkingTimer);
-            return;
-          }
-          if (!activeThinking) return;
-          var elapsedEl = activeThinking.querySelector('.thinking-elapsed');
-          if (elapsedEl) elapsedEl.textContent = formatElapsed((Date.now() - thinkingStartedAt) / 1000);
-        }, 1000);
-        function stopThinking() {
-          clearInterval(thinkingTimer);
-        }
         function setThinkingPhase(label) {
+          thinkingPhaseText = label || 'Thinking';
           if (!activeThinking) return;
           var phaseEl = activeThinking.querySelector('.thinking-phase');
-          if (phaseEl) phaseEl.textContent = label + '...';
+          if (phaseEl) {
+            phaseEl.setAttribute('data-phase-label', thinkingPhaseText);
+            phaseEl.textContent = agentPaused ? translate('composer.paused') : thinkingPhaseText + '...';
+          }
         }
 
         // The server injected the user's steer into the next round. Keep the
@@ -7152,7 +7475,7 @@
           closeActiveThought();
           activeToolGroup = null;
           groupSeconds = 0;
-          logo.classList.remove('is-generating');
+          setLogoGenerating(logo, false);
           var oldRow = row;
           if (!timeline.childNodes.length && oldRow.parentNode) {
             oldRow.parentNode.removeChild(oldRow);
@@ -7177,7 +7500,7 @@
           logo = nextLogo;
           content = nextContent;
           timeline = nextTimeline;
-          nextLogo.classList.add('is-generating');
+          setLogoGenerating(nextLogo, true);
           createThinkingBlock();
           chatWrap.scrollTop = chatWrap.scrollHeight;
         }
@@ -7222,7 +7545,7 @@
           releaseResumeStream();
           stopThinking();
           removeThinkingBlock();
-          logo.classList.remove('is-generating');
+          setLogoGenerating(logo, false);
           // Make sure an unpainted text block is on screen before the row is
           // judged empty. Replays can finish before their animation frame.
           paintDirtyTextBlocks();
@@ -7365,16 +7688,25 @@
             adoptConversation(event.conversationId);
           }
           if (event.type === 'resume') {
-            // The server's turn clock started before this view attached, so
-            // the elapsed indicator keeps counting from the real start.
-            var resumedAt = event.startedAt ? parseServerDate(event.startedAt) : null;
-            if (resumedAt) thinkingStartedAt = resumedAt.getTime();
+            // The server reports the turn's active (unpaused) time so a view
+            // that attaches mid-turn shows the same frozen or running clock.
+            if (event.elapsedMs != null) {
+              setThinkingElapsed(event.elapsedMs);
+            } else {
+              var resumedAt = event.startedAt ? parseServerDate(event.startedAt) : null;
+              if (resumedAt) setThinkingElapsed(Math.max(0, Date.now() - resumedAt.getTime()));
+            }
+            setAgentPaused(Boolean(event.paused));
             if (event.truncated) {
               var truncatedNote = document.createElement('div');
               truncatedNote.className = 'tool-details-meta';
               truncatedNote.textContent = 'Earlier progress was too large to replay; continuing live from here.';
               timeline.appendChild(truncatedNote);
             }
+            return;
+          }
+          if (event.type === 'paused') {
+            setAgentPaused(Boolean(event.paused));
             return;
           }
           if (event.type === 'thinking') {
@@ -7493,7 +7825,7 @@
             removeThinkingBlock();
             closeActiveThought();
             noteMessageTime(new Date(), 'assistant');
-            logo.classList.remove('is-generating');
+            setLogoGenerating(logo, false);
             settleLiveContext(requestGeneration);
             ensureSimplifiedLabels(event.generationTimes);
             assistantMessageId = event.assistantMessageId || null;
@@ -7695,7 +8027,7 @@
             stopThinking();
             removeThinkingBlock();
             closeActiveThought();
-            logo.classList.remove('is-generating');
+            setLogoGenerating(logo, false);
             closeAnswerOp();
             if (requestGeneration !== viewGeneration) {
               completeResponse();
@@ -8882,6 +9214,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'composer.messageLabel': 'Message',
           'composer.send': 'Send message',
           'composer.voice': 'Voice input',
+          'composer.pause': 'Pause agent',
+          'composer.resume': 'Resume agent',
+          'composer.paused': 'Paused',
+          'composer.pauseFailed': 'Could not pause the agent.',
           'composer.actions': 'Chat actions',
           'composer.disclaimer': 'AI can make mistakes.',
           'composer.expand': 'Expand composer',
@@ -9165,6 +9501,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'context.tool': 'Tools',
           'context.output': 'Output',
           'context.working': 'Working',
+          'context.paused': 'Paused',
           'context.usageLabel': 'Context usage: {used} of {max} tokens, {percent}. Open context details.',
           'context.usageLabelStatic': 'Context window',
           'context.chartLabel': 'Context usage breakdown. Input {input}, tools {tool}, output {output} tokens.',
@@ -9254,6 +9591,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'composer.messageLabel': 'Mesaj',
           'composer.send': 'Trimite mesajul',
           'composer.voice': 'Intrare vocală',
+          'composer.pause': 'Pauzează agentul',
+          'composer.resume': 'Reia agentul',
+          'composer.paused': 'În pauză',
+          'composer.pauseFailed': 'Nu am putut pune agentul în pauză.',
           'composer.actions': 'Acțiuni chat',
           'composer.disclaimer': 'AI poate greși.',
           'composer.expand': 'Extinde câmpul de mesaj',
@@ -9420,6 +9761,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'composer.messageLabel': 'संदेश',
           'composer.send': 'संदेश भेजें',
           'composer.voice': 'वॉइस इनपुट',
+          'composer.pause': 'एजेंट को रोकें',
+          'composer.resume': 'एजेंट फिर से शुरू करें',
+          'composer.paused': 'रुका हुआ',
+          'composer.pauseFailed': 'एजेंट को रोका नहीं जा सका।',
           'composer.actions': 'चैट क्रियाएँ',
           'composer.disclaimer': 'AI गलतियाँ कर सकता है।',
           'composer.expand': 'संदेश बॉक्स बड़ा करें',
@@ -9593,6 +9938,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
         document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
         document.body.classList.toggle('is-rtl', isRtl);
         translateElement(document);
+        if (typeof syncPauseButton === 'function') syncPauseButton();
         // The context meter builds its legend and labels in script, so it
         // needs a repaint after a language switch like the static labels get
         // from translateElement().

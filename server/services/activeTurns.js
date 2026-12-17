@@ -19,12 +19,33 @@ function turnKey(userId, conversationId) {
   return `${userId}:${conversationId}`;
 }
 
+// Time a turn has actually been running, excluding every paused stretch. A
+// paused turn's clock is frozen at the moment it was paused, so a pause can
+// last forever without its timers counting.
+function activeElapsedMs(turn, now = Date.now()) {
+  if (!turn) return 0;
+  const end = turn.paused && turn.pausedAt != null ? turn.pausedAt : now;
+  return Math.max(0, end - turn.startedAt - (turn.pausedMs || 0));
+}
+
+function stateOf(turn) {
+  return {
+    startedAt: turn.startedAt,
+    paused: turn.paused,
+    elapsedMs: activeElapsedMs(turn),
+  };
+}
+
 function begin(userId, conversationId) {
   const key = turnKey(userId, conversationId);
   const existing = turns.get(key);
-  if (existing) return { startedAt: existing.startedAt };
+  if (existing) return stateOf(existing);
   const turn = {
     startedAt: Date.now(),
+    paused: false,
+    pausedAt: null,
+    pausedMs: 0,
+    pauseWaiters: [],
     pending: [],
     events: [],
     replayChars: 0,
@@ -32,7 +53,7 @@ function begin(userId, conversationId) {
     subscribers: new Set(),
   };
   turns.set(key, turn);
-  return { startedAt: turn.startedAt };
+  return stateOf(turn);
 }
 
 function end(userId, conversationId) {
@@ -42,6 +63,9 @@ function end(userId, conversationId) {
   // Remove the turn first: a listener that reacts to turn_end by reconnecting
   // must get "no active turn", not a fresh subscription to a dead log.
   turns.delete(key);
+  // Release anything parked on the pause gate so the turn can wind down.
+  const waiters = turn.pauseWaiters.splice(0);
+  for (const resolve of waiters) resolve();
   const event = { type: 'turn_end', conversationId };
   for (const listener of Array.from(turn.subscribers)) {
     try {
@@ -56,7 +80,53 @@ function end(userId, conversationId) {
 
 function get(userId, conversationId) {
   const turn = turns.get(turnKey(userId, conversationId));
-  return turn ? { startedAt: turn.startedAt } : null;
+  return turn ? stateOf(turn) : null;
+}
+
+// Active (unpaused) running time for a live turn, or null when none exists.
+function elapsedMs(userId, conversationId) {
+  const turn = turns.get(turnKey(userId, conversationId));
+  return turn ? activeElapsedMs(turn) : null;
+}
+
+// Pause or resume a running turn. Returns the new state, or null when the
+// turn has already finished. There is no pause deadline: a paused turn stays
+// parked until it is explicitly resumed or the turn ends.
+function setPaused(userId, conversationId, paused) {
+  const turn = turns.get(turnKey(userId, conversationId));
+  if (!turn) return null;
+  const nextPaused = Boolean(paused);
+  if (nextPaused !== turn.paused) {
+    const now = Date.now();
+    if (nextPaused) {
+      turn.paused = true;
+      turn.pausedAt = now;
+    } else {
+      if (turn.pausedAt != null) {
+        turn.pausedMs = (turn.pausedMs || 0) + Math.max(0, now - turn.pausedAt);
+      }
+      turn.pausedAt = null;
+      turn.paused = false;
+      const waiters = turn.pauseWaiters.splice(0);
+      for (const resolve of waiters) resolve();
+    }
+  }
+  return stateOf(turn);
+}
+
+function isPaused(userId, conversationId) {
+  const turn = turns.get(turnKey(userId, conversationId));
+  return Boolean(turn && turn.paused);
+}
+
+// Resolves when the turn is no longer paused (or when it ends). Callers loop
+// on isPaused so a resume followed by an immediate pause parks again.
+function waitIfPaused(userId, conversationId) {
+  const turn = turns.get(turnKey(userId, conversationId));
+  if (!turn || !turn.paused) return Promise.resolve();
+  return new Promise((resolve) => {
+    turn.pauseWaiters.push(resolve);
+  });
 }
 
 function replayEvent(turn, event) {
@@ -117,6 +187,8 @@ function subscribe(userId, conversationId, listener) {
   turn.subscribers.add(listener);
   return {
     startedAt: turn.startedAt,
+    paused: turn.paused,
+    elapsedMs: activeElapsedMs(turn),
     events: turn.events.slice(),
     truncated: turn.replayTruncated,
     unsubscribe() {
@@ -148,6 +220,10 @@ module.exports = {
   begin,
   end,
   get,
+  elapsedMs,
+  setPaused,
+  isPaused,
+  waitIfPaused,
   publish,
   subscribe,
   pushMessage,

@@ -205,7 +205,7 @@ function unavailableError(reason, config) {
   return unavailable;
 }
 
-async function runCompletion(config, { messages, tools, maxTokens, onToken, onReasoning, onUsage, timeoutMs, headers }) {
+async function runCompletion(config, { messages, tools, maxTokens, onToken, onReasoning, onUsage, timeoutMs, headers, waitWhilePaused }) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -454,7 +454,11 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onRe
   }
 
   while (true) {
+    // A paused turn parks at the next stream chunk boundary: the model output
+    // already received stays on screen and nothing new arrives until resume.
+    if (waitWhilePaused) await waitWhilePaused();
     const part = await reader.read();
+    if (waitWhilePaused) await waitWhilePaused();
     buffer += decoder.decode(part.value || new Uint8Array(), { stream: !part.done });
     const lines = buffer.split('\n');
     buffer = lines.pop();
