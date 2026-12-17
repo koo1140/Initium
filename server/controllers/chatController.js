@@ -1201,6 +1201,10 @@ async function listConversations(req, res, next) {
         updatedAt: row.updated_at,
         operations: Number(row.operations) || 0,
         snippet: row.snippet || '',
+        // The sidebar marks the chats that are still being worked on, and
+        // the list is the first thing it draws - so carry the state with it
+        // instead of waiting for the first poll to fill it in.
+        working: Boolean(activeTurns.get(req.user.id, row.id)),
       })),
       total,
       hasMore: limit ? offset + rows.length < total : false,
@@ -1208,6 +1212,15 @@ async function listConversations(req, res, next) {
   } catch (error) {
     next(error);
   }
+}
+
+// Which of this account's chats have a turn running right now. The sidebar
+// polls this so a chat that is working - here or in another tab - keeps its
+// pulsing dot without re-reading the whole list.
+async function listActiveTurns(req, res) {
+  res.json({
+    conversationIds: activeTurns.listConversationIds(req.user.id),
+  });
 }
 
 async function getUsage(req, res, next) {
@@ -1594,6 +1607,7 @@ module.exports = {
   getStats,
   getStorage,
   listConversations,
+  listActiveTurns,
   getActiveTurn,
   streamActiveTurn,
   getConversation,

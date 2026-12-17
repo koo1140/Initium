@@ -212,12 +212,9 @@
         <form class="chat-form" id="chat-form">
           <div class="chat-attachment-strip" id="chat-attachment-strip" hidden></div>
           <div class="chat-form-toolbar">
-            <button type="button" class="chat-attach" id="chat-attach-btn" aria-label="Attach images" title="Attach images" data-i18n-aria-label="composer.attach" data-i18n-title="composer.attach">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m21 11.5-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.1 9.1a1.9 1.9 0 0 1-2.6-2.6l8.4-8.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
             <input type="file" id="chat-image-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
             <div class="model-picker" id="model-picker">
-              <button type="button" class="model-picker-trigger" id="model-picker-trigger" aria-label="Open suggestions" title="Open suggestions" data-i18n-aria-label="composer.openSuggestions" data-i18n-title="composer.openSuggestions">
+              <button type="button" class="model-picker-trigger" id="model-picker-trigger" aria-label="Add files and more" title="Add files and more" data-i18n-aria-label="composer.openSuggestions" data-i18n-title="composer.openSuggestions">
                 <svg class="model-picker-plus" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
               </button>
             </div>
@@ -290,14 +287,14 @@
           </button>
           <div class="composer-suggestions" id="composer-suggestions" hidden>
             <div class="composer-suggestions-head">
-              <span class="composer-suggestions-title" data-i18n="suggestions.title">Suggestions</span>
+              <span class="composer-suggestions-title" data-i18n="suggestions.title">Commands</span>
               <span class="composer-suggestions-hint" data-i18n="suggestions.hint">↑↓ navigate · Enter select · Esc close</span>
             </div>
-            <div class="composer-suggestions-list" id="composer-suggestions-list" role="listbox" aria-label="Suggestions"></div>
-            <p class="composer-suggestions-empty" id="composer-suggestions-empty" hidden data-i18n="suggestions.empty">No matching suggestions.</p>
+            <div class="composer-suggestions-list" id="composer-suggestions-list" role="listbox" aria-label="Commands"></div>
+            <p class="composer-suggestions-empty" id="composer-suggestions-empty" hidden data-i18n="suggestions.empty">No matching commands.</p>
             <div class="suggestion-form" id="suggestion-form" hidden>
               <div class="suggestion-form-head">
-                <button type="button" class="suggestion-form-back" id="suggestion-form-back" aria-label="Back to suggestions" data-i18n-aria-label="suggestions.back">
+                <button type="button" class="suggestion-form-back" id="suggestion-form-back" aria-label="Back to commands" data-i18n-aria-label="suggestions.back">
                   <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m14.5 6-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
                 <div class="suggestion-form-copy">

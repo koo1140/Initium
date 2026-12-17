@@ -17,6 +17,7 @@ router.post('/identity/reset', requireAuth, chatController.resetIdentity);
 router.get('/stats', requireAuth, chatController.getStats);
 router.get('/storage', requireAuth, chatController.getStorage);
 router.get('/conversations', requireAuth, chatController.listConversations);
+router.get('/active-turns', requireAuth, chatController.listActiveTurns);
 router.get('/conversations/:id/active', requireAuth, chatController.getActiveTurn);
 router.get('/conversations/:id/live', requireAuth, chatController.streamActiveTurn);
 router.get('/conversations/:id', requireAuth, chatController.getConversation);

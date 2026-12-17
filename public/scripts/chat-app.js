@@ -2450,6 +2450,9 @@
           if (item.getAttribute('data-id') !== conversationId) return;
           var titleEl = item.querySelector('.history-item-title');
           if (titleEl) setHistoryItemTitle(titleEl, title);
+          // The row's accessible name is built from the title, so a rename
+          // has to repaint the status suffix too.
+          paintHistoryItemStatus(item);
         });
 
         // The row's options popup is appended to document.body, so it is not
@@ -2513,6 +2516,119 @@
         });
       }
 
+      /* ---------- The sidebar's status lights ----------
+         Two pieces of state, painted onto the history rows:
+         working - a turn is running in that chat right now. The server is the
+                   source of truth (a turn belongs to the conversation, not to
+                   the tab), so the list payload carries it and a slow poll
+                   keeps it fresh for chats running elsewhere.
+         unread   - a turn finished in a chat the user was not looking at. It
+                   lives in localStorage so the pill survives a reload, and it
+                   clears the moment the chat is opened. */
+      var HISTORY_UNREAD_STORAGE_KEY = 'initium-unread-chats';
+      var ACTIVE_TURNS_POLL_MS = 4000;
+      var historyWorking = {};
+      var historyUnread = readUnreadPref();
+
+      function readUnreadPref() {
+        try {
+          var parsed = JSON.parse(localStorage.getItem(HISTORY_UNREAD_STORAGE_KEY) || 'null');
+          return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (error) {
+          // A bad or unavailable store just means no pill survives a reload.
+          return {};
+        }
+      }
+
+      function writeUnreadPref() {
+        try {
+          localStorage.setItem(HISTORY_UNREAD_STORAGE_KEY, JSON.stringify(historyUnread));
+        } catch (error) {
+          // Private mode or a full quota: the pill still shows, it just does
+          // not outlive the page.
+        }
+      }
+
+      function paintHistoryItemStatus(item) {
+        if (!item) return;
+        var id = item.getAttribute('data-id');
+        var working = Boolean(id && historyWorking[id]);
+        var unread = Boolean(id && historyUnread[id]) && !working;
+        item.classList.toggle('is-working', working);
+        if (unread) item.setAttribute('data-unread', '');
+        else item.removeAttribute('data-unread');
+        // The dot and the pill are shapes and colour; the row's accessible
+        // name carries the same news in words.
+        var base = currentTitleFor(id) || translate('sidebar.chat');
+        if (working) item.setAttribute('aria-label', base + ', ' + translate('historyNav.working'));
+        else if (unread) item.setAttribute('aria-label', base + ', ' + translate('historyNav.unread'));
+        else item.removeAttribute('aria-label');
+      }
+
+      function refreshHistoryStatus() {
+        if (!historyList) return;
+        historyList.querySelectorAll('.history-item').forEach(paintHistoryItemStatus);
+      }
+
+      function updateHistoryRowStatus(conversationId) {
+        if (!historyList || !conversationId) return;
+        historyList.querySelectorAll('.history-item').forEach(function (item) {
+          if (item.getAttribute('data-id') === conversationId) paintHistoryItemStatus(item);
+        });
+      }
+
+      function setHistoryWorking(conversationId, working) {
+        if (!conversationId) return;
+        var was = Boolean(historyWorking[conversationId]);
+        if (working) historyWorking[conversationId] = true;
+        else delete historyWorking[conversationId];
+        if (was === Boolean(working)) return;
+        updateHistoryRowStatus(conversationId);
+      }
+
+      function markConversationUnread(conversationId) {
+        if (!conversationId || conversationId === currentConversationId) return;
+        if (historyUnread[conversationId]) return;
+        historyUnread[conversationId] = true;
+        writeUnreadPref();
+        updateHistoryRowStatus(conversationId);
+      }
+
+      function clearConversationUnread(conversationId) {
+        if (!conversationId || !historyUnread[conversationId]) return;
+        delete historyUnread[conversationId];
+        writeUnreadPref();
+        updateHistoryRowStatus(conversationId);
+      }
+
+      function syncActiveTurns() {
+        return fetch('/api/chat/active-turns', { cache: 'no-store' })
+          .then(function (response) { return response.ok ? response.json() : null; })
+          .then(function (data) {
+            if (!data || !Array.isArray(data.conversationIds)) return;
+            var server = {};
+            data.conversationIds.forEach(function (id) { server[id] = true; });
+            var changed = false;
+            Object.keys(historyWorking).forEach(function (id) {
+              if (server[id]) return;
+              delete historyWorking[id];
+              changed = true;
+              // It was working and now it is not: the reply has landed. If the
+              // user is somewhere else, that answer is news.
+              markConversationUnread(id);
+            });
+            Object.keys(server).forEach(function (id) {
+              if (historyWorking[id]) return;
+              historyWorking[id] = true;
+              changed = true;
+            });
+            if (changed) refreshHistoryStatus();
+          })
+          .catch(function () {
+            // Offline, or the server restarted mid-poll: the next poll catches up.
+          });
+      }
+
       function buildHistoryItem(conversation) {
         var item = document.createElement('div');
         item.className = 'history-item';
@@ -2521,6 +2637,14 @@
         item.setAttribute('tabindex', '0');
         // Hovering a row now opens its options instead of a title tooltip.
         item.setAttribute('data-no-tooltip', '');
+
+        // The dot before the title is the row's status light: it pulses while
+        // a turn runs in this chat, and sits still (with an Unread pill) once
+        // a reply has landed in a chat the user is not looking at.
+        var statusDot = document.createElement('span');
+        statusDot.className = 'history-item-status';
+        statusDot.setAttribute('aria-hidden', 'true');
+        item.appendChild(statusDot);
 
         var displayTitle = currentTitleFor(conversation.id);
         var title = document.createElement('span');
@@ -2547,6 +2671,13 @@
         // (after the caller appends the row) marks long titles so their
         // resting fade is in place before the first hover.
         requestAnimationFrame(function () { refreshHistoryTitleMarquee(title); });
+
+        // Shown only on a row that holds an answer the user has not looked at
+        // yet; the CSS keeps it hidden unless the row carries data-unread.
+        var unreadBadge = document.createElement('span');
+        unreadBadge.className = 'history-item-unread';
+        unreadBadge.textContent = translate('historyNav.unread');
+        item.appendChild(unreadBadge);
 
         var actionMenu = document.createElement('div');
         actionMenu.className = 'history-item-menu';
@@ -2746,6 +2877,12 @@
           // title this session already set: a rename that landed after
           // this request went out is newer than what the list returns.
           if (!conversationTitles[conversation.id]) conversationTitles[conversation.id] = conversation.title;
+          // The list carries the server's view of which chats are working, so
+          // a row that arrives working gets its dot without waiting for a poll.
+          // A false here never takes a dot away: the list may have been read a
+          // moment before the server registered this tab's own turn. Clearing
+          // belongs to the turn ending and to the poll, which see the truth.
+          if (conversation.working) historyWorking[conversation.id] = true;
           var group = historyGroupFor(conversation);
           if (group && group.key !== historyListState.lastGroupKey) {
             historyListState.lastGroupKey = group.key;
@@ -2753,6 +2890,7 @@
           }
           var item = buildHistoryItem(conversation);
           if (group) item.setAttribute('data-group', group.key);
+          paintHistoryItemStatus(item);
           historyList.appendChild(item);
         });
         historyListState.loaded += (list || []).length;
@@ -3244,10 +3382,25 @@
         return step;
       }
 
-      function createToolGroup() {
+      // Prose the model wrote alongside a tool call is a step of the work,
+      // not the answer: it lives inside the group body so it stays in order
+      // with the calls around it instead of floating in the transcript.
+      function createProseStep(text) {
+        var step = document.createElement('div');
+        step.className = 'tool-prose-step';
+        var bubble = document.createElement('div');
+        bubble.className = 'chat-bubble bot';
+        bubble.innerHTML = renderMarkdown(text);
+        step.appendChild(bubble);
+        return step;
+      }
+
+      // `open` is true only for a group that belongs to a turn still running:
+      // the work in progress should be visible, then fold away when done.
+      function createToolGroup(open) {
         var group = document.createElement('details');
         group.className = 'tool-group';
-        group.open = false;
+        group.open = Boolean(open);
         var summary = document.createElement('summary');
         summary.className = 'tool-group-summary';
         summary.innerHTML =
@@ -3258,7 +3411,12 @@
         body.className = 'tool-group-body';
         group.appendChild(summary);
         group.appendChild(body);
-        updateToolGroupSummary(group, 0, true);
+        // A group the user opened (or closed) by hand keeps that choice when
+        // the turn ends instead of snapping shut under them.
+        summary.addEventListener('click', function () {
+          group.setAttribute('data-user-toggle', 'true');
+        });
+        updateToolGroupSummary(group, 0, Boolean(open));
         return group;
       }
 
@@ -3273,6 +3431,17 @@
         var icon = group.querySelector('.tool-group-icon');
         if (icon) icon.innerHTML = running ? TOOL_GROUP_SPINNER_SVG : TOOL_GROUP_CHECK_SVG;
         group.classList.toggle('is-running', Boolean(running));
+      }
+
+      // A live group stays open for as long as the turn runs, so the work in
+      // progress (including prose written alongside a call) is visible, then
+      // folds away when the turn is over. A group the user opened or closed
+      // by hand keeps their choice instead.
+      function collapseToolGroups(groups) {
+        if (!groups) return;
+        Array.prototype.forEach.call(groups, function (group) {
+          if (!group.hasAttribute('data-user-toggle')) group.open = false;
+        });
       }
 
       function deleteConversation(conversationId) {
@@ -3515,7 +3684,12 @@
             return;
           }
           if (entry.type === 'text' && entry.content) {
-            appendTextBlock(ensureSegment(), entry.content);
+            // Prose the model wrote alongside a tool call is a step of the
+            // work, not part of the answer: it belongs inside the group, in
+            // order with the calls around it.
+            var proseSeg = ensureSegment();
+            var proseGroup = ensureToolGroupFor(proseSeg);
+            proseGroup.querySelector('.tool-group-body').appendChild(createProseStep(entry.content));
             return;
           }
           if (entry.type === 'tool' && entry.call) {
@@ -3837,6 +4011,8 @@
         viewGeneration++;
         abortPendingResumeStream();
         currentConversationId = conversationId;
+        // The user is looking at this chat now, so whatever landed in it is read.
+        clearConversationUnread(conversationId);
         var requestGeneration = viewGeneration;
         isResponding = false;
         setAgentPaused(false);
@@ -4480,7 +4656,6 @@
       function setModelPickerOpen() {}
 
       // ---------- Image attachments ----------
-      var chatAttachBtn = document.getElementById('chat-attach-btn');
       var chatImageInput = document.getElementById('chat-image-input');
       var chatAttachmentStrip = document.getElementById('chat-attachment-strip');
       var pendingImages = [];
@@ -4688,10 +4863,9 @@
         refreshAttachmentStrip();
       }
 
-      if (chatAttachBtn && chatImageInput) {
-        chatAttachBtn.addEventListener('click', function () {
-          chatImageInput.click();
-        });
+      // The composer's "+" menu runs the image picker as a command, so the
+      // file input only needs its own change handler here.
+      if (chatImageInput) {
         chatImageInput.addEventListener('change', function () {
           addImageFiles(chatImageInput.files);
           chatImageInput.value = '';
@@ -4750,14 +4924,52 @@
       var suggestionFormSubmit = document.getElementById('suggestion-form-submit');
       var suggestionFormHint = document.getElementById('suggestion-form-hint');
 
+      /* One glyph per command, so two neighbours in the same family never read
+         as the same row. The families (actions, writing, code, learn, ideas,
+         plan) each get a hue in the stylesheet via .suggestion-item-icon's
+         data-category - the icon tells you what a command IS, the colour tells
+         you what kind of thing it is. */
       var SUGGESTION_ICONS = {
         action: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 3 5 13h6l-1 8 8-11h-6l1-7Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+        plus: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
+        search: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-3.7-3.7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
+        pencil: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 20h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        trash: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9L17.5 7M10.5 11v5.5M13.5 11v5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        chip: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        settings: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        palette: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.4-.7-.4-1.1 0-1 .8-1.8 1.8-1.8h1.7A4.6 4.6 0 0 0 21 10.3c0-4-4-7.1-9-7.1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7.6" cy="11.5" r="1.1" fill="currentColor"/><circle cx="10.4" cy="7.8" r="1.1" fill="currentColor"/><circle cx="14.8" cy="7.6" r="1.1" fill="currentColor"/></svg>',
+        board: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M7.5 8.5h6M7.5 12h4M12 16.5V20M8.5 20h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        list: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+        globe: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.8" stroke="currentColor" stroke-width="1.8"/><path d="M3.4 12h17.2M12 3.2c2.5 2.5 3.9 5.5 3.9 8.8s-1.4 6.3-3.9 8.8c-2.5-2.5-3.9-5.5-3.9-8.8S9.5 5.7 12 3.2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+        pen: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.1 4.9a2.6 2.6 0 0 0-3.7 0L7 14.3V19h4.7l9.4-9.4a2.6 2.6 0 0 0 0-3.7Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m14.4 6.6 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        shrink: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9h5V4M20 15h-5v5M20 9h-5V4M4 15h5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        expand: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4H4v5M15 20h5v-5M15 4h5v5M9 20H4v-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4.5 12.5 4.7 4.7L19.5 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        mail: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.2" stroke="currentColor" stroke-width="1.8"/><path d="m3.6 7.2 8.4 5.8 8.4-5.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        bug: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9.2 6.6a3 3 0 0 1 5.6 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="7" y="6.6" width="10" height="12.4" rx="5" stroke="currentColor" stroke-width="1.8"/><path d="M3 11h4M17 11h4M3.6 17h3.4M17 17h3.4M12 7v12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        regex: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 7.5v9M5.1 9.7l7.8 4.6M12.9 9.7l-7.8 4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="16.2" r="1.3" fill="currentColor"/></svg>',
+        database: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><ellipse cx="12" cy="6" rx="7.8" ry="3" stroke="currentColor" stroke-width="1.8"/><path d="M4.2 6v6c0 1.7 3.5 3 7.8 3s7.8-1.3 7.8-3V6M4.2 12v6c0 1.7 3.5 3 7.8 3s7.8-1.3 7.8-3v-6" stroke="currentColor" stroke-width="1.8"/></svg>',
+        scale: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4.5V20M8 20h8M4.5 8h15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m4.5 8-2 5.2h4L4.5 8ZM19.5 8l-2 5.2h4L19.5 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+        outline: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.2" stroke="currentColor" stroke-width="1.8"/><path d="M7.2 9h9.6M7.2 13h9.6M7.2 17h5.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        quiz: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.8" stroke="currentColor" stroke-width="1.8"/><path d="M9.4 9.6a2.6 2.6 0 1 1 3.8 2.3c-.8.5-1.2 1-1.2 1.9M12 16.9h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        calendar: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2.2" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+        map: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 7 6-2 6 2 6-2v12l-6 2-6-2-6 2V7Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 5v12M15 7v12" stroke="currentColor" stroke-width="1.7"/></svg>',
+        bowl: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.5 8.4c0-1.4 1-1.9 1-3.2M13.5 8.4c0-1.4 1-1.9 1-3.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        compass: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.8" stroke="currentColor" stroke-width="1.8"/><path d="m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
         writing: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
         code: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
         plan: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
         learn: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 8.5 12 4l9 4.5-9 4.5-9-4.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 11v4.5c1.5 1.3 3.2 2 5 2s3.5-.7 5-2V11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
         idea: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18h6M10 21h4M8.5 14.5A6 6 0 1 1 15.5 14.5c-.9.7-1.5 1.5-1.5 2.5h-4c0-1-.6-1.8-1.5-2.5Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        image: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.4" stroke="currentColor" stroke-width="1.8"/><circle cx="8.6" cy="9.6" r="1.6" stroke="currentColor" stroke-width="1.6"/><path d="m4 17 4.7-4.4a1.4 1.4 0 0 1 1.9 0L20 20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
       };
+
+      // The category a command belongs to, as a value the stylesheet can hook
+      // onto. The icon says what the command does; this says what kind of thing
+      // it is, so the palette can paint a hue per family.
+      function suggestionCategoryKey(category) {
+        return String(category || '').toLowerCase().replace(/[^a-z]/g, '') || 'actions';
+      }
 
       function suggestionParam(key, label, placeholder, required) {
         return { key: key, label: label, placeholder: placeholder || '', required: required !== false };
@@ -4765,17 +4977,22 @@
 
       var ALL_SUGGESTIONS = [
         {
-          name: 'new', title: 'New chat', description: 'Start a fresh conversation', category: 'Actions', icon: 'action',
+          name: 'attach', title: 'Attach image', description: 'Add images to your message', category: 'Actions', icon: 'image',
+          aliases: ['image', 'images', 'photo', 'picture', 'screenshot', 'upload', 'file', 'files'],
+          run: function () { if (chatImageInput) chatImageInput.click(); },
+        },
+        {
+          name: 'new', title: 'New chat', description: 'Start a fresh conversation', category: 'Actions', icon: 'plus',
           aliases: ['new chat', 'reset', 'clear', 'start over', 'fresh'],
           run: function () { startNewChat(); },
         },
         {
-          name: 'history', title: 'Search chats', description: 'Jump to an earlier conversation', category: 'Actions', icon: 'action',
+          name: 'history', title: 'Search chats', description: 'Jump to an earlier conversation', category: 'Actions', icon: 'search',
           aliases: ['history', 'search chats', 'chats', 'navigate', 'find chat'],
           run: function () { openHistoryNavigator(); },
         },
         {
-          name: 'rename', title: 'Rename chat', description: 'Give the current conversation a new title', category: 'Actions', icon: 'action', requiresChat: true,
+          name: 'rename', title: 'Rename chat', description: 'Give the current conversation a new title', category: 'Actions', icon: 'pencil', requiresChat: true,
           aliases: ['title', 'name chat'],
           params: [suggestionParam('title', 'Chat title', 'e.g. Project kickoff notes')],
           runWithParams: function (values) {
@@ -4797,62 +5014,62 @@
           },
         },
         {
-          name: 'delete', title: 'Delete chat', description: 'Delete the current conversation', category: 'Actions', icon: 'action', requiresChat: true,
+          name: 'delete', title: 'Delete chat', description: 'Delete the current conversation', category: 'Actions', icon: 'trash', requiresChat: true,
           aliases: ['remove chat', 'trash'],
           run: function () { if (currentConversationId) deleteConversation(currentConversationId); },
         },
         {
-          name: 'model', title: 'Select model', description: 'Choose the provider and model in Settings', category: 'Actions', icon: 'action',
+          name: 'model', title: 'Select model', description: 'Choose the provider and model in Settings', category: 'Actions', icon: 'chip',
           aliases: ['models', 'provider', 'ai model'],
           run: function () { openSettings(); if (typeof activateSettingsCategory === 'function') activateSettingsCategory('models'); },
         },
         {
-          name: 'settings', title: 'Open settings', description: 'Account and app preferences', category: 'Actions', icon: 'action',
+          name: 'settings', title: 'Open settings', description: 'Account and app preferences', category: 'Actions', icon: 'settings',
           aliases: ['preferences', 'options', 'config'],
           run: function () { openSettings(); },
         },
         {
-          name: 'appearance', title: 'Appearance settings', description: 'Theme, layout and interface options', category: 'Actions', icon: 'action',
+          name: 'appearance', title: 'Appearance settings', description: 'Theme, layout and interface options', category: 'Actions', icon: 'palette',
           aliases: ['theme', 'dark', 'light', 'layout', 'ui'],
           run: function () { openSettings(); if (typeof activateSettingsCategory === 'function') activateSettingsCategory('appearance'); },
         },
         {
-          name: 'explain', title: 'Explain a topic', description: 'Break a concept down clearly', category: 'Learn', icon: 'learn', keywords: ['teach', 'understand', 'learn'],
+          name: 'explain', title: 'Explain a topic', description: 'Break a concept down clearly', category: 'Learn', icon: 'board', keywords: ['teach', 'understand', 'learn'],
           params: [suggestionParam('topic', 'Topic', 'e.g. how transformers work'), suggestionParam('level', 'Level (optional)', 'e.g. beginner', false)],
           build: function (v) { return 'Explain ' + v.topic + (v.level ? ' at a ' + v.level + ' level' : '') + '. Use clear sections and a simple example.'; },
         },
         {
-          name: 'summarize', title: 'Summarize text', description: 'Condense a passage into key points', category: 'Writing', icon: 'writing', keywords: ['summary', 'tl;dr', 'condense'],
+          name: 'summarize', title: 'Summarize text', description: 'Condense a passage into key points', category: 'Writing', icon: 'list', keywords: ['summary', 'tl;dr', 'condense'],
           params: [suggestionParam('text', 'Text to summarize', 'Paste the passage here')],
           build: function (v) { return 'Summarize the following text in a few clear bullet points:\n\n' + v.text; },
         },
         {
-          name: 'translate', title: 'Translate text', description: 'Translate into another language', category: 'Writing', icon: 'writing', keywords: ['language', 'spanish', 'french'],
+          name: 'translate', title: 'Translate text', description: 'Translate into another language', category: 'Writing', icon: 'globe', keywords: ['language', 'spanish', 'french'],
           params: [suggestionParam('language', 'Target language', 'e.g. Spanish'), suggestionParam('text', 'Text to translate', 'Paste the text here')],
           build: function (v) { return 'Translate the following text into ' + v.language + ':\n\n' + v.text; },
         },
         {
-          name: 'rewrite', title: 'Rewrite text', description: 'Rewrite with a different tone or style', category: 'Writing', icon: 'writing', keywords: ['rephrase', 'tone', 'style'],
+          name: 'rewrite', title: 'Rewrite text', description: 'Rewrite with a different tone or style', category: 'Writing', icon: 'pen', keywords: ['rephrase', 'tone', 'style'],
           params: [suggestionParam('style', 'Tone or style (optional)', 'e.g. formal, casual, concise', false), suggestionParam('text', 'Text to rewrite', 'Paste the text here')],
           build: function (v) { return 'Rewrite the following text' + (v.style ? ' in a ' + v.style + ' tone' : '') + ':\n\n' + v.text; },
         },
         {
-          name: 'shorten', title: 'Shorten text', description: 'Trim a passage while keeping its meaning', category: 'Writing', icon: 'writing', keywords: ['trim', 'concise', 'short'],
+          name: 'shorten', title: 'Shorten text', description: 'Trim a passage while keeping its meaning', category: 'Writing', icon: 'shrink', keywords: ['trim', 'concise', 'short'],
           params: [suggestionParam('text', 'Text to shorten', 'Paste the text here')],
           build: function (v) { return 'Make the following text shorter while keeping its meaning:\n\n' + v.text; },
         },
         {
-          name: 'expand', title: 'Expand text', description: 'Add detail and clarity to a passage', category: 'Writing', icon: 'writing', keywords: ['elaborate', 'longer', 'detail'],
+          name: 'expand', title: 'Expand text', description: 'Add detail and clarity to a passage', category: 'Writing', icon: 'expand', keywords: ['elaborate', 'longer', 'detail'],
           params: [suggestionParam('text', 'Text to expand', 'Paste the text here')],
           build: function (v) { return 'Expand the following text with more detail and clarity:\n\n' + v.text; },
         },
         {
-          name: 'proofread', title: 'Proofread text', description: 'Fix grammar, spelling and flow', category: 'Writing', icon: 'writing', keywords: ['grammar', 'spelling', 'correct', 'edit'],
+          name: 'proofread', title: 'Proofread text', description: 'Fix grammar, spelling and flow', category: 'Writing', icon: 'check', keywords: ['grammar', 'spelling', 'correct', 'edit'],
           params: [suggestionParam('text', 'Text to proofread', 'Paste the text here')],
           build: function (v) { return 'Proofread and correct the following text. Keep the meaning and tone, and list the main changes:\n\n' + v.text; },
         },
         {
-          name: 'email', title: 'Write an email', description: 'Draft a clear, polite email', category: 'Writing', icon: 'writing', keywords: ['mail', 'message', 'draft'],
+          name: 'email', title: 'Write an email', description: 'Draft a clear, polite email', category: 'Writing', icon: 'mail', keywords: ['mail', 'message', 'draft'],
           params: [suggestionParam('goal', 'What should the email say?', 'e.g. ask for a deadline extension'), suggestionParam('recipient', 'Recipient (optional)', 'e.g. my manager', false)],
           build: function (v) { return 'Write a professional email' + (v.recipient ? ' to ' + v.recipient : '') + ' about: ' + v.goal + '. Include a subject line.'; },
         },
@@ -4862,17 +5079,17 @@
           build: function (v) { return 'Write ' + (v.language || 'clean, well-structured') + ' code to ' + v.task + '. Include a short explanation and an example.'; },
         },
         {
-          name: 'debug', title: 'Debug an issue', description: 'Diagnose an error or bug', category: 'Code', icon: 'code', keywords: ['bug', 'error', 'fix', 'traceback'],
+          name: 'debug', title: 'Debug an issue', description: 'Diagnose an error or bug', category: 'Code', icon: 'bug', keywords: ['bug', 'error', 'fix', 'traceback'],
           params: [suggestionParam('problem', 'What is going wrong?', 'Describe the error or unexpected behavior'), suggestionParam('code', 'Code or error output (optional)', 'Paste the snippet or traceback', false)],
           build: function (v) { return 'Help me debug this problem: ' + v.problem + (v.code ? '\n\nCode / error:\n' + v.code : '') + '\n\nExplain the cause and give a fix.'; },
         },
         {
-          name: 'regex', title: 'Build a regex', description: 'Create a regular expression with an explanation', category: 'Code', icon: 'code', keywords: ['regular expression', 'pattern', 'match'],
+          name: 'regex', title: 'Build a regex', description: 'Create a regular expression with an explanation', category: 'Code', icon: 'regex', keywords: ['regular expression', 'pattern', 'match'],
           params: [suggestionParam('need', 'What should it match?', 'e.g. email addresses with .co.uk domains')],
           build: function (v) { return 'Write a regular expression that matches: ' + v.need + '. Explain each part and give a short example.'; },
         },
         {
-          name: 'sql', title: 'Write SQL', description: 'Turn a question into an SQL query', category: 'Code', icon: 'code', keywords: ['query', 'database', 'select'],
+          name: 'sql', title: 'Write SQL', description: 'Turn a question into an SQL query', category: 'Code', icon: 'database', keywords: ['query', 'database', 'select'],
           params: [suggestionParam('need', 'What should the query do?', 'e.g. top 10 customers by revenue')],
           build: function (v) { return 'Write an SQL query to ' + v.need + '. Explain it briefly and note any assumptions.'; },
         },
@@ -4887,37 +5104,37 @@
           build: function (v) { return 'Brainstorm 10 creative ideas for ' + v.topic + '. Give each a one-line pitch.'; },
         },
         {
-          name: 'compare', title: 'Compare two things', description: 'Weigh options side by side', category: 'Learn', icon: 'learn', keywords: ['versus', 'vs', 'difference', 'pros cons'],
+          name: 'compare', title: 'Compare two things', description: 'Weigh options side by side', category: 'Learn', icon: 'scale', keywords: ['versus', 'vs', 'difference', 'pros cons'],
           params: [suggestionParam('a', 'First option', 'e.g. PostgreSQL'), suggestionParam('b', 'Second option', 'e.g. MongoDB')],
           build: function (v) { return 'Compare ' + v.a + ' and ' + v.b + '. Cover strengths, weaknesses, and when to choose each, ending with a short recommendation.'; },
         },
         {
-          name: 'outline', title: 'Create an outline', description: 'Structure a document or presentation', category: 'Writing', icon: 'writing', keywords: ['structure', 'sections', 'document'],
+          name: 'outline', title: 'Create an outline', description: 'Structure a document or presentation', category: 'Writing', icon: 'outline', keywords: ['structure', 'sections', 'document'],
           params: [suggestionParam('topic', 'Topic', 'e.g. a talk on clean architecture')],
           build: function (v) { return 'Create a detailed outline for ' + v.topic + ' with clear sections and key points.'; },
         },
         {
-          name: 'quiz', title: 'Generate quiz questions', description: 'Test knowledge with answers included', category: 'Learn', icon: 'learn', keywords: ['test', 'questions', 'exam', 'practice'],
+          name: 'quiz', title: 'Generate quiz questions', description: 'Test knowledge with answers included', category: 'Learn', icon: 'quiz', keywords: ['test', 'questions', 'exam', 'practice'],
           params: [suggestionParam('topic', 'Topic', 'e.g. basic chemistry')],
           build: function (v) { return 'Generate 10 quiz questions about ' + v.topic + ', with answers and brief explanations.'; },
         },
         {
-          name: 'study', title: 'Make a study plan', description: 'Schedule learning a subject over time', category: 'Learn', icon: 'learn', keywords: ['learn', 'schedule', 'revision'],
+          name: 'study', title: 'Make a study plan', description: 'Schedule learning a subject over time', category: 'Learn', icon: 'calendar', keywords: ['learn', 'schedule', 'revision'],
           params: [suggestionParam('subject', 'Subject', 'e.g. Spanish basics'), suggestionParam('time', 'Time available (optional)', 'e.g. 2 weeks', false)],
           build: function (v) { return 'Create a study plan for ' + v.subject + (v.time ? ' over ' + v.time : '') + '. Break it into daily or weekly sessions with practice tasks.'; },
         },
         {
-          name: 'travel', title: 'Plan a trip', description: 'Build an itinerary for a destination', category: 'Plan', icon: 'plan', keywords: ['itinerary', 'vacation', 'holiday', 'trip'],
+          name: 'travel', title: 'Plan a trip', description: 'Build an itinerary for a destination', category: 'Plan', icon: 'map', keywords: ['itinerary', 'vacation', 'holiday', 'trip'],
           params: [suggestionParam('destination', 'Destination', 'e.g. Lisbon'), suggestionParam('days', 'Duration (optional)', 'e.g. 4 days', false)],
           build: function (v) { return 'Plan a ' + (v.days || 'memorable') + ' trip to ' + v.destination + '. Include a day-by-day itinerary and practical tips.'; },
         },
         {
-          name: 'recipe', title: 'Suggest a recipe', description: 'Cook something from ingredients on hand', category: 'Ideas', icon: 'idea', keywords: ['cook', 'food', 'meal', 'dinner'],
+          name: 'recipe', title: 'Suggest a recipe', description: 'Cook something from ingredients on hand', category: 'Ideas', icon: 'bowl', keywords: ['cook', 'food', 'meal', 'dinner'],
           params: [suggestionParam('ingredients', 'Ingredients you have', 'e.g. chicken, rice, broccoli')],
           build: function (v) { return 'Suggest a recipe using ' + v.ingredients + '. Give the ingredients, steps, and an estimated time.'; },
         },
         {
-          name: 'advice', title: 'Get practical advice', description: 'Think through a situation with concrete steps', category: 'Ideas', icon: 'idea', keywords: ['help', 'how to', 'situation', 'tips'],
+          name: 'advice', title: 'Get practical advice', description: 'Think through a situation with concrete steps', category: 'Ideas', icon: 'compass', keywords: ['help', 'how to', 'situation', 'tips'],
           params: [suggestionParam('situation', 'What are you deciding or dealing with?', 'Describe the situation')],
           build: function (v) { return 'Give me practical advice about this situation: ' + v.situation + '. List concrete next steps and trade-offs.'; },
         },
@@ -5068,6 +5285,7 @@
         button.setAttribute('role', 'option');
         button.setAttribute('data-index', String(index));
         if (index === suggestionState.activeIndex) button.classList.add('is-active');
+        button.setAttribute('data-category', suggestionCategoryKey(command.category));
         var icon = document.createElement('span');
         icon.className = 'suggestion-item-icon';
         icon.innerHTML = SUGGESTION_ICONS[command.icon] || SUGGESTION_ICONS.action;
@@ -5150,6 +5368,9 @@
         if (suggestionsEmpty) suggestionsEmpty.hidden = true;
         suggestionFormEl.hidden = false;
         if (suggestionFormCommand) suggestionFormCommand.textContent = fromWelcome ? command.title : '/' + command.name;
+        // Same family hue as the row it was opened from, so the form still
+        // reads as that command.
+        suggestionFormEl.setAttribute('data-category', suggestionCategoryKey(command.category));
         if (suggestionFormDesc) suggestionFormDesc.textContent = command.description;
         suggestionFieldsEl.textContent = '';
         command.params.forEach(function (param, index) {
@@ -5386,6 +5607,7 @@
           button.className = 'welcome-prompt';
           button.setAttribute('data-welcome-prompt', prompt.name);
           button.setAttribute('title', prompt.description);
+          button.setAttribute('data-category', suggestionCategoryKey(prompt.category));
           button.innerHTML = (SUGGESTION_ICONS[prompt.icon] || SUGGESTION_ICONS.idea) + '<span></span>';
           var label = button.querySelector('span');
           if (label) label.textContent = prompt.title;
@@ -7245,6 +7467,12 @@
         });
         beginContextBusy();
         var wasNewConversation = !currentConversationId;
+        // The chat this turn belongs to, tracked here because the view can
+        // walk to another conversation while this one keeps streaming.
+        var turnConversationId = currentConversationId;
+        // The sidebar's light for this chat goes on the moment a turn starts,
+        // before the server has even named the conversation.
+        if (turnConversationId) setHistoryWorking(turnConversationId, true);
 
         var turnRowId = 'turn-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 
@@ -7329,7 +7557,7 @@
 
         function ensureToolGroup() {
           if (activeToolGroup) return activeToolGroup;
-          activeToolGroup = createToolGroup();
+          activeToolGroup = createToolGroup(true);
           if (activeThinking && activeThinking.parentNode === timeline) {
             timeline.insertBefore(activeToolGroup, activeThinking);
           } else {
@@ -7350,6 +7578,26 @@
           activeThought.classList.remove('is-active');
           activeThought.open = false;
           activeThought = null;
+        }
+
+        // Prose the model wrote on its way to a tool call is work, not the
+        // answer: its bubble joins the group body as a step, in the order the
+        // text was written. The block leaves the answer list so the final
+        // reply never overwrites it.
+        function adoptProseBlock(block) {
+          if (!block || !block.el) return;
+          var text = block.text || '';
+          if (!text.trim()) {
+            if (block.el.parentNode) block.el.parentNode.removeChild(block.el);
+          } else {
+            ensureToolGroup().querySelector('.tool-group-body').appendChild(createProseStep(text));
+            if (block.el.parentNode) block.el.parentNode.removeChild(block.el);
+          }
+          // The block leaves the answer list, so the final reply can no longer
+          // be split across it or overwrite the prose that was already shown.
+          var index = textBlocks.indexOf(block);
+          if (index !== -1) textBlocks.splice(index, 1);
+          block.dirty = false;
         }
 
         function appendReasoningDelta(piece) {
@@ -7541,6 +7789,13 @@
         function completeResponse() {
           if (responseSettled) return;
           responseSettled = true;
+          // The answer is in the transcript. If the user has walked to another
+          // chat in the meantime, this one is now unread.
+          var settledId = turnConversationId || currentConversationId;
+          if (settledId) {
+            setHistoryWorking(settledId, false);
+            markConversationUnread(settledId);
+          }
           releaseSteerSplitHandler();
           releaseResumeStream();
           stopThinking();
@@ -7549,6 +7804,13 @@
           // Make sure an unpainted text block is on screen before the row is
           // judged empty. Replays can finish before their animation frame.
           paintDirtyTextBlocks();
+          // The turn is over, so its work folds away: a group is open only
+          // while something in it is still running. Every segment of the turn
+          // is included, since a steer can split it across several rows.
+          var turnSegments = messages.querySelectorAll('[data-turn-id="' + turnRowId + '"]');
+          Array.prototype.forEach.call(turnSegments, function (segment) {
+            collapseToolGroups(segment.querySelectorAll('.tool-group'));
+          });
           // A steer split that never received output must not leave a bare
           // logo row behind the user's message.
           if (row.parentNode && !content.querySelector('.msg-meta')
@@ -7654,6 +7916,8 @@
         function adoptConversation(conversationId) {
           if (!conversationId || conversationId === currentConversationId) return;
           currentConversationId = conversationId;
+          turnConversationId = conversationId;
+          if (requestGeneration === viewGeneration) setHistoryWorking(conversationId, true);
           applyConversationTitle(conversationId, deriveTitle(sourceLabel));
           loadHistoryList(currentConversationId);
           setLastConversationCookie(currentConversationId);
@@ -7759,9 +8023,14 @@
             return;
           }
           if (event.type === 'tool_start') {
+            // Prose the model wrote on the way to this call is part of the
+            // work, not the answer: move that bubble into the group body as
+            // a step, matching how a reloaded chat rebuilds the same turn.
+            var proseBlock = activeText;
             closeTextBlock();
             closeActiveThought();
             removeThinkingBlock();
+            adoptProseBlock(proseBlock);
             setComposerToolLock(true);
             if (event.name === 'ask_question' && chatInputArea) chatInputArea.classList.add('is-asking');
             setThinkingPhase(TOOL_LABELS[event.name] || event.name);
@@ -9455,6 +9724,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'historyNav.loading': 'Loading chats…',
           'historyNav.loadError': 'Could not load your chats. Please try again.',
           'historyNav.current': 'Current chat',
+          'historyNav.unread': 'Unread',
+          'historyNav.working': 'Working',
           'historyNav.lastActive': 'Last active {time}',
           'historyNav.loadMore': 'Load more chats',
           'historyNav.loadingMore': 'Loading more chats…',
@@ -9507,10 +9778,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'context.chartLabel': 'Context usage breakdown. Input {input}, tools {tool}, output {output} tokens.',
           'context.noteReal': 'Reading reported by the model for the latest request.',
           'context.noteEstimated': 'Estimated from the conversation until the next reply.',
-          'composer.openSuggestions': 'Open suggestions',
+          'composer.openSuggestions': 'Add files and more',
           'composer.effort': 'Effort level',
           'composer.effortCurrent': 'Effort level: {level}',
-          'composer.attach': 'Attach images',
           'composer.attachTitle': 'Images',
           'composer.removeImage': 'Remove image',
           'composer.imageLimit': 'You can attach up to 4 images per message.',
@@ -9523,10 +9793,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'effort.miniDesc': 'All tools, fast and minimal',
           'effort.agent': 'Agent',
           'effort.agentDesc': 'Full tools and full capability',
-          'suggestions.title': 'Suggestions',
+          'suggestions.title': 'Commands',
           'suggestions.hint': '↑↓ navigate · Enter select · Esc close',
-          'suggestions.empty': 'No matching suggestions.',
-          'suggestions.back': 'Back to suggestions',
+          'suggestions.empty': 'No matching commands.',
+          'suggestions.back': 'Back to commands',
           'suggestions.run': 'Send',
           'suggestions.formHint': 'Tab to move · Enter to send',
           'suggestions.optional': 'optional',
@@ -9950,6 +10220,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
         if (settingsAccountTypeEl) settingsAccountTypeEl.textContent = typeLabel;
         if (accountTypeEl) accountTypeEl.textContent = typeLabel;
         if (typeof tickStatusChecked === 'function') tickStatusChecked();
+        // The row labels (", working", ", unread") are built in script, so
+        // they are repainted on a language switch like every other label.
+        refreshHistoryStatus();
       }
 
       if (languageSelect) {
@@ -10775,4 +11048,14 @@ var accountToggleBtn = document.getElementById('account-toggle');
       loadHistoryList(urlConversationId);
       if (urlConversationId) openConversation(urlConversationId, { pushState: false });
       else setChatLoading(false);
+
+      // Keeps the sidebar's working dots honest for turns running in another
+      // tab or started before this page loaded. Background tabs skip the poll
+      // and catch up as soon as they are visible again.
+      setInterval(function () {
+        if (document.visibilityState === 'visible') syncActiveTurns();
+      }, ACTIVE_TURNS_POLL_MS);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') syncActiveTurns();
+      });
     })();

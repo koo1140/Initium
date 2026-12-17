@@ -1,0 +1,2 @@
+token count is mistleading. it turns previous output tokens into 'input' tokens. and might do for tool calls and thinking the same.
++ context window shows 'Reading reported by the model for the latest request.' but not cummulative for session.

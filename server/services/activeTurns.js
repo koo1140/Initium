@@ -83,6 +83,18 @@ function get(userId, conversationId) {
   return turn ? stateOf(turn) : null;
 }
 
+// Every conversation this account has a turn running in right now. The
+// sidebar asks for this so it can mark the chats that are still working,
+// including ones running in another tab or started before a reload.
+function listConversationIds(userId) {
+  const prefix = `${userId}:`;
+  const ids = [];
+  for (const key of turns.keys()) {
+    if (key.startsWith(prefix)) ids.push(key.slice(prefix.length));
+  }
+  return ids;
+}
+
 // Active (unpaused) running time for a live turn, or null when none exists.
 function elapsedMs(userId, conversationId) {
   const turn = turns.get(turnKey(userId, conversationId));
@@ -220,6 +232,7 @@ module.exports = {
   begin,
   end,
   get,
+  listConversationIds,
   elapsedMs,
   setPaused,
   isPaused,

@@ -63,6 +63,20 @@
     --context-output: #2B54D6;
     --context-tool: #B3216B;
     --context-title: #5F7D00;
+    /* ---------- Command families ----------
+       One hue per command category, chosen for strong separation from its
+       neighbours (amber / blue / violet / green / pink / teal) rather than for
+       subtlety: the icon tile in the command palette wears these, so the shape
+       of the glyph says what a command DOES and the colour says what KIND of
+       thing it is. Every value clears 4.5:1 on the palette surface in its own
+       theme, and the dark block below lifts each one rather than reusing the
+       light value. */
+    --cmd-actions: #9A5B0F;
+    --cmd-writing: #1B5FC1;
+    --cmd-code: #6B3FBF;
+    --cmd-learn: #1F7A4D;
+    --cmd-ideas: #B3216B;
+    --cmd-plan: #0F6E74;
     --chat-danger-surface: color-mix(in srgb, var(--chat-danger) 16%, transparent);
     /* Subtle row/column hover marks with a stronger mark at their crossing. */
     --table-band-hover: color-mix(in srgb, var(--fg) 4%, transparent);
@@ -159,6 +173,15 @@
     --context-output: #7FA6FF;
     --context-tool: #F477B5;
     --context-title: #C2D95C;
+    /* The six command-family hues, lifted for the dark palette surface. Same
+       order of hue as the light block so a category reads the same in either
+       theme. */
+    --cmd-actions: #E8A34F;
+    --cmd-writing: #7FA6FF;
+    --cmd-code: #B694FF;
+    --cmd-learn: #5FC98C;
+    --cmd-ideas: #F477B5;
+    --cmd-plan: #63CBC9;
     --chat-on-accent: #FFFFFF;
     --chat-backdrop: rgba(0, 0, 0, .66);
     --chat-shadow-menu: 0 10px 28px rgba(0, 0, 0, .42);
@@ -1105,14 +1128,30 @@
     /* Matches the composer's 26px corner radius so the queue bar welds into
        a single slab (see .chat-form). */
     --stack-radius: 26px;
-    flex-shrink: 0;
+    /* Shrinkable, not flex-shrink:0. With a follow-up chip row and the question
+       card both up, the cluster measured 461px inside a 391px pane: the
+       transcript was squeezed to an 80px sliver, the composer was pushed off
+       screen, and the chip band sat over the conversation text. Constraining
+       the area to the pane lets the bands below give way instead. */
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 100%;
     width: 100%;
     max-width: 760px;
     margin: 0 auto;
     padding: 0 var(--chat-input-gutter) 20px;
     position: relative;
     z-index: 20;
-    background: var(--chat-main-surface);
+    /* No surface of its own. This element is a positioning wrapper, not a
+       band: the composer, the queue bar and the question card each paint their
+       own surface (the queue and the dock weld onto the composer by sharing
+       it). Painting the area as well only ever added a slab of pane colour
+       behind the bands that do not fill it - the follow-up chip row and the
+       caption slot - where it read as a flat strip laid over the
+       conversation, since the area is z-index 20 above the transcript. The
+       pane already supplies the background; nothing is lost by letting it
+       show through. */
+    background: transparent;
     display: flex;
     flex-direction: column;
     /* Bands butt directly against each other; the seam is drawn as a hairline
@@ -1527,11 +1566,21 @@
     transition: background 160ms ease, color 160ms ease;
   }
 
+  /* The welcome prompts are the same command families as the palette, so they
+     carry the same hues: the icon is the family's colour, the label stays on
+     --fg-muted until hover. */
+  .welcome-prompt { --cmd-hue: var(--cmd-actions); }
+  .welcome-prompt[data-category="writing"] { --cmd-hue: var(--cmd-writing); }
+  .welcome-prompt[data-category="code"] { --cmd-hue: var(--cmd-code); }
+  .welcome-prompt[data-category="learn"] { --cmd-hue: var(--cmd-learn); }
+  .welcome-prompt[data-category="ideas"] { --cmd-hue: var(--cmd-ideas); }
+  .welcome-prompt[data-category="plan"] { --cmd-hue: var(--cmd-plan); }
+
   .welcome-prompt svg {
     width: 19px;
     height: 19px;
     flex: 0 0 auto;
-    color: var(--fg-muted);
+    color: var(--cmd-hue);
     transition: color 160ms ease;
   }
 
@@ -1543,7 +1592,7 @@
 
   .welcome-prompt:hover svg,
   .welcome-prompt:focus-visible svg {
-    color: var(--fg);
+    color: var(--cmd-hue);
   }
 
   .welcome-prompt:focus-visible {
@@ -2018,7 +2067,8 @@
   }
 
   .question-dock {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-height: 0;
     display: none;
   }
 
@@ -2042,6 +2092,11 @@
     background: var(--chat-input-surface);
     padding: 14px 12px 12px;
     outline: none;
+    /* Scrolls inside the dock rather than pushing the composer off the bottom
+       of a short window; see the .chat-input-area max-height comment. */
+    min-height: 0;
+    max-height: 100%;
+    overflow-y: auto;
     transition: background 0.18s ease;
   }
 
@@ -2367,6 +2422,14 @@
   }
 
   .bot-timeline > .tool-trace {
+    margin: 0;
+  }
+
+  /* The timeline already spaces its children with gap:10px. A direct
+     .tool-group child was still carrying its own 2px/10px margin, which
+     stacked on top of that gap and left a 20px hole between the collapsed
+     "Existed for ..." summary and the next row. */
+  .bot-timeline > .tool-group {
     margin: 0;
   }
 
@@ -3789,10 +3852,9 @@
      groups on its own row below the textarea. */
   @media (min-width: 861px) {
     .chat-form:not(.has-draft):not(.is-expanded) .chat-form-toolbar { display: contents; }
-    /* Attach, then the "+" suggestions picker, then the Agent/effort picker:
-       the same left-to-right order the toolbar row uses once there is a
-       draft, so the controls never shuffle between the two states. */
-    .chat-form:not(.has-draft):not(.is-expanded) .chat-attach,
+    /* The "+" command picker, then the Agent/effort picker: the same
+       left-to-right order the toolbar row uses once there is a draft, so the
+       controls never shuffle between the two states. */
     .chat-form:not(.has-draft):not(.is-expanded) .model-picker,
     .chat-form:not(.has-draft):not(.is-expanded) .effort-picker { order: 1; }
     .chat-form:not(.has-draft):not(.is-expanded) .chat-form-top { order: 2; }
@@ -4246,6 +4308,73 @@
     transition: background 0.15s ease, color 0.15s ease;
   }
 
+  /* The status light that sits before the title. It takes no space until the
+     row has something to say, so a plain chat row is laid out exactly as it
+     was before. */
+  .history-item-status {
+    flex-shrink: 0;
+    width: 0;
+    /* The row's flex gap is 8px, so the collapsed dot eats exactly that back
+       and a row with nothing to report keeps its title where it always was. */
+    margin-right: -8px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0;
+    transition: width 0.15s ease, margin 0.15s ease, opacity 0.15s ease;
+  }
+
+  html[dir="rtl"] .history-item-status { margin-right: 0; margin-left: -8px; }
+
+  .history-item.is-working .history-item-status,
+  .history-item[data-unread] .history-item-status {
+    width: 7px;
+    margin-right: 0;
+    margin-left: 0;
+    opacity: 1;
+  }
+
+  /* An unread answer is a settled fact, not live work: the dot stops pulsing
+     and takes the muted tone until the chat is opened. */
+  .history-item[data-unread] .history-item-status {
+    background: var(--fg-muted);
+  }
+
+  .history-item.is-working .history-item-status {
+    animation: history-status-pulse 1.3s ease-in-out infinite;
+  }
+
+  @keyframes history-status-pulse {
+    0%, 100% { opacity: 0.3; transform: scale(0.85); }
+    50% { opacity: 1; transform: scale(1); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .history-item.is-working .history-item-status { animation: none; opacity: 1; }
+  }
+
+  /* The Unread pill is word-only: the dot beside it already carries the state
+     for anyone scanning the list by shape. */
+  .history-item-unread {
+    display: none;
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent-text);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+  }
+
+  .history-item[data-unread] .history-item-unread {
+    display: inline-block;
+  }
+
+  .history-item[data-unread] .history-item-title {
+    color: var(--fg);
+  }
+
   .history-item-title {
     flex: 1;
     min-width: 0;
@@ -4404,7 +4533,19 @@
     -webkit-user-select: none;
   }
   .history-item-menu.is-open { display: flex; }
-  .history-item-menu-title { overflow: hidden; padding: 7px 10px 2px; color: var(--fg); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  /* The chat's full title: the row itself only has room for one line, so the
+     popup is where the whole name is readable. It wraps instead of cutting
+     off with an ellipsis - the menu scrolls if a title runs long. */
+  .history-item-menu-title {
+    padding: 7px 10px 2px;
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
   /* The two timestamps of a chat: when it was created, and when it was last
      used. The last line keeps the gap that separates the block from the
      buttons below it. */
@@ -7016,6 +7157,23 @@
   .tool-group-body .tool-step { margin: 0; }
   .tool-group-body[hidden] { display: none; }
 
+  /* Prose the model wrote alongside a tool call: a step of the work, so it
+     sits in the group body at the size of the trace rather than the size of
+     an answer. */
+  .tool-prose-step {
+    display: block;
+    min-width: 0;
+    color: var(--fg-muted);
+  }
+  .tool-prose-step .chat-bubble.bot {
+    padding: 0;
+    color: var(--fg-muted);
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .tool-prose-step .chat-bubble.bot .md-p { margin: 0 0 0.8em; }
+  .tool-prose-step .chat-bubble.bot .md-p:last-child { margin-bottom: 0; }
+
   /* ---------- Thought (model reasoning) element ---------- */
   .thought-step {
     display: block;
@@ -7179,25 +7337,7 @@
   }
   .chat-attachment-remove svg { width: 10px; height: 10px; }
 
-  /* ---------- Attach button, effort picker and suggestions palette ---------- */
-  .chat-attach {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    flex-shrink: 0;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--fg-muted);
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .chat-attach:hover { background: var(--btn-outline-hover); color: var(--fg); }
-  .chat-attach svg { width: 17px; height: 17px; }
-
+  /* ---------- Effort picker and command palette ---------- */
   .effort-picker { position: relative; flex-shrink: 0; }
   .effort-trigger {
     display: inline-flex;
@@ -7325,7 +7465,16 @@
   }
   .suggestion-item:hover,
   .suggestion-item.is-active { background: var(--chat-surface-hover); }
-  .suggestion-item.is-active { box-shadow: inset 0 0 0 1px var(--outline-subtle); }
+  /* The tile is painted per category: --cmd-hue is set from the row's
+     data-category, and the tile, its background and the active row's ring all
+     derive from that one variable, so adding a family is one line in the map
+     below and one token in the theme blocks. */
+  .suggestion-item { --cmd-hue: var(--cmd-actions); }
+  .suggestion-item[data-category="writing"] { --cmd-hue: var(--cmd-writing); }
+  .suggestion-item[data-category="code"] { --cmd-hue: var(--cmd-code); }
+  .suggestion-item[data-category="learn"] { --cmd-hue: var(--cmd-learn); }
+  .suggestion-item[data-category="ideas"] { --cmd-hue: var(--cmd-ideas); }
+  .suggestion-item[data-category="plan"] { --cmd-hue: var(--cmd-plan); }
   .suggestion-item-icon {
     flex: none;
     display: grid;
@@ -7333,19 +7482,26 @@
     width: 30px;
     height: 30px;
     border-radius: 9px;
-    background: var(--chat-accent-soft);
-    color: var(--accent-text);
+    background: color-mix(in srgb, var(--cmd-hue) 14%, transparent);
+    color: var(--cmd-hue);
+    transition: background 140ms ease, color 140ms ease;
   }
   .suggestion-item-icon svg { width: 16px; height: 16px; }
-  .suggestion-item-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .suggestion-item-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .suggestion-item:hover .suggestion-item-icon,
+  .suggestion-item.is-active .suggestion-item-icon {
+    background: color-mix(in srgb, var(--cmd-hue) 22%, transparent);
+  }
+  /* The command name wears its family's hue too, so a row is identifiable by
+     colour before the icon is even read. */
   .suggestion-item-command {
     flex: none;
-    color: var(--accent-text);
+    color: var(--cmd-hue);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     font-size: 12px;
     font-weight: 700;
   }
+  .suggestion-item-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .suggestion-item-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .suggestion-item-title {
     min-width: 0;
     overflow: hidden;
@@ -7374,9 +7530,9 @@
     white-space: nowrap;
   }
   .suggestion-item-badge.is-params {
-    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-    background: var(--chat-accent-soft);
-    color: var(--accent-text);
+    border-color: color-mix(in srgb, var(--cmd-hue) 32%, transparent);
+    background: color-mix(in srgb, var(--cmd-hue) 12%, transparent);
+    color: var(--cmd-hue);
   }
   .composer-suggestions-empty {
     margin: 0;
@@ -7387,7 +7543,12 @@
   }
   .composer-suggestions-list[hidden] { display: none; }
   .composer-suggestions-empty[hidden] { display: none; }
-  .suggestion-form { padding: 2px 4px 4px; }
+  .suggestion-form { --cmd-hue: var(--cmd-actions); padding: 2px 4px 4px; }
+  .suggestion-form[data-category="writing"] { --cmd-hue: var(--cmd-writing); }
+  .suggestion-form[data-category="code"] { --cmd-hue: var(--cmd-code); }
+  .suggestion-form[data-category="learn"] { --cmd-hue: var(--cmd-learn); }
+  .suggestion-form[data-category="ideas"] { --cmd-hue: var(--cmd-ideas); }
+  .suggestion-form[data-category="plan"] { --cmd-hue: var(--cmd-plan); }
   .suggestion-form[hidden] { display: none; }
   .suggestion-form-head {
     display: flex;
@@ -7413,7 +7574,7 @@
   .suggestion-form-copy { min-width: 0; }
   .suggestion-form-command {
     margin: 0;
-    color: var(--fg);
+    color: var(--cmd-hue);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     font-size: 12.5px;
     font-weight: 700;
