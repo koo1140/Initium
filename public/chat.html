@@ -212,6 +212,10 @@
         <form class="chat-form" id="chat-form">
           <div class="chat-attachment-strip" id="chat-attachment-strip" hidden></div>
           <div class="chat-form-toolbar">
+            <button type="button" class="chat-attach" id="chat-attach-btn" aria-label="Attach images" title="Attach images" data-i18n-aria-label="composer.attach" data-i18n-title="composer.attach">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m21 11.5-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.1 9.1a1.9 1.9 0 0 1-2.6-2.6l8.4-8.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <input type="file" id="chat-image-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
             <div class="model-picker" id="model-picker">
               <button type="button" class="model-picker-trigger" id="model-picker-trigger" aria-label="Open suggestions" title="Open suggestions" data-i18n-aria-label="composer.openSuggestions" data-i18n-title="composer.openSuggestions">
                 <svg class="model-picker-plus" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
@@ -247,10 +251,6 @@
                 </button>
               </div>
             </div>
-            <button type="button" class="chat-attach" id="chat-attach-btn" aria-label="Attach images" title="Attach images" data-i18n-aria-label="composer.attach" data-i18n-title="composer.attach">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m21 11.5-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.1 9.1a1.9 1.9 0 0 1-2.6-2.6l8.4-8.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <input type="file" id="chat-image-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
             <div class="chat-form-actions">
               <button type="button" class="chat-pause" id="chat-pause" aria-label="Pause agent" title="Pause agent" data-i18n-aria-label="composer.pause" data-i18n-title="composer.pause" aria-pressed="false" hidden>
                 <svg class="chat-pause-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">

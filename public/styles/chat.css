@@ -3789,7 +3789,12 @@
      groups on its own row below the textarea. */
   @media (min-width: 861px) {
     .chat-form:not(.has-draft):not(.is-expanded) .chat-form-toolbar { display: contents; }
-    .chat-form:not(.has-draft):not(.is-expanded) .model-picker { order: 1; }
+    /* Attach, then the "+" suggestions picker, then the Agent/effort picker:
+       the same left-to-right order the toolbar row uses once there is a
+       draft, so the controls never shuffle between the two states. */
+    .chat-form:not(.has-draft):not(.is-expanded) .chat-attach,
+    .chat-form:not(.has-draft):not(.is-expanded) .model-picker,
+    .chat-form:not(.has-draft):not(.is-expanded) .effort-picker { order: 1; }
     .chat-form:not(.has-draft):not(.is-expanded) .chat-form-top { order: 2; }
     .chat-form:not(.has-draft):not(.is-expanded) .chat-form-actions { order: 3; }
     /* The computer picker is panel-only here (no trigger); hiding it avoids
@@ -7708,13 +7713,6 @@
     transform: translateX(19px);
   }
   .settings-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-  /* Keep the left-to-right button order identical whether the composer is
-     empty (toolbar display:contents) or has a draft (toolbar row). */
-  @media (min-width: 861px) {
-    .chat-form:not(.has-draft):not(.is-expanded) .effort-picker,
-    .chat-form:not(.has-draft):not(.is-expanded) .chat-attach { order: 1; }
-  }
 
   /* ---------- Layout / density / motion preferences ---------- */
   html[data-chat-width="wide"] .chat-wrap { max-width: 1360px; }
