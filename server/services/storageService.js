@@ -9,6 +9,7 @@ const TOP_CONVERSATIONS = 8;
 
 const MESSAGE_BYTES_SQL = `(
   COALESCE(length(CAST(m.content AS BLOB)), 0) +
+  COALESCE(length(CAST(m.images AS BLOB)), 0) +
   COALESCE(length(CAST(m.tool_calls AS BLOB)), 0) +
   COALESCE(length(CAST(m.generation_times AS BLOB)), 0) +
   COALESCE(length(CAST(m.trace AS BLOB)), 0) +

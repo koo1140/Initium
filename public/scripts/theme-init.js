@@ -20,6 +20,17 @@
   var theme = ['light', 'dark'].indexOf(saved) !== -1 ? saved : 'light';
   document.documentElement.setAttribute('data-theme', theme);
 
+  // Layout / UI preferences are applied before the first paint so the page
+  // never flashes the default width, density or motion settings.
+  function readLocal(key, allowed, fallback) {
+    var value = null;
+    try { value = localStorage.getItem(key); } catch (error) { value = null; }
+    return allowed.indexOf(value) !== -1 ? value : fallback;
+  }
+  document.documentElement.setAttribute('data-chat-width', readLocal('initium-chat-width', ['standard', 'wide'], 'standard'));
+  document.documentElement.setAttribute('data-density', readLocal('initium-message-density', ['comfortable', 'compact'], 'comfortable'));
+  document.documentElement.setAttribute('data-reduce-motion', readLocal('initium-reduce-motion', ['true', 'false'], 'false'));
+
   window.initiumSetThemeCookie = function (value) {
     setPreferenceCookie('initium-theme', value);
   };

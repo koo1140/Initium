@@ -113,7 +113,7 @@ async function getConversation(userId, conversationId, options = {}) {
   const beforeSeq = options.beforeSeq === undefined || options.beforeSeq === null
     ? null
     : (Number.isFinite(Number(options.beforeSeq)) ? Number(options.beforeSeq) : null);
-  const columns = 'rowid AS seq, id, role, content, tool_calls, generation_times, trace, question, created_at';
+  const columns = 'rowid AS seq, id, role, content, images, tool_calls, generation_times, trace, question, created_at';
   let messagesResult;
   let rows;
   let hasMore = false;
@@ -147,6 +147,7 @@ async function getConversation(userId, conversationId, options = {}) {
     id: row.id,
     role: row.role,
     content: row.content,
+    images: row.images ? JSON.parse(row.images) : null,
     toolCalls: row.tool_calls ? JSON.parse(row.tool_calls) : null,
     generationTimes: row.generation_times ? JSON.parse(row.generation_times) : null,
     trace: row.trace ? JSON.parse(row.trace) : null,
@@ -245,10 +246,21 @@ async function getTitleSource(conversationId) {
 
 async function getConversationHistory(conversationId) {
   const result = await db.execute({
-    sql: 'SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC',
+    sql: 'SELECT role, content, images FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC',
     args: [conversationId],
   });
-  return result.rows.map((row) => ({ role: row.role, content: row.content }));
+  return result.rows.map((row) => {
+    const message = { role: row.role, content: row.content };
+    if (row.role === 'user' && row.images) {
+      try {
+        const images = JSON.parse(row.images);
+        if (Array.isArray(images) && images.length) message.images = images;
+      } catch {
+        // A malformed attachment column must not break the conversation.
+      }
+    }
+    return message;
+  });
 }
 
 async function getAssistantMessageContext(userId, conversationId, messageId) {
@@ -265,12 +277,23 @@ async function getAssistantMessageContext(userId, conversationId, messageId) {
   };
 }
 
-async function saveMessage(conversationId, role, content, toolCalls, generationTimes, trace, question, clientRequestId) {
+async function saveMessage(conversationId, role, content, toolCalls, generationTimes, trace, question, clientRequestId, images) {
   const id = crypto.randomUUID();
   await db.execute({
-    sql: `INSERT INTO messages (id, conversation_id, role, content, tool_calls, generation_times, trace, question, client_request_id, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))`,
-    args: [id, conversationId, role, content, toolCalls ? JSON.stringify(toolCalls) : null, generationTimes ? JSON.stringify(generationTimes) : null, trace ? JSON.stringify(trace) : null, question ? JSON.stringify(question) : null, clientRequestId || null],
+    sql: `INSERT INTO messages (id, conversation_id, role, content, images, tool_calls, generation_times, trace, question, client_request_id, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))`,
+    args: [
+      id,
+      conversationId,
+      role,
+      content,
+      Array.isArray(images) && images.length ? JSON.stringify(images) : null,
+      toolCalls ? JSON.stringify(toolCalls) : null,
+      generationTimes ? JSON.stringify(generationTimes) : null,
+      trace ? JSON.stringify(trace) : null,
+      question ? JSON.stringify(question) : null,
+      clientRequestId || null,
+    ],
   });
   return id;
 }

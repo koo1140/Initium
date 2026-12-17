@@ -569,115 +569,43 @@
         chatTopTitleBox.addEventListener('pointercancel', endTitleDrag);
       }
 
-      /* ---------- Operation counter (the header pill) ----------
-         The pill on the right of the header shows what the assistant is
-         doing and how much work the open chat has had, both at once while
-         anything is running:
-
-           working:  "[loader] 2 Tasks  [check-check] 4"
-           done:     "[check-check] 4"
-
-         An "operation" is one piece of assistant work: the answer itself
-         (which now carries its highlight and follow-up chips) and the
-         generated chat title. The counter is kept per chat and stored with
-         the chat, so it travels with the conversation - switching chats
-         shows that chat's own number, and coming back to it shows the same
-         number again.
-
-         Two things are at work here:
-           - the total, one per operation, kept per chat (opsTotals)
-           - the list of operations running right now (opsActive). It is
-             what the pill counts ("2 Tasks") and what the floating menu
-             it opens lists, one spinner and name per operation.
-         The loader and the tasks label sit on screen while that list has
-         members and are gone again as soon as the last one fades out;
-         with no chat open the whole pill steps out of the way. */
-      var activityToggle = document.getElementById('activity-toggle');
-      var activityLabel = document.getElementById('activity-label');
-      var activityLoader = document.getElementById('activity-loader');
-      var activityContext = document.getElementById('activity-context');
-      var activityContextRingSlices = activityContext
-        ? activityContext.querySelectorAll('.chat-top-activity-ring-track[data-context-kind]')
-        : [];
-      var activityContextTokens = document.getElementById('activity-context-tokens');
-      var activityContextPercent = document.getElementById('activity-context-percent');
-      var activityContextHeadValue = document.getElementById('activity-context-head-value');
-      var activityContextChart = document.getElementById('activity-context-chart');
-      var activityContextLegend = document.getElementById('activity-context-legend');
-      var activityMenu = document.getElementById('activity-menu');
-      var activityActiveList = document.getElementById('activity-active-list');
-      var activityHistoryList = document.getElementById('activity-history-list');
-      var activityEmpty = document.getElementById('activity-empty');
-      var activityHistoryEmpty = document.getElementById('activity-history-empty');
-      var activityDetail = document.getElementById('activity-detail');
-      // The popup lives in the page shell, but an older cached shell may not
-      // contain it. Build it when absent so a new script never becomes a
-      // silent no-op just because the HTML around it is a version behind.
-      if (!activityDetail && document.body) {
-        activityDetail = document.createElement('div');
-        activityDetail.className = 'activity-detail-overlay';
-        activityDetail.id = 'activity-detail';
-        activityDetail.hidden = true;
-        activityDetail.style.display = 'none';
-        activityDetail.innerHTML =
-          '<div class="activity-detail-card" role="dialog" aria-modal="true" aria-labelledby="activity-detail-title">' +
-            '<div class="activity-detail-head">' +
-              '<div class="activity-detail-heading">' +
-                '<p class="activity-detail-kicker" id="activity-detail-kicker">Activity</p>' +
-                '<h2 class="activity-detail-title" id="activity-detail-title">Details</h2>' +
-              '</div>' +
-              '<button class="activity-detail-close" id="activity-detail-close" type="button" aria-label="Close activity details">' +
-                '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' +
-              '</button>' +
-            '</div>' +
-            '<div class="activity-detail-status-row">' +
-              '<span class="activity-detail-status" id="activity-detail-status" data-status="success">Completed</span>' +
-              '<span class="activity-detail-stamp" id="activity-detail-stamp"></span>' +
-            '</div>' +
-            '<div class="activity-detail-body" id="activity-detail-body"></div>' +
-          '</div>';
-        document.body.appendChild(activityDetail);
-      }
-      var activityDetailClose = document.getElementById('activity-detail-close');
-      var activityDetailKicker = document.getElementById('activity-detail-kicker');
-      var activityDetailTitle = document.getElementById('activity-detail-title');
-      var activityDetailStatus = document.getElementById('activity-detail-status');
-      var activityDetailStamp = document.getElementById('activity-detail-stamp');
-      var activityDetailBody = document.getElementById('activity-detail-body');
-
-      // The message-level activity popup. It is the pill's menu narrowed to
-      // one turn: same surface, same rows, same detail popup - only the list
-      // is filtered to the assistant message the "View activity" button sits
-      // under. It is built on demand and parked in chatMain, where the pill's
-      // own menu lives, so both popups share one positioning system.
-      var turnActivityMenu = null;
-      var turnActivityMenuOpen = false;
-      var turnActivityAnchor = null;
-      var turnActivityRow = null;
-      var turnActivityPaint = '';
+      /* ---------- Context meter (the header pill) ----------
+         The pill on the right of the header shows how full the model's
+         context window is for the open chat. While the assistant works, a
+         small loader and label sit in front of the meter. Clicking the pill
+         opens a compact popover with a simple input / tools / output
+         breakdown. The old activity log is gone; this meter is the pill's
+         only job. */
+      var contextToggle = document.getElementById('context-toggle');
+      var contextMenu = document.getElementById('context-menu');
+      var contextLabel = document.getElementById('context-label');
+      var contextLoader = document.getElementById('context-loader');
+      var contextMeter = document.getElementById('context-meter');
+      var contextRingProgress = document.getElementById('context-ring-progress');
+      var contextTokens = document.getElementById('context-tokens');
+      var contextPercent = document.getElementById('context-percent');
+      var contextHeadValue = document.getElementById('context-head-value');
+      var contextChart = document.getElementById('context-chart');
+      var contextLegend = document.getElementById('context-legend');
+      var contextNote = document.getElementById('context-note');
 
       // The two header pills are moved out of the 66px header strip and into
       // the chat main box, so they can be snapped to any corner of the
-      // conversation area. The header stays as a spacer; the pills float
-      // above the content and can travel to the bottom without the header
-      // box clipping them.
+      // conversation area.
       if (chatMain) {
-        [chatTopLeftPill, activityToggle].forEach(function (pill) {
+        [chatTopLeftPill, contextToggle].forEach(function (pill) {
           if (!pill || pill.parentElement === chatMain) return;
           chatMain.appendChild(pill);
           pill.classList.add('chat-corner-pill');
         });
-        if (activityMenu && activityMenu.parentElement !== chatMain) {
-          chatMain.appendChild(activityMenu);
+        if (contextMenu && contextMenu.parentElement !== chatMain) {
+          chatMain.appendChild(contextMenu);
         }
         if (chatTopLeftPill) chatTopLeftPill.setAttribute('data-pill', 'left');
-        if (activityToggle) activityToggle.setAttribute('data-pill', 'activity');
+        if (contextToggle) contextToggle.setAttribute('data-pill', 'activity');
       }
 
       // ---------- Movable header pills ----------
-      // Each pill can live in any of the four corners of the chat area. The
-      // order array only matters when both share a corner: the first one is
-      // the one nearest the corner. The choice is local to this browser.
       var PILL_LAYOUT_KEY = 'initium-pill-layout';
       var PILL_CORNERS = ['tl', 'tr', 'bl', 'br'];
       var PILL_STACKS = ['rows', 'inline'];
@@ -701,503 +629,160 @@
         // A malformed saved layout falls back to the defaults above.
       }
 
-      // Hide an element with the hidden attribute. The loader is an SVG
-      // element, and an SVG element has no .hidden property - setting one
-      // on it would leave the icon on screen for good. The attribute is
-      // the only thing that hides it.
+      // Hide an element with the hidden attribute. SVG elements have no
+      // .hidden property, so the attribute is the only reliable switch.
       function setHidden(element, hidden) {
         if (!element) return;
         if (hidden) element.setAttribute('hidden', '');
         else element.removeAttribute('hidden');
       }
 
-      var opsTotals = {};         // conversationId -> operations run for it
-      var opsOrphanTotal = 0;     // operations run before the chat existed
-      var opsSaveTimers = {};     // conversationId -> pending save timer
-      // The context window the meter divides by. The conversation response
-      // carries the server's current budget; activity rows repeat it for the
-      // turn that produced them. The fallback matches the server default so
-      // a brand-new chat has a sane denominator before its first answer.
       var contextWindowTokens = 1000000;
-      // The operations running right now, in the order they started. They
-      // are what the pill counts and what its menu lists: each carries its
-      // own row, and a finished one drifts out rather than vanishing.
-      var opsActive = [];
-      var opsNextId = 1;          // ids handed to those operations
-      var opsMenuOpen = false;    // the floating menu is showing
-      var opsMenuPaint = '';      // the list shape the menu was last drawn with
-      // Completed work, newest first, kept per conversation. The activity
-      // panel shows this below the running tasks; it survives switching
-      // chats because the key is the conversation the work belonged to.
-      var opsHistory = {};
-      var opsHistoryLimit = 40;
-      var opsOrphanHistoryKey = '__orphan';
-      var OPS_HISTORY_KEY = 'initium-activity-history';
-      var opsHistorySaveTimer = null;
-      try {
-        var storedHistory = JSON.parse(localStorage.getItem(OPS_HISTORY_KEY) || 'null');
-        if (storedHistory && typeof storedHistory === 'object' && !Array.isArray(storedHistory)) {
-          Object.keys(storedHistory).forEach(function (key) {
-            if (Array.isArray(storedHistory[key])) opsHistory[key] = storedHistory[key].slice(0, opsHistoryLimit);
-          });
-        }
-      } catch (error) {
-        // A corrupt history is just dropped; the menu still works live.
-      }
-
-      // localStorage is only a cache of what the server already owns. Long
-      // model output is compacted here so a chatty account cannot exhaust the
-      // browser's storage and silently lose the timestamps as well.
-      function opsStorableDetails(value, depth) {
-        if (value == null) return value;
-        if (typeof value === 'string') {
-          return value.length > 600 ? value.slice(0, 600) + '…' : value;
-        }
-        if (typeof value !== 'object' || depth > 4) return value;
-        if (Array.isArray(value)) {
-          return value.slice(0, 12).map(function (item) { return opsStorableDetails(item, depth + 1); });
-        }
-        var result = {};
-        Object.keys(value).slice(0, 40).forEach(function (key) {
-          result[key] = opsStorableDetails(value[key], depth + 1);
-        });
-        return result;
-      }
-
-      function saveOpsHistory() {
-        if (opsHistorySaveTimer) clearTimeout(opsHistorySaveTimer);
-        opsHistorySaveTimer = setTimeout(function () {
-          opsHistorySaveTimer = null;
-          try {
-            var stored = {};
-            Object.keys(opsHistory).forEach(function (key) {
-              stored[key] = (opsHistory[key] || []).slice(0, opsHistoryLimit).map(function (entry) {
-                var copy = {};
-                Object.keys(entry).forEach(function (field) { copy[field] = entry[field]; });
-                copy.details = opsStorableDetails(entry.details, 0);
-                return copy;
-              });
-            });
-            localStorage.setItem(OPS_HISTORY_KEY, JSON.stringify(stored));
-          } catch (error) {
-            // Storage is best-effort.
-          }
-        }, 250);
-      }
-
-      // The names a menu row reads. One entry per kind of assistant work.
-      var opsLabels = {
-        answer: 'AI response',
-        suggestions: 'Follow-up suggestions',
-        highlight: 'Highlight pass',
-        title: 'Title generation',
-        retry: 'Retry',
-      };
-
-      function opsTotalFor(conversationId) {
-        if (conversationId) return opsTotals[conversationId] || 0;
-        return opsOrphanTotal;
-      }
-
-      // What the pill says. The context meter is the resting state; while
-      // work is running the loader and the task count sit in front of it:
-      //
-      //   working:  "[loader] 2 Tasks  [ring] 82k 31.2%"
-      //   done:     "[ring] 82k 31.2%"
-      //
-      // With no chat open there is nothing to measure at all, so the whole
-      // pill steps out of the way until a new chat has a first message to
-      // work on - and a pill with nothing to say is no menu trigger either,
-      // so it stops being one (see setOpsMenuOpen). The meter itself is
-      // painted by paintContextUsage().
-      function paintOpsLabel() {
-        if (!activityToggle) return;
-        var busy = opsActive.length > 0;
-        var hasChat = contextMeterHasChat();
-        var nothing = !busy && !hasChat;
-        setHidden(activityToggle, nothing);
-        if (nothing && opsMenuOpen) setOpsMenuOpen(false);
-        setHidden(activityLoader, !busy);
-        setHidden(activityLabel, !busy);
-        setHidden(activityContext, !hasChat);
-        activityLabel.textContent = busy
-          ? opsActive.length + ' Task' + (opsActive.length === 1 ? '' : 's')
-          : '';
-        if (typeof layoutPills === 'function') layoutPills();
-      }
-
-      // The floating menu's rows. Drawn only when the list's shape changes
-      // - the tally can tick every 160ms, but the rows do not follow that;
-      // they follow operations starting and ending. A row that has finished
-      // keeps its place for a beat (is-ending fades it) before it is taken
-      // out for good, so the menu never stutters while one job hands over
-      // to the next.
-      function opsHistoryFor(conversationId) {
-        var key = conversationId || opsOrphanHistoryKey;
-        if (!opsHistory[key]) opsHistory[key] = [];
-        return opsHistory[key];
-      }
-
-      function opsFormatDuration(ms) {
-        var value = Math.max(0, Number(ms) || 0);
-        // Sub-second work is common for the enhancement passes; showing "0s"
-        // would hide the difference between a fast title and a slow one.
-        if (value < 1000) return Math.round(value) + 'ms';
-        var seconds = value / 1000;
-        if (seconds < 10) return (Math.round(seconds * 10) / 10) + 's';
-        var whole = Math.round(seconds);
-        if (whole < 60) return whole + 's';
-        var minutes = Math.floor(whole / 60);
-        return minutes + 'm ' + (whole % 60) + 's';
-      }
-
-      // Every activity row now carries a real timestamp. The server sends ISO
-      // strings; local fallback rows use millisecond numbers. Both go through
-      // the same parser so a clock in the popup matches the chat's own times.
-      function opsAsDate(value) {
-        if (value == null) return null;
-        if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
-        if (typeof value === 'number') {
-          var fromNumber = new Date(value);
-          return isNaN(fromNumber.getTime()) ? null : fromNumber;
-        }
-        return parseServerDate(value);
-      }
-
-      function opsFormatClock(value) {
-        var date = opsAsDate(value);
-        if (!date) return '';
-        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      }
-
-      function opsFormatStamp(value) {
-        var date = opsAsDate(value);
-        if (!date) return '';
-        return date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' });
-      }
-
-      var ACTIVITY_STATUS_FALLBACK = {
-        success: 'Completed',
-        failed: 'Failed',
-        rejected: 'Rejected',
-        empty: 'No result',
-        retried: 'Retried',
-        requested: 'Retry requested',
-        skipped: 'Skipped',
-        question: 'Question',
-        running: 'Running',
-      };
-
-      function activityStatusLabel(status) {
-        var key = 'activity.status.' + (status || 'success');
-        var translated = translate(key);
-        return translated === key
-          ? (ACTIVITY_STATUS_FALLBACK[status] || ACTIVITY_STATUS_FALLBACK.success)
-          : translated;
-      }
-
-      function activityStatusIcon(status) {
-        if (status === 'failed' || status === 'rejected') {
-          return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
-            ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-            '<path d="M12 9v4"/><path d="M12 17h.01"/>' +
-            '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>';
-        }
-        if (status === 'empty' || status === 'skipped') {
-          return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
-            ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-            '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>';
-        }
-        if (status === 'retried' || status === 'requested') {
-          return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
-            ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-            '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
-        }
-        return '<svg class="activity-check" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
-          ' stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-          '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>';
-      }
-
-      // Server rows and local fallbacks share one shape. A local row (the
-      // stream died before the server's record arrived) still has a status
-      // and timestamps, but its token fields stay null rather than pretending
-      // a zero.
-      function opsNormalizeActivity(record) {
-        if (!record || !record.kind) return null;
-        var startedAt = record.startedAt || record.started_at || null;
-        var finishedAt = record.finishedAt || record.finished_at || null;
-        var rawInput = record.inputTokens != null ? record.inputTokens : record.input_tokens;
-        var rawOutput = record.outputTokens != null ? record.outputTokens : record.output_tokens;
-        var durationMs = Number(record.durationMs != null ? record.durationMs : record.duration_ms);
-        if (!isFinite(durationMs)) {
-          var startDate = opsAsDate(startedAt);
-          var endDate = opsAsDate(finishedAt);
-          durationMs = startDate && endDate ? Math.max(0, endDate.getTime() - startDate.getTime()) : 0;
-        }
-        // Older answer rows were written before the message id had its own
-        // column, but the same id is already inside their details. Fall back
-        // to it so a reloaded turn can still find its activity.
-        var detailMessageId = record.details && typeof record.details === 'object'
-          ? record.details.messageId
-          : null;
-        var details = {};
-        if (record.details && typeof record.details === 'object') {
-          Object.keys(record.details).forEach(function (key) { details[key] = record.details[key]; });
-        }
-        // The server keeps the context window snapshot in its own column so
-        // long tool traces cannot truncate it away. Fold it back into details
-        // for every existing consumer and expose it directly too.
-        var context = record.context && typeof record.context === 'object'
-          ? record.context
-          : (details.context && typeof details.context === 'object' ? details.context : null);
-        if (context) details.context = context;
-        return {
-          id: String(record.id || ('activity-' + Date.now() + '-' + Math.random().toString(36).slice(2))),
-          conversationId: record.conversationId || record.conversation_id || null,
-          messageId: record.messageId || record.message_id || detailMessageId || null,
-          kind: record.kind,
-          label: record.label || opsLabels[record.kind] || record.kind,
-          status: record.status || 'success',
-          inputTokens: rawInput == null || rawInput === '' ? null : Math.max(0, Number(rawInput) || 0),
-          outputTokens: rawOutput == null || rawOutput === '' ? null : Math.max(0, Number(rawOutput) || 0),
-          startedAt,
-          finishedAt,
-          durationMs: Math.max(0, durationMs),
-          details,
-          context,
-          source: record.source || null,
-        };
-      }
-
-      // ---------- Context window meter ----------
-      // The pill answers one question: how full is the chat model's context
-      // window for the current (or last) request? The latest answer is the
-      // best reading we have: its context.windowInput/windowTool come from the
-      // provider's usage report for the last round of that turn, and
-      // windowOutput is that round's output. Those are window contents, not
-      // the turn's token cost (which is what inputTokens/outputTokens store),
-      // so the meter stays on the prompt size instead of growing with every
-      // round in the turn. Tool payloads are carved out of the prompt total so
-      // the chart can show them as their own slice without double-counting.
-      // Title generation is a separate model call and is not part of this
-      // window, so its tokens never enter this meter.
-      //
-      // A new turn can legitimately read smaller than the previous one: the
-      // server sends saved message text on the next turn, not the previous
-      // turn's tool calls/results. Tool payloads are transient prompt material.
-      var CONTEXT_PARTS = ['input', 'output', 'tool'];
-      // The system prompt and tool schemas travel with every chat request and
-      // are part of the provider's prompt count, but they are not messages.
-      // This is the observed overhead for a minimal request; the first real
-      // usage reading replaces the estimate as soon as the round completes.
-      var PROMPT_OVERHEAD_TOKENS = 2200;
-
-      function contextEstimateTokens(value) {
-        var text;
-        try {
-          text = typeof value === 'string' ? value : JSON.stringify(value == null ? '' : value);
-        } catch (error) {
-          text = '';
-        }
-        if (!text) return 0;
-        return Math.max(1, Math.ceil(text.length / 4));
-      }
-
-      // Newer answer rows carry the server's estimate directly. Older rows
-      // are estimated here from the tool trace stored with them, using the
-      // same one-token-per-four-characters rule the server uses.
-      function contextToolTokens(entry) {
-        var details = entry && entry.details;
-        if (!details || typeof details !== 'object') return 0;
-        var reported = Number(details.toolTokens);
-        if (isFinite(reported) && reported >= 0) return reported;
-        if (!Array.isArray(details.tools)) return 0;
-        return details.tools.reduce(function (total, tool) {
-          return total + contextEstimateTokens({ args: tool && tool.args, result: tool && tool.result });
-        }, 0);
-      }
-
-      function contextLimitFor(answer) {
-        // A running turn reports the window it is actually sending against.
-        // An older answer's stored budget must not keep the denominator stale
-        // for the rest of the turn.
-        if (liveContext && liveContext.prompt && liveContext.prompt.max > 0) {
-          return liveContext.prompt.max;
-        }
-        var answerContext = answer && (answer.context || (answer.details && answer.details.context));
-        var fromAnswer = answerContext ? Number(answerContext.maxTokens) : NaN;
-        if (isFinite(fromAnswer) && fromAnswer > 0) return fromAnswer;
-        var fromConversation = Number(contextWindowTokens);
-        return isFinite(fromConversation) && fromConversation > 0 ? fromConversation : 100000;
-      }
-
-      // Usage totals on an answer are the sum of every model call in the turn.
-      // That is the cost, not the window. Newer rows also store the last prompt
-      // the meter painted, so the pill does not jump when the reply lands.
-      // Older rows have no snapshot and keep the usage-based reading.
-      function contextWindowReading(answer) {
-        var context = answer && (answer.context || (answer.details && answer.details.context));
-        if (!context || typeof context !== 'object') return null;
-        var input = Number(context.windowInput);
-        var tool = Number(context.windowTool);
-        if (!isFinite(input) && !isFinite(tool)) return null;
-        return {
-          input: Math.max(0, isFinite(input) ? input : 0),
-          tool: Math.max(0, isFinite(tool) ? tool : 0),
-          output: isFinite(Number(context.windowOutput)) ? Math.max(0, Number(context.windowOutput)) : null,
-        };
-      }
-
-      // Older activity rows kept the window snapshot inside `details`, and
-      // some of those rows were truncated before the snapshot moved to its
-      // own column. When there is no reading at all, estimate the prompt from
-      // the transcript that is already loaded instead of presenting the
-      // turn's cumulative token cost as if it fit in the window.
-      function estimateMessageContext(message, includeContent) {
-        var input = includeContent ? contextEstimateTokens(message && message.content) : 0;
-        var tool = 0;
-        var trace = message && Array.isArray(message.trace) ? message.trace : null;
-        if (trace) {
-          trace.forEach(function (entry) {
-            if (!entry) return;
-            if (entry.type === 'tool' && entry.call) {
-              tool += contextEstimateTokens({ args: entry.call.args, result: entry.call.result });
-            } else if (entry.type === 'text' && entry.content) {
-              input += contextEstimateTokens(entry.content);
-            }
-          });
-        } else if (message && Array.isArray(message.toolCalls)) {
-          message.toolCalls.forEach(function (call) {
-            tool += contextEstimateTokens({ args: call && call.args, result: call && call.result });
-          });
-        }
-        return { input: input, tool: tool };
-      }
-
-      function estimatedConversationContext() {
-        var messages = conversationMessageSnapshots[currentConversationId];
-        if (!Array.isArray(messages) || !messages.length) return null;
-        var latestAnswer = -1;
-        for (var i = messages.length - 1; i >= 0; i--) {
-          if (messages[i] && messages[i].role === 'assistant') {
-            latestAnswer = i;
-            break;
-          }
-        }
-        if (latestAnswer < 0) return null;
-        // The system prompt and tool schemas travel with every request but are
-        // not messages. A small constant keeps the estimate from starting at
-        // zero; it is not meant to be exact.
-        var input = 500;
-        var tool = 0;
-        // Older turns enter the prompt as their saved text only; the server
-        // does not replay their tool results in a later turn's history.
-        for (i = 0; i < latestAnswer; i++) {
-          input += contextEstimateTokens(messages[i] && messages[i].content);
-        }
-        // The latest answer's own trace and intermediate prose were part of
-        // its final prompt. Its finished content is output, not input.
-        var finalParts = estimateMessageContext(messages[latestAnswer], false);
-        input += finalParts.input;
-        tool += finalParts.tool;
-        var output = contextEstimateTokens(messages[latestAnswer].content || '');
-        return { input: input, tool: tool, output: output };
-      }
-
-      // What the next chat request will actually contain before any tool
-      // round: the system prompt and tool schemas, the saved message text
-      // (tool payloads are not replayed in a later turn), and the new message.
-      // This is used only until the provider's first usage reading arrives.
-      function estimateNextPromptInput(message, includeMessage) {
-        var messages = conversationMessageSnapshots[currentConversationId];
-        var budget = Number(contextWindowTokens) > 0 ? Number(contextWindowTokens) : 1000000;
-        var used = 0;
-        if (Array.isArray(messages)) {
-          for (var i = messages.length - 1; i >= 0; i--) {
-            var tokens = contextEstimateTokens(messages[i] && messages[i].content);
-            if (used > 0 && used + tokens > budget) break;
-            used += tokens;
-          }
-        }
-        if (includeMessage) used += contextEstimateTokens(message);
-        return PROMPT_OVERHEAD_TOKENS + used;
-      }
-
-      // The turn that is running right now. The meter's base reading is the
-      // newest finished answer, so without this it would sit perfectly still
-      // while the tool trace under the last message grew, and only jump once
-      // the reply landed. These live numbers are the server's own reading of
-      // the prompt it is about to send, plus the text still streaming into the
-      // bubble.
+      var contextState = null;
       var liveContext = null;
       var liveContextFrame = null;
-      // The reading has two sources, and they never overlap:
-      //   - `prompt` is the provider's real usage report for the round that
-      //     just finished (a `context` event). It is absolute, so the meter
-      //     lands on the exact prompt size as soon as the API reports it,
-      //     including every earlier message and every finished tool result.
-      //   - the characters still streaming into the bubble, which no prompt
-      //     contains yet. A new prompt reading starts them over, because by
-      //     then the previous round's text is part of that prompt.
-      // Until the first `context` event arrives - or against a server that
-      // never sends one - the input and tool numbers are estimated locally
-      // with the same one-token-per-four-characters rule the server uses.
-      function setLiveContextPrompt(context) {
-        if (!liveContext || !context || typeof context !== 'object') return;
-        var inputTokens = Number(context.inputTokens);
-        var toolTokens = Number(context.toolTokens);
-        var outputTokens = Number(context.outputTokens);
-        var hasInput = isFinite(inputTokens);
-        var hasTool = isFinite(toolTokens);
-        var hasOutput = isFinite(outputTokens);
-        // A reading with no numbers must not wipe the text already streaming.
-        if (!hasInput && !hasTool && !hasOutput) return;
-        var nextInput = Math.max(0, hasInput ? inputTokens : 0);
-        var nextTool = Math.max(0, hasTool ? toolTokens : 0);
-        var nextOutput = Math.max(0, hasOutput ? outputTokens : 0);
-        var maxTokens = Number(context.maxTokens);
-        var nextMax = isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 0;
-        if (nextMax) contextWindowTokens = nextMax;
-        var previous = liveContext.prompt;
-        // A repeated reading (the server skipped a duplicate, or a replay
-        // arrived late) is the same prompt. Restarting the stream count would
-        // drop characters that are not in that prompt yet.
-        var changed = !previous || previous.input !== nextInput || previous.tool !== nextTool;
-        liveContext.prompt = {
-          input: nextInput,
-          tool: nextTool,
-          max: nextMax || (previous && previous.max) || 0,
-        };
-        // The reading describes the prompt plus the output that call
-        // produced, so the reported output replaces the local character
-        // count instead of stacking on it. This also keeps the number from
-        // dipping when a later round's reading arrives.
-        if (hasOutput) {
-          liveContext.output = nextOutput;
-          liveContext.outputChars = nextOutput * 4;
-        } else if (changed) {
-          liveContext.output = 0;
-          liveContext.outputChars = 0;
+      var contextMenuOpen = false;
+      var contextBusyCount = 0;
+
+      // One token estimate rule shared by every part of the simplified meter.
+      // Images are counted as a flat 800 tokens instead of measuring their
+      // base64 payload.
+      function contextEstimateTokens(value) {
+        if (value == null || value === '') return 0;
+        if (typeof value === 'string') return value ? Math.max(1, Math.ceil(value.length / 4)) : 0;
+        if (Array.isArray(value)) {
+          return value.reduce(function (total, item) { return total + contextEstimateTokens(item); }, 0);
         }
-        scheduleLiveContextPaint();
+        if (typeof value === 'object') {
+          if (value.type === 'image_url') return 800;
+          if (typeof value.dataUrl === 'string' && value.dataUrl.indexOf('data:image/') === 0) return 800;
+          if (value.type === 'text' && typeof value.text === 'string') return contextEstimateTokens(value.text);
+          try {
+            var text = JSON.stringify(value);
+            return text ? Math.max(1, Math.ceil(text.length / 4)) : 0;
+          } catch (error) {
+            return 0;
+          }
+        }
+        return contextEstimateTokens(String(value));
       }
 
-      // The reading belongs to one view: a stream that outlives its chat (the
-      // user moved on while it was still running) must not keep feeding - or
-      // clear - the meter of the chat that is on screen now. Until the
-      // provider reports the first prompt, the meter shows an estimate of that
-      // exact next request: the system prompt and tool schemas plus the saved
-      // message text. Previous tool payloads are not part of it.
+      function contextMessageTokens(message) {
+        if (!message) return 0;
+        var tokens = contextEstimateTokens(message.content);
+        if (Array.isArray(message.images)) tokens += message.images.length * 800;
+        return tokens;
+      }
+
+      function estimateConversationTokens(messages) {
+        if (!Array.isArray(messages) || !messages.length) return null;
+        // System prompt + tool schemas ride with every request but are not
+        // messages. This constant keeps the estimate honest before the first
+        // real usage report arrives.
+        var input = 2200;
+        var tool = 0;
+        messages.forEach(function (message, index) {
+          if (!message) return;
+          if (message.role === 'assistant' && index === messages.length - 1) return;
+          input += contextMessageTokens(message);
+        });
+        var last = messages[messages.length - 1];
+        var output = 0;
+        if (last && last.role === 'assistant') {
+          output = contextEstimateTokens(last.content);
+          if (Array.isArray(last.toolCalls)) {
+            last.toolCalls.forEach(function (call) {
+              tool += contextEstimateTokens({ args: call && call.args, result: call && call.result });
+            });
+          }
+        }
+        return { input: input, tool: tool, output: output, max: contextWindowTokens, real: false };
+      }
+
+      function makeContextReading(input, tool, output, max, real) {
+        var safeMax = Number(max) > 0 ? Number(max) : (contextWindowTokens || 1000000);
+        var safeInput = Math.max(0, Number(input) || 0);
+        var safeTool = Math.max(0, Number(tool) || 0);
+        var safeOutput = Math.max(0, Number(output) || 0);
+        var total = safeInput + safeTool + safeOutput;
+        return {
+          input: safeInput,
+          tool: safeTool,
+          output: safeOutput,
+          total: total,
+          max: safeMax,
+          percent: safeMax > 0 ? (total / safeMax) * 100 : 0,
+          real: Boolean(real),
+        };
+      }
+
+      function applyConversationContext(data) {
+        if (!data) { contextState = null; return; }
+        var windowTokens = Number(data.contextWindow);
+        if (isFinite(windowTokens) && windowTokens > 0) contextWindowTokens = windowTokens;
+        var saved = data.context;
+        if (saved && typeof saved === 'object') {
+          var input = Number(saved.input);
+          var tool = Number(saved.tool);
+          var output = Number(saved.output);
+          if (isFinite(input) || isFinite(tool)) {
+            contextState = makeContextReading(
+              isFinite(input) ? input : 0,
+              isFinite(tool) ? tool : 0,
+              isFinite(output) ? output : 0,
+              Number(saved.maxTokens) > 0 ? Number(saved.maxTokens) : contextWindowTokens,
+              saved.real !== false,
+            );
+            return;
+          }
+        }
+        var estimated = estimateConversationTokens(data.messages || []);
+        contextState = estimated
+          ? makeContextReading(estimated.input, estimated.tool, estimated.output, estimated.max, false)
+          : null;
+      }
+
+      function currentContextReading() {
+        if (liveContext) {
+          var prompt = liveContext.prompt;
+          var input = prompt ? prompt.input : liveContext.estimateInput;
+          var tool = liveContext.tool;
+          var max = (prompt && prompt.max) || contextWindowTokens || 1000000;
+          var output = liveContext.output;
+          return makeContextReading(input, tool, output, max, prompt ? prompt.real : false);
+        }
+        return contextState;
+      }
+
+      function contextMeterHasChat() {
+        return Boolean(currentConversationId) || Boolean(liveContext) || Boolean(contextState);
+      }
+
+      // Start a live estimate for the turn that is about to be sent. The
+      // provider's real usage reading replaces the estimate as soon as each
+      // model round completes.
       function beginLiveContext(message, options) {
         options = options || {};
+        var messages = conversationMessageSnapshots[currentConversationId];
+        var tokens = 2200;
+        if (Array.isArray(messages)) {
+          messages.forEach(function (entry) {
+            if (entry) tokens += contextMessageTokens(entry);
+          });
+        }
+        if (options.includeSource !== false) {
+          tokens += contextEstimateTokens(message);
+          if (Array.isArray(options.images)) tokens += options.images.length * 800;
+        }
         liveContext = {
           generation: viewGeneration,
-          input: estimateNextPromptInput(message, options.includeSource !== false),
+          prompt: null,
+          estimateInput: tokens,
           tool: 0,
           output: 0,
-          outputChars: 0,
-          counted: {},
-          prompt: null,
+          reportedOutput: 0,
+          streamChars: 0,
+          countedTools: {},
         };
         scheduleLiveContextPaint();
       }
@@ -1209,38 +794,69 @@
         scheduleLiveContextPaint();
       }
 
-      // A tool step just finished: its call and its result both end up in the
-      // next prompt, so they are context the moment the trace row is closed.
-      // The key guards against a replayed tool_done (a reconnect resends the
-      // turn) counting the same call twice.
+      function settleLiveContext(generation) {
+        if (!liveContext) return;
+        if (generation != null && liveContext.generation !== generation) return;
+        var reading = currentContextReading();
+        if (reading) {
+          contextState = makeContextReading(reading.input, reading.tool, reading.output, reading.max, reading.real);
+        }
+        liveContext = null;
+        scheduleLiveContextPaint();
+      }
+
+      function setLiveContextPrompt(context) {
+        if (!liveContext || !context || typeof context !== 'object') return;
+        var input = Number(context.inputTokens);
+        var tool = Number(context.toolTokens);
+        var output = Number(context.outputTokens);
+        var max = Number(context.maxTokens);
+        if (isFinite(max) && max > 0) contextWindowTokens = max;
+        liveContext.prompt = {
+          input: isFinite(input) ? Math.max(0, input) : 0,
+          tool: isFinite(tool) ? Math.max(0, tool) : 0,
+          max: isFinite(max) && max > 0 ? max : contextWindowTokens,
+          real: context.real !== false,
+        };
+        liveContext.tool = liveContext.prompt.tool;
+        liveContext.reportedOutput = isFinite(output) ? Math.max(0, output) : 0;
+        liveContext.output = liveContext.reportedOutput;
+        liveContext.streamChars = 0;
+        scheduleLiveContextPaint();
+      }
+
+      function resetLiveContextRound() {
+        if (!liveContext) return;
+        liveContext.streamChars = 0;
+        if (liveContext.prompt) liveContext.output = liveContext.reportedOutput;
+      }
+
       function addLiveContextTool(call, key) {
         if (!liveContext || !call) return;
         if (key) {
-          if (liveContext.counted[key]) return;
-          liveContext.counted[key] = true;
+          if (liveContext.countedTools[key]) return;
+          liveContext.countedTools[key] = true;
         }
+        // The tool payload joins the next prompt, so anticipate it in the
+        // tools slice until the next API reading replaces the estimate.
         liveContext.tool += contextEstimateTokens({ args: call.args, result: call.result });
         scheduleLiveContextPaint();
       }
 
-      // Streaming text is context too, one token per four characters of it.
       function addLiveContextOutput(piece) {
         if (!liveContext || piece == null || piece === '') return;
-        liveContext.outputChars += String(piece).length;
-        liveContext.output = Math.ceil(liveContext.outputChars / 4);
+        liveContext.streamChars += String(piece).length;
+        liveContext.output = liveContext.reportedOutput + Math.ceil(liveContext.streamChars / 4);
         scheduleLiveContextPaint();
       }
 
-      // Some streams send the answer so far instead of the new piece.
       function setLiveContextOutputText(text) {
         if (!liveContext || text == null) return;
-        liveContext.outputChars = String(text).length;
-        liveContext.output = Math.ceil(liveContext.outputChars / 4);
+        liveContext.streamChars = String(text).length;
+        liveContext.output = liveContext.reportedOutput + Math.ceil(liveContext.streamChars / 4);
         scheduleLiveContextPaint();
       }
 
-      // Tokens arrive in bursts, so the meter is repainted at most once per
-      // frame - the same budget the streamed markdown render gets.
       function scheduleLiveContextPaint() {
         if (liveContextFrame !== null) return;
         liveContextFrame = requestAnimationFrame(function () {
@@ -1249,113 +865,14 @@
         });
       }
 
-      // A brand-new chat has no id until the server answers, but a turn is
-      // already running and its trace is already growing: the meter is worth
-      // showing exactly then, so the pill is not hidden until the first reply.
-      function contextMeterHasChat() {
-        return Boolean(currentConversationId) || Boolean(liveContext);
+      function beginContextBusy() {
+        contextBusyCount += 1;
+        paintContextUsage();
       }
 
-      function contextUsage() {
-        var history = opsHistoryFor(currentConversationId);
-        var answer = null;
-        var answerFallback = null;
-        var windowAnswer = null;
-        function activityHasTokens(entry) {
-          return (Number(entry && entry.inputTokens) || 0) + (Number(entry && entry.outputTokens) || 0) > 0;
-        }
-        for (var i = 0; i < history.length; i++) {
-          var entry = history[i];
-          if (entry.kind === 'answer') {
-            if (!answerFallback) answerFallback = entry;
-            // A failed turn can record zero usage and no window snapshot. It
-            // must not wipe the last real reading and leave the meter at 0 -
-            // the conversation still has everything that came before it.
-            if (!answer && (contextWindowReading(entry) || activityHasTokens(entry))) answer = entry;
-            if (!windowAnswer && contextWindowReading(entry)) windowAnswer = entry;
-          }
-          if (answer && windowAnswer) break;
-        }
-        // A stream that died before its server record arrived can leave a
-        // local row with unknown tokens on top. Prefer the newest row that
-        // actually has numbers, and only fall back to the blank one when the
-        // chat has nothing better.
-        answer = answer || answerFallback;
-
-        var inputTotal = answer && answer.inputTokens != null
-          ? Math.max(0, Number(answer.inputTokens) || 0)
-          : 0;
-        var output = answer && answer.outputTokens != null
-          ? Math.max(0, Number(answer.outputTokens) || 0)
-          : 0;
-        // The tool result lands in the next prompt, so its tokens are already
-        // inside inputTotal. Pulling them out keeps the stacked bar honest.
-        var tool = answer ? Math.min(inputTotal, contextToolTokens(answer)) : 0;
-        var input = Math.max(0, inputTotal - tool);
-        // Prefer the newest answer that still carries a window snapshot. It
-        // is the last real prompt reading, even when the newest answer's
-        // details were truncated by a long tool trace. Falling back to that
-        // row's cumulative turn cost would paint every model round as if it
-        // were still sitting in the window.
-        var windowReading = contextWindowReading(windowAnswer || answer);
-        if (windowReading) {
-          input = windowReading.input;
-          tool = windowReading.tool;
-          if (windowReading.output != null) output = windowReading.output;
-        } else {
-          // No stored reading anywhere in this chat. Estimate the last prompt
-          // from the transcript rather than using the old row's cumulative
-          // turn cost, which can be many times the window.
-          var estimated = estimatedConversationContext();
-          if (estimated) {
-            input = estimated.input;
-            tool = estimated.tool;
-            output = estimated.output;
-          }
-        }
-        // While a turn runs the meter follows the live reading instead. The
-        // provider's report for the last finished round already contains the
-        // conversation up to that round's output, so it replaces the answer
-        // row rather than being added to it. Only text streaming into the
-        // next round sits outside that reading, which is why it stays on top.
-        if (liveContext && liveContext.prompt) {
-          input = liveContext.prompt.input;
-          tool = liveContext.prompt.tool;
-          output = liveContext.output;
-        } else if (liveContext) {
-          // No provider reading yet. This estimate is the whole next prompt,
-          // not a delta on the last turn's window: old tool payloads are not
-          // resent, so adding the new message to the previous reading would
-          // overstate the request and then appear to collapse a moment later.
-          input = liveContext.input;
-          tool = liveContext.tool;
-          output = liveContext.output;
-        }
-        // Title generations are separate model calls. Their tokens are not
-        // part of this conversation's context window and are not counted here.
-        var total = input + output + tool;
-        var max = contextLimitFor(windowAnswer || answer);
-        // An answer with no snapshot at all can only offer its cumulative
-        // turn cost, which counts every round. Do not let that paint more
-        // than a full window: that is not a context reading, and it makes
-        // the meter look like it exploded on long agentic turns.
-        if (!windowReading && !(liveContext && liveContext.prompt) && max > 0 && total > max) {
-          var scale = max / total;
-          input = Math.floor(input * scale);
-          output = Math.floor(output * scale);
-          tool = Math.floor(tool * scale);
-          total = input + output + tool;
-        }
-        var percent = max > 0 ? (total / max) * 100 : 0;
-
-        return {
-          input: input,
-          output: output,
-          tool: tool,
-          total: total,
-          max: max,
-          percent: percent,
-        };
+      function endContextBusy() {
+        if (contextBusyCount > 0) contextBusyCount -= 1;
+        paintContextUsage();
       }
 
       function contextPercentText(value) {
@@ -1364,923 +881,130 @@
         return percent.toFixed(1) + '%';
       }
 
-      function contextPartLabel(key) {
-        return translate('activity.context.' + key);
+      function contextLegendLabel(key) {
+        return translate('context.' + key);
       }
 
       function paintContextUsage() {
+        if (!contextToggle) return;
         var hasChat = contextMeterHasChat();
-        setHidden(activityContext, !hasChat);
-        if (!hasChat) return;
-
-        var usage = contextUsage();
-        var usedText = formatCompactNumber(usage.total);
-        var maxText = formatCompactNumber(usage.max);
-        var percentText = contextPercentText(usage.percent);
-        // One scale drives both the tiny ring and the bar: the colored area
-        // is tokens / window, and the gray remainder is the free window. If
-        // the estimated total ever runs past the window, the total becomes
-        // the scale so the bar fills instead of overflowing.
-        var scale = Math.max(usage.total, usage.max, 1);
-
-        if (activityContextTokens) activityContextTokens.textContent = usedText;
-        if (activityContextPercent) activityContextPercent.textContent = percentText;
-        if (activityToggle) {
-          activityToggle.setAttribute('aria-label', translate('activity.context.usageLabel', {
-            used: formatTokenCount(usage.total),
-            max: formatTokenCount(usage.max),
-            percent: percentText,
-          }));
+        var busy = contextBusyCount > 0;
+        setHidden(contextToggle, !hasChat && !busy);
+        if (!hasChat && contextMenuOpen) setContextMenuOpen(false);
+        setHidden(contextLoader, !busy);
+        setHidden(contextLabel, !busy);
+        if (contextLabel) contextLabel.textContent = busy ? translate('context.working') : '';
+        setHidden(contextMeter, !hasChat);
+        if (!hasChat) {
+          if (typeof layoutPills === 'function') layoutPills();
+          return;
         }
 
-        if (activityContextHeadValue) {
-          activityContextHeadValue.textContent = usedText + ' / ' + maxText + ' · ' + percentText;
+        var reading = currentContextReading() || makeContextReading(0, 0, 0, contextWindowTokens, false);
+        var percentText = contextPercentText(reading.percent);
+        var usedText = formatCompactNumber(reading.total);
+        var maxText = formatCompactNumber(reading.max);
+        if (contextTokens) contextTokens.textContent = usedText;
+        if (contextPercent) contextPercent.textContent = percentText;
+        contextToggle.setAttribute('aria-label', translate('context.usageLabel', {
+          used: formatTokenCount(reading.total),
+          max: formatTokenCount(reading.max),
+          percent: percentText,
+        }));
+
+        if (contextRingProgress) {
+          var ringLength = Math.max(0, Math.min(100, reading.max > 0 ? (reading.total / reading.max) * 100 : 0));
+          contextRingProgress.style.strokeDasharray = ringLength + ' 100';
         }
-
-        // The ring is a miniature of the bar: each category paints its own
-        // arc, starting where the previous one ended, so the colored total is
-        // the window fill and the gray track is what remains.
-        var ringStart = 0;
-        activityContextRingSlices.forEach(function (slice) {
-          var key = slice.getAttribute('data-context-kind');
-          var tokens = usage[key] || 0;
-          var length = tokens > 0 ? (tokens / scale * 100) : 0;
-          // Inline style beats the stylesheet's initial 0 100 dash; the
-          // value is read in percentage points thanks to pathLength="100".
-          slice.style.strokeDasharray = length + ' ' + (100 - length);
-          slice.style.strokeDashoffset = String(-ringStart);
-          slice.style.opacity = length > 0 ? '1' : '0';
-          ringStart += length;
-        });
-
-        if (activityContextChart) {
-          activityContextChart.setAttribute('aria-label', translate('activity.context.chartLabel', {
-            input: formatTokenCount(usage.input),
-            output: formatTokenCount(usage.output),
-            tool: formatTokenCount(usage.tool),
+        if (contextHeadValue) {
+          contextHeadValue.textContent = usedText + ' / ' + maxText + ' · ' + percentText;
+        }
+        var scale = Math.max(reading.max, reading.total, 1);
+        if (contextChart) {
+          contextChart.setAttribute('aria-label', translate('context.chartLabel', {
+            input: formatTokenCount(reading.input),
+            output: formatTokenCount(reading.output),
+            tool: formatTokenCount(reading.tool),
           }));
-          var segments = activityContextChart.querySelectorAll('[data-context-kind]');
-          segments.forEach(function (segment) {
+          contextChart.querySelectorAll('[data-context-kind]').forEach(function (segment) {
             var key = segment.getAttribute('data-context-kind');
-            var tokens = usage[key] || 0;
+            var tokens = reading[key] || 0;
             segment.hidden = tokens <= 0;
             segment.style.width = tokens > 0 ? (tokens / scale * 100) + '%' : '0%';
-            if (tokens > 0) {
-              // Keep hover text to a glance: name and compact token count.
-              segment.setAttribute('title', contextPartLabel(key) + ' · ' + formatCompactNumber(tokens));
-            } else {
-              segment.removeAttribute('title');
-            }
+            if (tokens > 0) segment.setAttribute('title', contextLegendLabel(key) + ' · ' + formatCompactNumber(tokens));
+            else segment.removeAttribute('title');
           });
         }
-
-        if (activityContextLegend) {
-          activityContextLegend.textContent = '';
-          CONTEXT_PARTS.forEach(function (key) {
-            var tokens = usage[key] || 0;
+        if (contextLegend) {
+          contextLegend.textContent = '';
+          ['input', 'tool', 'output'].forEach(function (key) {
+            var tokens = reading[key] || 0;
             var item = document.createElement('span');
-            item.className = 'activity-context-legend-item' + (tokens > 0 ? '' : ' is-empty');
+            item.className = 'context-legend-item' + (tokens > 0 ? '' : ' is-empty');
             item.setAttribute('data-context-kind', key);
+            var top = document.createElement('span');
+            top.className = 'context-legend-top';
             var dot = document.createElement('span');
-            dot.className = 'activity-context-legend-dot';
+            dot.className = 'context-legend-dot';
             dot.setAttribute('aria-hidden', 'true');
             var label = document.createElement('span');
-            label.className = 'activity-context-legend-label';
-            label.textContent = contextPartLabel(key);
+            label.textContent = contextLegendLabel(key);
+            top.appendChild(dot);
+            top.appendChild(label);
             var value = document.createElement('span');
-            value.className = 'activity-context-legend-value';
+            value.className = 'context-legend-value';
             value.textContent = formatCompactNumber(tokens);
-            item.appendChild(dot);
-            item.appendChild(label);
+            item.appendChild(top);
             item.appendChild(value);
-            if (tokens > 0) {
-              item.setAttribute('title', label.textContent + ' · ' + formatCompactNumber(tokens));
-            }
-            activityContextLegend.appendChild(item);
+            contextLegend.appendChild(item);
           });
         }
+        if (contextNote) {
+          contextNote.textContent = reading.real
+            ? translate('context.noteReal')
+            : translate('context.noteEstimated');
+        }
+        if (typeof layoutPills === 'function') layoutPills();
       }
 
-      // Add or replace one decision in the chat's history. The server's id is
-      // the identity, so an op_done record and a later conversation reload
-      // update the same row instead of duplicating it.
-      function opsRecordActivity(record) {
-        var entry = opsNormalizeActivity(record);
-        if (!entry) return null;
-        entry.source = 'live';
-        var target = entry.conversationId || currentConversationId;
-        var history = opsHistoryFor(target);
-        var replaced = false;
-        for (var i = 0; i < history.length; i++) {
-          if (history[i].id === entry.id) {
-            history[i] = entry;
-            replaced = true;
-            break;
-          }
-        }
-        if (!replaced) history.unshift(entry);
-        if (history.length > opsHistoryLimit) history.length = opsHistoryLimit;
-        saveOpsHistory();
-        if (target === currentConversationId) paintOpsMenu();
-        return entry;
-      }
-
-      // A chat's stored activity arrives with its messages. The server list is
-      // authoritative, so it replaces whatever this browser had cached for
-      // that chat; records that arrived live after the cached conversation
-      // was fetched are merged back by id.
-      function opsSetActivity(conversationId, records) {
-        if (!conversationId || !Array.isArray(records)) return;
-        var normalized = records.map(opsNormalizeActivity).filter(Boolean);
-        normalized.forEach(function (entry) { entry.source = 'server'; });
-        var byId = {};
-        normalized.forEach(function (entry) { byId[entry.id] = true; });
-        var live = (opsHistory[conversationId] || []).filter(function (entry) {
-          return !byId[entry.id] && entry.source === 'live';
-        });
-        opsHistory[conversationId] = normalized.concat(live).slice(0, opsHistoryLimit);
-        saveOpsHistory();
-        opsMenuPaint = '';
-        paintOpsMenu();
-      }
-
-      function appendDetailField(label, value) {
-        if (!activityDetailBody) return;
-        var field = document.createElement('div');
-        field.className = 'activity-detail-field';
-        var name = document.createElement('span');
-        name.className = 'activity-detail-label';
-        name.textContent = label;
-        var text = document.createElement('span');
-        text.className = 'activity-detail-value';
-        text.textContent = value;
-        field.appendChild(name);
-        field.appendChild(text);
-        activityDetailBody.appendChild(field);
-      }
-
-      function appendDetailBlock(title, text, className) {
-        if (!activityDetailBody || text == null || text === '') return;
-        var section = document.createElement('section');
-        section.className = 'activity-detail-section';
-        if (title) {
-          var heading = document.createElement('p');
-          heading.className = 'activity-detail-section-title';
-          heading.textContent = title;
-          section.appendChild(heading);
-        }
-        var block = document.createElement('pre');
-        block.className = 'activity-detail-block' + (className ? ' ' + className : '');
-        block.textContent = String(text);
-        section.appendChild(block);
-        activityDetailBody.appendChild(section);
-      }
-
-      function appendDetailList(title, items, renderItem) {
-        if (!activityDetailBody || !items || !items.length) return;
-        var section = document.createElement('section');
-        section.className = 'activity-detail-section';
-        var heading = document.createElement('p');
-        heading.className = 'activity-detail-section-title';
-        heading.textContent = title;
-        section.appendChild(heading);
-        var list = document.createElement('ol');
-        list.className = 'activity-detail-list';
-        items.forEach(function (item, index) {
-          var li = document.createElement('li');
-          if (renderItem) renderItem(li, item, index);
-          else li.textContent = String(item);
-          list.appendChild(li);
-        });
-        section.appendChild(list);
-        activityDetailBody.appendChild(section);
-      }
-
-      function detailSourceText(source) {
-        if (!source || typeof source !== 'object') return '';
-        var parts = [];
-        if (source.user) parts.push('User: ' + source.user);
-        if (source.assistant) parts.push('Assistant: ' + source.assistant);
-        return parts.join('\n\n');
-      }
-
-      function appendDetailChecks(checks) {
-        if (!checks || typeof checks !== 'object') return;
-        if (typeof checks.sequenceMatch === 'number') {
-          appendDetailField(translate('activity.detail.sequence'), Math.round(checks.sequenceMatch * 1000) / 10 + '%');
-        }
-        if (typeof checks.lengthRatio === 'number') {
-          appendDetailField(translate('activity.detail.lengthRatio'), Math.round(checks.lengthRatio * 1000) / 1000 + '×');
-        }
-        if (typeof checks.markersAdded === 'boolean') {
-          appendDetailField(translate('activity.detail.markers'), checks.markersAdded ? translate('activity.value.yes') : translate('activity.value.no'));
-        }
-      }
-
-      function openActivityDetail(entry) {
-        if (!activityDetail || !activityDetailBody || !entry) return;
-        var record = opsNormalizeActivity(entry);
-        if (!record) return;
-        var details = record.details || {};
-        var status = record.status || 'success';
-        if (activityDetailKicker) activityDetailKicker.textContent = translate('activity.detail.kicker');
-        if (activityDetailTitle) activityDetailTitle.textContent = record.label || opsLabels[record.kind] || record.kind;
-        if (activityDetailStatus) {
-          activityDetailStatus.textContent = activityStatusLabel(status);
-          activityDetailStatus.setAttribute('data-status', status);
-        }
-        if (activityDetailStamp) {
-          activityDetailStamp.textContent = record.startedAt
-            ? translate('activity.detail.startedStamp', { time: opsFormatStamp(record.startedAt) })
-            : '';
-        }
-
-        activityDetailBody.textContent = '';
-        var grid = document.createElement('div');
-        grid.className = 'activity-detail-grid';
-        activityDetailBody.appendChild(grid);
-
-        function addGridField(label, value) {
-          if (value == null || value === '') return;
-          var field = document.createElement('div');
-          field.className = 'activity-detail-field';
-          var name = document.createElement('span');
-          name.className = 'activity-detail-label';
-          name.textContent = label;
-          var text = document.createElement('span');
-          text.className = 'activity-detail-value';
-          text.textContent = String(value);
-          field.appendChild(name);
-          field.appendChild(text);
-          grid.appendChild(field);
-        }
-
-        addGridField(translate('activity.detail.finished'), record.finishedAt ? opsFormatStamp(record.finishedAt) : (status === 'running' ? translate('activity.value.running') : '—'));
-        if (record.finishedAt || record.startedAt) {
-          addGridField(translate('activity.detail.duration'), opsFormatDuration(record.durationMs));
-        }
-        addGridField(translate('activity.detail.input'), record.inputTokens == null ? '—' : formatTokenCount(record.inputTokens));
-        addGridField(translate('activity.detail.output'), record.outputTokens == null ? '—' : formatTokenCount(record.outputTokens));
-        if (record.inputTokens != null || record.outputTokens != null) {
-          addGridField(translate('activity.detail.total'), formatTokenCount((record.inputTokens || 0) + (record.outputTokens || 0)));
-        }
-        if (details.retry && details.retry.requested) {
-          addGridField(translate('activity.detail.retry'), translate('activity.value.retried'));
-        }
-        if (details.statusCode) {
-          addGridField(translate('activity.detail.code'), details.statusCode);
-        }
-
-        if (details.error) {
-          appendDetailBlock(translate('activity.detail.error'), details.error, 'activity-detail-error');
-        }
-
-        if (record.kind === 'answer') {
-          if (details.question && details.questions && details.questions.length) {
-            appendDetailList(translate('activity.detail.questions'), details.questions, function (li, question) {
-              li.textContent = question && question.question ? question.question : String(question);
-            });
-          }
-          appendDetailBlock(translate('activity.detail.reply'), stripHighlightMarkers(details.reply));
-          if (details.highlighted) {
-            appendDetailBlock(translate('activity.detail.highlighted'), details.highlighted, 'activity-detail-passage');
-          }
-          if (details.suggestions && details.suggestions.length) {
-            appendDetailList(translate('activity.detail.suggestions'), details.suggestions);
-          }
-          if (details.retry && details.retry.requested) {
-            appendDetailBlock(translate('activity.detail.retryOf'), details.retry.of || translate('activity.value.previousReply'));
-          }
-          if (details.context) {
-            var contextBits = [];
-            if (details.context.messages != null) contextBits.push(translate('activity.detail.messages', { n: details.context.messages }));
-            if (details.context.omitted != null) contextBits.push(translate('activity.detail.omitted', { n: details.context.omitted }));
-            if (details.context.maxTokens != null) contextBits.push(translate('activity.detail.budget', { n: details.context.maxTokens }));
-            appendDetailBlock(translate('activity.detail.context'), contextBits.join('\n'));
-          }
-          if (details.tools && details.tools.length) {
-            appendDetailList(translate('activity.detail.tools'), details.tools, function (li, tool) {
-              li.textContent = (tool.name || 'tool') +
-                (tool.durationMs != null ? ' · ' + opsFormatDuration(tool.durationMs) : '') +
-                (tool.result && tool.result.error ? ' · ' + tool.result.error : '');
-            });
-          }
-        } else if (record.kind === 'title') {
-          appendDetailBlock(translate('activity.detail.title'), details.title);
-          if (details.modelOutput && details.modelOutput !== details.title) {
-            appendDetailBlock(translate('activity.detail.modelOutput'), details.modelOutput);
-          }
-          appendDetailBlock(translate('activity.detail.source'), detailSourceText(details.source));
-        } else if (record.kind === 'highlight') {
-          appendDetailBlock(translate('activity.detail.highlighted'), details.selectedPassage || details.candidatePassage, 'activity-detail-passage');
-          if (details.reason) appendDetailBlock(translate('activity.detail.reason'), details.reason);
-          appendDetailBlock(translate('activity.detail.modelOutput'), details.output);
-          appendDetailChecks(details.checks);
-        } else if (record.kind === 'suggestions') {
-          if (details.suggestions && details.suggestions.length) {
-            appendDetailList(translate('activity.detail.suggestions'), details.suggestions);
-          } else if (status !== 'failed') {
-            appendDetailBlock(translate('activity.detail.suggestions'), translate('activity.value.none'));
-          }
-          if (details.discarded && details.discarded.length) {
-            appendDetailList(translate('activity.detail.discarded'), details.discarded, function (li, item) {
-              li.textContent = (item && item.text ? item.text : String(item)) +
-                (item && item.reason ? ' — ' + item.reason : '');
-            });
-          }
-          appendDetailBlock(translate('activity.detail.modelOutput'), details.rawOutput);
-        } else if (record.kind === 'retry') {
-          appendDetailBlock(translate('activity.detail.retriedMessage'), details.message);
-          appendDetailBlock(translate('activity.detail.retryOf'), details.retryOf || translate('activity.value.previousReply'));
-        }
-
-        if (details.source && record.kind !== 'title') {
-          appendDetailBlock(translate('activity.detail.source'), detailSourceText(details.source));
-        }
-
-        activityDetail.removeAttribute('hidden');
-        activityDetail.style.display = 'flex';
-        if (activityDetailClose) activityDetailClose.focus();
-        // Moving focus into the dialog would otherwise pop the close
-        // button's tooltip the moment the popup appears.
-        hideChatTooltip();
-      }
-
-      var lastActivityFocus = null;
-      function closeActivityDetail() {
-        if (!activityDetail || activityDetail.hasAttribute('hidden')) return;
-        activityDetail.setAttribute('hidden', '');
-        activityDetail.style.display = 'none';
-        if (lastActivityFocus && lastActivityFocus.isConnected) lastActivityFocus.focus();
-        hideChatTooltip();
-        lastActivityFocus = null;
-      }
-
-      if (activityDetailClose) {
-        activityDetailClose.addEventListener('click', closeActivityDetail);
-      }
-      if (activityDetail) {
-        activityDetail.addEventListener('click', function (event) {
-          if (event.target === activityDetail) closeActivityDetail();
-        });
-      }
-
-      // One running operation as a menu row. Shared by the pill's full-chat
-      // menu and the per-turn popup under an assistant message.
-      function createActiveActivityRow(op) {
-        var row = document.createElement('div');
-        row.className = 'activity-item is-active' + (op.ended ? ' is-ending' : '');
-        row.setAttribute('data-status', 'running');
-        row.setAttribute('role', 'button');
-        row.setAttribute('tabindex', '0');
-        // Lucide's loader-circle, same spinner the pill itself carries.
-        row.innerHTML =
-          '<svg class="activity-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
-          ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-          '<path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
-        var name = document.createElement('span');
-        name.className = 'activity-name';
-        name.textContent = op.label;
-        var meta = document.createElement('span');
-        meta.className = 'activity-meta';
-        var time = document.createElement('span');
-        time.className = 'activity-time';
-        time.textContent = opsFormatClock(op.startedAt);
-        meta.appendChild(time);
-        row.appendChild(name);
-        row.appendChild(meta);
-        row.setAttribute('aria-label', op.label + ' · ' + activityStatusLabel('running'));
-        row.setAttribute('title', translate('activity.detail.open'));
-        row.addEventListener('click', function () {
-          lastActivityFocus = row;
-          openActivityDetail({
-            id: op.activityId || op.id,
-            kind: op.kind,
-            label: op.label,
-            status: 'running',
-            startedAt: new Date(op.startedAt).toISOString(),
-            finishedAt: null,
-            inputTokens: null,
-            outputTokens: null,
-            details: {},
-          });
-        });
-        row.addEventListener('keydown', function (event) {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          row.click();
-        });
-        return row;
-      }
-
-      // One archived operation as a menu row. Also shared by both popups.
-      function createHistoryActivityRow(entry) {
-        var row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'activity-item is-history';
-        row.setAttribute('data-status', entry.status || 'success');
-        row.innerHTML = activityStatusIcon(entry.status || 'success');
-        var name = document.createElement('span');
-        name.className = 'activity-name';
-        name.textContent = entry.label;
-        var meta = document.createElement('span');
-        meta.className = 'activity-meta';
-        var time = document.createElement('span');
-        time.className = 'activity-time';
-        time.textContent = opsFormatClock(entry.startedAt);
-        meta.appendChild(time);
-        var duration = document.createElement('span');
-        duration.className = 'activity-duration';
-        duration.textContent = opsFormatDuration(entry.durationMs);
-        meta.appendChild(duration);
-        row.appendChild(name);
-        row.appendChild(meta);
-        row.setAttribute('aria-label', entry.label + ' · ' + activityStatusLabel(entry.status || 'success') + ' · ' + opsFormatStamp(entry.startedAt));
-        row.setAttribute('title', translate('activity.detail.open'));
-        row.setAttribute('aria-haspopup', 'dialog');
-        row.addEventListener('click', function () {
-          lastActivityFocus = row;
-          openActivityDetail(entry);
-        });
-        return row;
-      }
-
-      // The per-turn popup is built once and refilled on demand. It shares
-      // .activity-menu with the pill's menu (surface, width, scrolling,
-      // animation) and adds a single "Activity log" heading above the rows.
-      function ensureTurnActivityMenu() {
-        if (turnActivityMenu && turnActivityMenu.isConnected) return turnActivityMenu;
-        if (!chatMain) return null;
-        turnActivityMenu = document.createElement('div');
-        turnActivityMenu.className = 'activity-menu activity-turn-menu';
-        turnActivityMenu.id = 'activity-turn-menu';
-        turnActivityMenu.hidden = true;
-        turnActivityMenu.setAttribute('role', 'dialog');
-        turnActivityMenu.innerHTML =
-          '<p class="activity-turn-heading" id="activity-turn-heading"></p>' +
-          '<div class="activity-list" id="activity-turn-list"></div>' +
-          '<p class="activity-empty" id="activity-turn-empty"></p>';
-        chatMain.appendChild(turnActivityMenu);
-        return turnActivityMenu;
-      }
-
-      function turnActivityMatches(entry, messageId) {
-        return Boolean(messageId && entry && entry.messageId &&
-          String(entry.messageId) === String(messageId));
-      }
-
-      // Everything the popup lists belongs to one assistant message: the
-      // answer record, the title job and any retry record all carry its id.
-      // A still-running operation is matched by the row it belongs to (the
-      // answer has no message id until the server has saved it).
-      function paintTurnActivityMenu() {
-        if (!turnActivityMenuOpen || !turnActivityRow) return;
-        var menu = ensureTurnActivityMenu();
-        if (!menu) return;
-        var messageId = turnActivityRow.getAttribute('data-assistant-message-id');
-        var active = opsActive.filter(function (op) {
-          if (op.ended) return false;
-          if (op.row === turnActivityRow) return true;
-          return turnActivityMatches({ messageId: op.messageId }, messageId);
-        });
-        var history = messageId
-          ? opsHistoryFor(currentConversationId).filter(function (entry) {
-              return turnActivityMatches(entry, messageId);
-            })
-          : [];
-        var signature = (messageId || '') + '|' + active.map(function (op) {
-          return op.id + ':' + op.kind + ':' + op.startedAt + ':' + (op.activityId || '');
-        }).join('|') + '#' + history.map(function (entry) {
-          return entry.id + ':' + entry.status + ':' + entry.startedAt + ':' + entry.finishedAt +
-            ':' + entry.inputTokens + ':' + entry.outputTokens;
-        }).join('|');
-        if (signature === turnActivityPaint) {
-          positionTurnActivityMenu();
-          return;
-        }
-        turnActivityPaint = signature;
-
-        var heading = menu.querySelector('#activity-turn-heading');
-        var list = menu.querySelector('#activity-turn-list');
-        var empty = menu.querySelector('#activity-turn-empty');
-
-        if (heading) heading.textContent = translate('activity.turn.title');
-        setHidden(empty, active.length > 0 || history.length > 0);
-        if (empty) empty.textContent = translate('activity.turn.empty');
-
-        if (list) {
-          list.textContent = '';
-          active.forEach(function (op) {
-            list.appendChild(createActiveActivityRow(op));
-          });
-          history.forEach(function (entry) {
-            list.appendChild(createHistoryActivityRow(entry));
-          });
-        }
-        positionTurnActivityMenu();
-      }
-
-      // Anchor the turn popup under its button, flipping above it when the
-      // bottom of the chat area is near, and keeping it inside the chat box.
-      function positionTurnActivityMenu() {
-        if (!turnActivityMenuOpen || !turnActivityMenu || !turnActivityAnchor || !chatMain) return;
-        if (!turnActivityAnchor.isConnected) {
-          closeTurnActivityMenu(false);
-          return;
-        }
-        var mainRect = chatMain.getBoundingClientRect();
-        var anchorRect = turnActivityAnchor.getBoundingClientRect();
-        // A message scrolled out of the chat area has no button to point at,
-        // so its popup goes away instead of pinning itself to an edge.
-        if (anchorRect.bottom < mainRect.top || anchorRect.top > mainRect.bottom) {
-          closeTurnActivityMenu(false);
-          return;
-        }
-        turnActivityMenu.style.maxHeight = Math.max(160, Math.min(440, chatMain.clientHeight - 24)) + 'px';
-        var menuWidth = turnActivityMenu.offsetWidth || 280;
-        var menuHeight = turnActivityMenu.offsetHeight || 0;
-        var left = anchorRect.left - mainRect.left;
-        if (left + menuWidth > chatMain.clientWidth - 12) {
-          left = Math.max(12, chatMain.clientWidth - menuWidth - 12);
-        }
-        left = Math.max(12, left);
-        var top = anchorRect.bottom - mainRect.top + 8;
-        if (top + menuHeight > chatMain.clientHeight - 12) {
-          top = Math.max(12, anchorRect.top - mainRect.top - menuHeight - 8);
-        }
-        turnActivityMenu.style.left = left + 'px';
-        turnActivityMenu.style.top = top + 'px';
-        turnActivityMenu.style.right = 'auto';
-      }
-
-      function closeTurnActivityMenu(restoreFocus) {
-        if (!turnActivityMenuOpen) return;
-        var anchor = turnActivityAnchor;
-        var row = turnActivityRow;
-        var focusInside = turnActivityMenu && turnActivityMenu.contains(document.activeElement);
-        turnActivityMenuOpen = false;
-        turnActivityAnchor = null;
-        turnActivityRow = null;
-        turnActivityPaint = '';
-        if (anchor) anchor.setAttribute('aria-expanded', 'false');
-        // Keep the message controls visible while its popup is open, even
-        // when the pointer leaves the message to reach the menu.
-        if (row) row.classList.remove('is-activity-open');
-        if (turnActivityMenu) setHidden(turnActivityMenu, true);
-        if (restoreFocus !== false && focusInside && anchor && anchor.isConnected) {
-          anchor.focus({ preventScroll: true });
-        }
-      }
-
-      function openTurnActivityMenu(row, anchor) {
-        var menu = ensureTurnActivityMenu();
-        if (!menu) return;
-        if (turnActivityMenuOpen && turnActivityAnchor === anchor) {
-          closeTurnActivityMenu(false);
-          return;
-        }
-        closeTurnActivityMenu(false);
-        turnActivityRow = row;
-        turnActivityAnchor = anchor;
-        turnActivityMenuOpen = true;
-        turnActivityPaint = '';
-        if (row) row.classList.add('is-activity-open');
-        menu.setAttribute('aria-label', translate('activity.turn.title'));
-        paintTurnActivityMenu();
-        setHidden(menu, false);
-        if (anchor) anchor.setAttribute('aria-expanded', 'true');
-        menu.scrollTop = 0;
-        positionTurnActivityMenu();
-        var firstRow = menu.querySelector('.activity-item');
-        if (firstRow) firstRow.focus({ preventScroll: true });
-      }
-
-      // Scroll and resize move the button, so the popup follows it instead of
-      // drifting away from the message it belongs to.
-      chatWrap.addEventListener('scroll', positionTurnActivityMenu);
-      window.addEventListener('resize', positionTurnActivityMenu);
-
-      // The floating menu: running tasks at the top, completed work below,
-      // newest first. The whole panel scrolls when a turn has run many jobs,
-      // so the active section never gets pushed off the top.
-      function paintOpsMenu() {
-        // Keep an open per-turn popup live while the turn is still working.
-        paintTurnActivityMenu();
-        // The context chart is part of the same surface. It is repainted
-        // here because this runs whenever an activity row changes, even
-        // when the menu is closed and only the pill's meter is visible.
-        paintContextUsage();
-        if (!activityActiveList && !activityHistoryList) return;
-        var history = opsHistoryFor(currentConversationId);
-        var signature = currentConversationId + '|' + opsActive.map(function (op) {
-          return op.id + (op.ended ? '!' : '') + ':' + op.startedAt + ':' + (op.activityId || '');
-        }).join('|') + '#' + history.slice(0, opsHistoryLimit).map(function (entry) {
-          return entry.id + ':' + entry.status + ':' + entry.startedAt + ':' + entry.finishedAt +
-            ':' + entry.inputTokens + ':' + entry.outputTokens;
-        }).join('|');
-        if (signature === opsMenuPaint) return;
-        opsMenuPaint = signature;
-
-        if (activityActiveList) {
-          activityActiveList.textContent = '';
-          opsActive.forEach(function (op) {
-            activityActiveList.appendChild(createActiveActivityRow(op));
-          });
-        }
-        setHidden(activityEmpty, opsActive.length > 0);
-
-        if (activityHistoryList) {
-          activityHistoryList.textContent = '';
-          var previousStartedAt = null;
-          history.slice(0, opsHistoryLimit).forEach(function (entry) {
-            var startedAt = opsAsDate(entry.startedAt);
-            // Work sessions: when two neighbouring tasks start more than
-            // half an hour apart, a rule marks the break, so a long list
-            // reads as groups of related work rather than one run-on block.
-            if (previousStartedAt && startedAt &&
-                Math.abs(previousStartedAt.getTime() - startedAt.getTime()) > 30 * 60 * 1000) {
-              var separator = document.createElement('div');
-              separator.className = 'activity-separator';
-              separator.setAttribute('role', 'separator');
-              activityHistoryList.appendChild(separator);
-            }
-            previousStartedAt = startedAt;
-            activityHistoryList.appendChild(createHistoryActivityRow(entry));
-          });
-        }
-        setHidden(activityHistoryEmpty, history.length > 0);
-        if (opsMenuOpen) positionActivityMenu();
-      }
-
-      function renderOpsState() {
-        if (!activityToggle) return;
-        paintOpsLabel();
-        paintOpsMenu();
-      }
-
-      // One operation ran. The total is still kept per chat (the history's
-      // stat rows use it), even though the pill itself now shows context
-      // usage rather than the operation tally. The chat it belongs to can be
-      // named, because an operation that was started for one chat still
-      // counts for that chat even if the user has moved on to another one.
-      function opsCount(count, conversationId) {
-        var amount = Number(count) || 0;
-        if (amount <= 0) return 0;
-        var target = conversationId || currentConversationId;
-        if (target) {
-          opsTotals[target] = (opsTotals[target] || 0) + amount;
-        } else {
-          opsOrphanTotal += amount;
-        }
-        saveOpsState(target);
-        // Every new operation repaints the pill, so the loader and task
-        // label appear as a burst of jobs lands - not all at once when the
-        // last of them finishes.
-        renderOpsState();
-        return amount;
-      }
-
-      // An operation announces itself: it lands in the pill's menu with its
-      // own row, and it is counted towards the chat it belongs to (which
-      // can be named from behind, because an operation that was started
-      // for one chat still counts for that chat even if the user has
-      // moved on to another one since). The id it returns is what closes
-      // it again.
-      function opsBegin(kind, conversationId, meta) {
-        meta = meta || {};
-        var startedAt = meta.startedAt ? Date.parse(meta.startedAt) : NaN;
-        var op = {
-          id: 'ops-' + (opsNextId++),
-          activityId: meta.activityId || null,
-          kind: kind,
-          label: opsLabels[kind] || kind,
-          startedAt: isNaN(startedAt) ? Date.now() : startedAt,
-          conversationId: conversationId || currentConversationId || null,
-          // The assistant message this work belongs to, when it is known.
-          // The answer operation learns its row before the server has named
-          // the saved message; the title and retry jobs arrive with an id.
-          messageId: meta.messageId || null,
-          row: meta.row || null,
-        };
-        // The row joins the list before the count is bumped, so the repaint
-        // inside opsCount sees the work as running and shows the loader and
-        // task label rather than briefly painting the pill as idle.
-        opsActive.push(op);
-        // A resumed turn was already counted when it started. Show it as
-        // running, but do not count it a second time.
-        if (meta.count !== false) opsCount(1, conversationId);
-        renderOpsState();
-        return op.id;
-      }
-
-      // One operation finished. Its row stays in the menu for a beat while
-      // it fades out, and the loader and task label come down only once it
-      // is really gone - a new job starting inside that beat therefore never
-      // dips the pill to zero in between. Calling it on an operation that is
-      // already gone changes nothing.
-      //
-      // The server's activity record is passed in whenever one exists. It is
-      // archived first, with its tokens, status and timestamps; only a stream
-      // that died without a record falls back to a minimal local row.
-      function opsEnd(id, record) {
-        for (var i = 0; i < opsActive.length; i++) {
-          if (opsActive[i].id !== id || opsActive[i].ended) continue;
-          var op = opsActive[i];
-          op.ended = true;
-          if (!op.historyRecorded) {
-            op.historyRecorded = true;
-            var savedRecord = record ? opsRecordActivity(record) : null;
-            var history = opsHistoryFor(op.conversationId || currentConversationId);
-            var recordId = savedRecord ? savedRecord.id : (op.activityId || op.id);
-            var alreadyRecorded = history.some(function (entry) { return entry.id === recordId; });
-            if (!alreadyRecorded) {
-              var finishedAt = new Date();
-              history.unshift({
-                id: recordId,
-                conversationId: op.conversationId || currentConversationId || null,
-                messageId: op.messageId ||
-                  (op.row && op.row.getAttribute('data-assistant-message-id')) || null,
-                kind: op.kind,
-                label: op.label,
-                status: 'success',
-                inputTokens: null,
-                outputTokens: null,
-                startedAt: new Date(op.startedAt || Date.now()).toISOString(),
-                finishedAt: finishedAt.toISOString(),
-                durationMs: Math.max(0, finishedAt.getTime() - (op.startedAt || finishedAt.getTime())),
-                details: {},
-                source: 'local',
-              });
-              if (history.length > opsHistoryLimit) history.length = opsHistoryLimit;
-              saveOpsHistory();
-            }
-            paintOpsMenu();
-          }
-          setTimeout(function (gone) {
-            var index = opsActive.indexOf(gone);
-            if (index >= 0) {
-              opsActive.splice(index, 1);
-              renderOpsState();
-            }
-          }, 300, op);
-          renderOpsState();
-          return;
-        }
-      }
-
-      // Done by kind of work, for streams that report each job ending.
-      function opsEndByKind(kind) {
-        for (var i = 0; i < opsActive.length; i++) {
-          if (opsActive[i].kind === kind && !opsActive[i].ended) {
-            opsEnd(opsActive[i].id);
-            return true;
-          }
-        }
-        return false;
-      }
-
-      // Close a whole list of ids - a stream that died part-way must not
-      // leave its jobs spinning in the menu for ever.
-      function opsEndAll(ids) {
-        ids.forEach(function (id) { opsEnd(id); });
-      }
-
-      // The view changed under a running turn (another chat opened, a new
-      // one started): everything on the list is taken off at once and
-      // without the fade, because the work it stood for no longer belongs
-      // on this screen. The totals counted so far stay where they are.
-      function opsDropAll() {
-        // The live reading belongs to the turn on this screen; the meter is
-        // repainted without it as soon as the view moves on.
-        clearLiveContext();
-        if (!opsActive.length) {
-          // Even with no running jobs the pill has to learn that the chat
-          // went away (new chat / switched view), so repaint unconditionally.
-          renderOpsState();
-          return;
-        }
-        opsActive = [];
-        renderOpsState();
-      }
-
-      // A brand-new chat only gets its id once the server has answered, so
-      // the operations that ran before that moment are moved over to it.
-      function opsAdoptConversation(conversationId) {
-        if (!conversationId) return;
-        if (!opsTotals[conversationId]) opsTotals[conversationId] = 0;
-        var orphanHistory = opsHistory[opsOrphanHistoryKey] || [];
-        if (orphanHistory.length) {
-          opsHistory[conversationId] = (opsHistory[conversationId] || []).concat(orphanHistory);
-          if (opsHistory[conversationId].length > opsHistoryLimit) {
-            opsHistory[conversationId].length = opsHistoryLimit;
-          }
-          opsHistory[opsOrphanHistoryKey] = [];
-        }
-        if (!opsOrphanTotal) {
-          saveOpsHistory();
-          paintOpsMenu();
-          return;
-        }
-        opsTotals[conversationId] += opsOrphanTotal;
-        opsOrphanTotal = 0;
-        saveOpsHistory();
-        renderOpsState();
-        saveOpsState();
-      }
-
-      // The number that came back with the chat. The local count is never
-      // overwritten by a smaller one - the counter only ever goes up.
-      function opsSetTotal(conversationId, total) {
-        if (!conversationId) return;
-        var count = Number(total);
-        if (!isFinite(count) || count < 0) return;
-        opsTotals[conversationId] = Math.max(opsTotals[conversationId] || 0, Math.round(count));
-        renderOpsState();
-      }
-
-      // Store the count with the chat. Debounced, so a burst of operations
-      // costs one request, and one timer per chat, so switching chats never
-      // drops the number another chat was still saving.
-      function saveOpsState(conversationId) {
-        var target = conversationId || currentConversationId;
-        if (!target) return;
-        var total = opsTotals[target] || 0;
-        if (opsSaveTimers[target]) clearTimeout(opsSaveTimers[target]);
-        opsSaveTimers[target] = setTimeout(function () {
-          delete opsSaveTimers[target];
-          fetch('/api/chat/operations', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ conversationId: target, operations: total }),
-          }).catch(function () {
-            // The count is a progress note, not something the chat depends
-            // on - a failed save is not worth interrupting the user for.
-          });
-        }, 250);
-      }
-
-      // The pill starts out with nothing to do.
-      renderOpsState();
-
-      // The menu itself: open and close. The pill carries aria-expanded for
-      // assistive technology; its hover fill is pointer-driven only.
-      function setOpsMenuOpen(open) {
-        opsMenuOpen = open;
-        setHidden(activityMenu, !open);
-        if (activityToggle) {
-          activityToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        }
+      // Open/close the compact context popover.
+      function setContextMenuOpen(open) {
+        contextMenuOpen = open;
+        setHidden(contextMenu, !open);
+        if (contextToggle) contextToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         if (open) {
-          // The meter can have changed while the menu was closed (the title
-          // job, for example, usually finishes after the menu was dismissed).
           paintContextUsage();
-          activityMenu.scrollTop = 0;
-          positionActivityMenu();
+          if (contextMenu) contextMenu.scrollTop = 0;
+          if (typeof positionActivityMenu === 'function') positionActivityMenu();
         }
       }
 
-      // Clicking the pill opens (or closes) the menu. Because the pill is
-      // what toggles, a click that lands on it is left alone by the
-      // outside-click check below: the first click opens, a second on the
-      // pill closes. Anything else clicked on the page closes it, and so
-      // does Escape. The details popup is part of the activity surface:
-      // clicking in it (including its close button) must not also take the
-      // menu away behind it.
-      if (activityToggle) {
-        activityToggle.addEventListener('click', function () {
-          setOpsMenuOpen(!opsMenuOpen);
+      if (contextToggle) {
+        contextToggle.addEventListener('click', function (event) {
+          event.stopPropagation();
+          setContextMenuOpen(!contextMenuOpen);
         });
       }
       document.addEventListener('click', function (event) {
-        // The per-turn popup has its own anchor (the message's button) and
-        // shares the detail popup, so it answers to the same outside-click
-        // rules as the pill menu.
-        if (turnActivityMenuOpen) {
-          var insideTurnMenu = turnActivityMenu && turnActivityMenu.contains(event.target);
-          var insideTurnAnchor = turnActivityAnchor && turnActivityAnchor.contains(event.target);
-          var insideTurnDetail = activityDetail && activityDetail.contains(event.target);
-          if (!insideTurnMenu && !insideTurnAnchor && !insideTurnDetail) {
-            closeTurnActivityMenu(false);
-          }
-        }
-        if (!opsMenuOpen) return;
-        var insideMenu = activityMenu && activityMenu.contains(event.target);
-        var insidePill = activityToggle && activityToggle.contains(event.target);
-        var insideDetail = activityDetail && activityDetail.contains(event.target);
-        if (!insideMenu && !insidePill && !insideDetail) setOpsMenuOpen(false);
+        if (!contextMenuOpen) return;
+        var insideMenu = contextMenu && contextMenu.contains(event.target);
+        var insidePill = contextToggle && contextToggle.contains(event.target);
+        if (!insideMenu && !insidePill) setContextMenuOpen(false);
       });
       document.addEventListener('keydown', function (event) {
-        // Close the details card first: it hands focus back to the row that
-        // opened it, so closing the menu underneath can then restore focus
-        // to the button the row was reached from.
-        if (event.key === 'Escape' && activityDetail && !activityDetail.hasAttribute('hidden')) closeActivityDetail();
-        if (event.key === 'Escape' && turnActivityMenuOpen) closeTurnActivityMenu();
-        if (event.key === 'Escape' && opsMenuOpen) setOpsMenuOpen(false);
+        if (event.key === 'Escape' && contextMenuOpen) setContextMenuOpen(false);
       });
+
+      // Remove a stale operation/activity popup from older shells if present.
+      function closeTurnActivityMenu() {}
+      function refreshChatActionAvailability() {}
+      function refreshModelPickerLabel() {}
+
+      paintContextUsage();
 
       // ---------- Corner-snapping pills ----------
       function pillElement(name) {
-        return name === 'left' ? chatTopLeftPill : activityToggle;
+        return name === 'left' ? chatTopLeftPill : contextToggle;
       }
 
       function pillNameFor(element) {
@@ -2443,16 +1167,16 @@
         positionActivityMenu();
       }
 
-      // The activity menu belongs to the activity pill, so it follows it to
+      // The context popover belongs to the meter pill, so it follows it to
       // whichever corner it was dropped in and flips above the pill when
       // there is no room below.
       function positionActivityMenu() {
-        if (!opsMenuOpen || !activityMenu || !activityToggle || !chatMain) return;
+        if (!contextMenuOpen || !contextMenu || !contextToggle || !chatMain) return;
         var mainRect = chatMain.getBoundingClientRect();
-        var pillRect = activityToggle.getBoundingClientRect();
-        activityMenu.style.maxHeight = Math.max(160, Math.min(440, chatMain.clientHeight - 24)) + 'px';
-        var menuWidth = activityMenu.offsetWidth || 240;
-        var menuHeight = activityMenu.offsetHeight || 0;
+        var pillRect = contextToggle.getBoundingClientRect();
+        contextMenu.style.maxHeight = Math.max(160, Math.min(440, chatMain.clientHeight - 24)) + 'px';
+        var menuWidth = contextMenu.offsetWidth || 300;
+        var menuHeight = contextMenu.offsetHeight || 0;
         var left = pillRect.left - mainRect.left;
         if (left + menuWidth > chatMain.clientWidth - 12) {
           left = Math.max(12, chatMain.clientWidth - menuWidth - 12);
@@ -2461,9 +1185,9 @@
         if (top + menuHeight > chatMain.clientHeight - 12) {
           top = Math.max(12, pillRect.top - mainRect.top - menuHeight - 8);
         }
-        activityMenu.style.left = left + 'px';
-        activityMenu.style.top = top + 'px';
-        activityMenu.style.right = 'auto';
+        contextMenu.style.left = left + 'px';
+        contextMenu.style.top = top + 'px';
+        contextMenu.style.right = 'auto';
       }
 
       // A damped spring, so the snap overshoots a little and settles back
@@ -2565,8 +1289,8 @@
         pillSuppressClickUntil = Date.now() + 350;
       }
 
-      if (chatMain && chatTopLeftPill && activityToggle) {
-        [chatTopLeftPill, activityToggle].forEach(function (pill) {
+      if (chatMain && chatTopLeftPill && contextToggle) {
+        [chatTopLeftPill, contextToggle].forEach(function (pill) {
           pill.addEventListener('pointerdown', function (event) {
             if (event.button !== 0 || !desktopPillLayout()) return;
             if (chatMain.classList.contains('is-settings-open')) return;
@@ -2576,7 +1300,7 @@
             // because the drag only suppresses the click after it moves.
             if (event.target.closest('.chat-top-title.is-scrollable')) return;
             if (pillDrag) return;
-            if (opsMenuOpen) setOpsMenuOpen(false);
+            if (contextMenuOpen) setContextMenuOpen(false);
             hidePillDropPreview();
             pillDrag = {
               pill: pill,
@@ -3056,6 +1780,9 @@
         lastMonday.setDate(lastMonday.getDate() - 7);
         if (dayStart.getTime() >= lastMonday.getTime()) {
           return { key: 'last-week', label: translate('historyGroups.lastWeek') };
+        }
+        if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth()) {
+          return { key: 'earlier-this-month', label: translate('historyGroups.thisMonth') };
         }
         var lastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
         if (date.getFullYear() === lastMonth.getFullYear() && date.getMonth() === lastMonth.getMonth()) {
@@ -4392,6 +3119,69 @@
         buildToolDetails(step.querySelector('.tool-details'), call);
       }
 
+      var BRAIN_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04Z"/>' +
+        '<path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04Z"/></svg>';
+      var TOOL_GROUP_SPINNER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+      var TOOL_GROUP_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+      function createThoughtStep(initialText, isActive) {
+        var step = document.createElement('details');
+        step.className = 'thought-step' + (isActive ? ' is-active' : '');
+        step.open = Boolean(isActive);
+        var summary = document.createElement('summary');
+        summary.className = 'thought-summary';
+        var brain = document.createElement('span');
+        brain.className = 'thought-brain';
+        brain.innerHTML = BRAIN_ICON_SVG;
+        var label = document.createElement('span');
+        label.className = 'thought-label';
+        label.textContent = translate('chat.thought');
+        var chevron = document.createElement('span');
+        chevron.className = 'tool-summary-chevron';
+        chevron.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        summary.appendChild(brain);
+        summary.appendChild(label);
+        summary.appendChild(chevron);
+        var body = document.createElement('div');
+        body.className = 'thought-body';
+        body.textContent = initialText || '';
+        step.appendChild(summary);
+        step.appendChild(body);
+        return step;
+      }
+
+      function createToolGroup() {
+        var group = document.createElement('details');
+        group.className = 'tool-group';
+        group.open = false;
+        var summary = document.createElement('summary');
+        summary.className = 'tool-group-summary';
+        summary.innerHTML =
+          '<span class="tool-group-icon" aria-hidden="true">' + TOOL_GROUP_SPINNER_SVG + '</span>' +
+          '<span class="tool-group-label"></span>' +
+          '<span class="tool-group-chevron"><svg viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+        var body = document.createElement('div');
+        body.className = 'tool-group-body';
+        group.appendChild(summary);
+        group.appendChild(body);
+        updateToolGroupSummary(group, 0, true);
+        return group;
+      }
+
+      function updateToolGroupSummary(group, seconds, running) {
+        if (!group) return;
+        var label = group.querySelector('.tool-group-label');
+        var actions = group.querySelectorAll('.tool-group-body .tool-step').length;
+        if (label) {
+          label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' +
+            actions + ' ' + translate(actions === 1 ? 'chat.action' : 'chat.actions');
+        }
+        var icon = group.querySelector('.tool-group-icon');
+        if (icon) icon.innerHTML = running ? TOOL_GROUP_SPINNER_SVG : TOOL_GROUP_CHECK_SVG;
+        group.classList.toggle('is-running', Boolean(running));
+      }
+
       function deleteConversation(conversationId) {
         customConfirm({
           title: 'Delete chat',
@@ -4555,7 +3345,7 @@
 
       function renderStoredMessage(msg, sourceMessage, deferredUsers) {
         if (msg.role === 'user') {
-          var userRow = addBubble(msg.content, 'user', parseServerDate(msg.createdAt));
+          var userRow = addBubble(msg.content, 'user', parseServerDate(msg.createdAt), msg.images);
           if (userRow && msg.id) userRow.setAttribute('data-message-id', msg.id);
           return;
         }
@@ -4565,38 +3355,29 @@
         var date = parseServerDate(msg.createdAt);
         var deferred = deferredUsers || {};
         var segment = null;
-        var actionsSinceSimplification = 0;
 
         function ensureSegment() {
           if (segment) return segment;
           segment = createBotShell(msg.id, sourceMessage, msg.id);
-          segment.trace = null;
+          segment.groupSeconds = 0;
+          segment.toolGroup = null;
           messages.appendChild(segment.row);
           return segment;
         }
 
-        function ensureTraceGroupFor(seg) {
-          if (seg.trace) return seg.trace;
-          seg.trace = document.createElement('div');
-          seg.trace.className = 'tool-trace';
-          seg.timeline.appendChild(seg.trace);
-          return seg.trace;
+        function ensureToolGroupFor(seg) {
+          if (seg.toolGroup) return seg.toolGroup;
+          seg.toolGroup = createToolGroup();
+          seg.timeline.appendChild(seg.toolGroup);
+          updateToolGroupSummary(seg.toolGroup, seg.groupSeconds || 0, false);
+          return seg.toolGroup;
         }
 
         function appendTextBlock(seg, text) {
           var bubble = document.createElement('div');
           bubble.className = 'chat-bubble bot';
           bubble.innerHTML = renderMarkdown(text);
-          seg.trace = null;
           seg.timeline.appendChild(bubble);
-        }
-
-        function appendGenerationLabel(seg, seconds, actions) {
-          var label = document.createElement('div');
-          label.className = 'thinking-indicator generation-time-label';
-          var count = Number(actions) || 0;
-          label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' + count + ' ' + translate(count === 1 ? 'chat.action' : 'chat.actions');
-          ensureTraceGroupFor(seg).appendChild(label);
         }
 
         function dropEmptySegment() {
@@ -4610,15 +3391,11 @@
         if (!traceEntries && ((msg.toolCalls && msg.toolCalls.length) || (msg.generationTimes && msg.generationTimes.length))) {
           // Older messages kept tools and generation times in separate arrays.
           traceEntries = [];
+          (msg.generationTimes || []).forEach(function (seconds) {
+            traceEntries.push({ type: 'simplified', seconds: seconds, actions: 0 });
+          });
           (msg.toolCalls || []).forEach(function (toolCall) {
             traceEntries.push({ type: 'tool', call: toolCall });
-          });
-          (msg.generationTimes || []).forEach(function (seconds, index) {
-            traceEntries.push({
-              type: 'simplified',
-              seconds: seconds,
-              actions: index === 1 ? (msg.toolCalls || []).length : 0,
-            });
           });
         }
 
@@ -4630,13 +3407,17 @@
             dropEmptySegment();
             var steerMessage = deferred[String(entry.messageId)];
             if (steerMessage) {
-              var steerRow = addBubble(steerMessage.content, 'user', parseServerDate(steerMessage.createdAt));
+              var steerRow = addBubble(steerMessage.content, 'user', parseServerDate(steerMessage.createdAt), steerMessage.images);
               if (steerRow && steerMessage.id) steerRow.setAttribute('data-message-id', steerMessage.id);
               if (steerRow) steerRow.setAttribute('data-inline-steer', 'true');
               delete deferred[String(steerMessage.id)];
             }
             segment = null;
-            actionsSinceSimplification = 0;
+            return;
+          }
+          if (entry.type === 'reasoning' && entry.content) {
+            var thought = createThoughtStep(entry.content, false);
+            ensureSegment().timeline.appendChild(thought);
             return;
           }
           if (entry.type === 'text' && entry.content) {
@@ -4644,17 +3425,16 @@
             return;
           }
           if (entry.type === 'tool' && entry.call) {
-            ensureTraceGroupFor(ensureSegment()).appendChild(createToolStep(entry.call, false));
-            actionsSinceSimplification++;
+            var seg = ensureSegment();
+            var group = ensureToolGroupFor(seg);
+            group.querySelector('.tool-group-body').appendChild(createToolStep(entry.call, false));
+            updateToolGroupSummary(group, seg.groupSeconds || 0, false);
             return;
           }
           if (entry.type === 'simplified') {
-            appendGenerationLabel(
-              ensureSegment(),
-              entry.seconds,
-              entry.actions === undefined ? actionsSinceSimplification : entry.actions,
-            );
-            actionsSinceSimplification = 0;
+            var simplSeg = ensureSegment();
+            simplSeg.groupSeconds = (simplSeg.groupSeconds || 0) + (Number(entry.seconds) || 0);
+            if (simplSeg.toolGroup) updateToolGroupSummary(simplSeg.toolGroup, simplSeg.groupSeconds, false);
           }
         });
 
@@ -4662,8 +3442,17 @@
           appendTextBlock(ensureSegment(), msg.content);
         }
         if (segment) {
+          finalizeStoredThoughts(segment);
           segment.content.appendChild(makeMeta(msg.content || '', formatTime(date), true, segment.row));
         }
+      }
+
+      function finalizeStoredThoughts(segment) {
+        if (!segment) return;
+        segment.timeline.querySelectorAll('.thought-step.is-active').forEach(function (thought) {
+          thought.classList.remove('is-active');
+          thought.open = false;
+        });
       }
 
       var conversationCache = {};
@@ -4845,17 +3634,16 @@
         refreshChatActionAvailability();
         if (chatTopTitle) chatTopTitle.textContent = data.title;
         document.title = data.title ? data.title + ' — Initium' : 'Chat — Initium';
-        // The chat comes with the number of operations that were run for
-        // it and the context window the server trims against, and whatever
-        // was running for the previous chat is dropped.
+        // The chat comes with the context window the server trims against and
+        // the last stored context snapshot. Anything live from the previous
+        // view is dropped.
         var windowTokens = Number(data.contextWindow);
         if (isFinite(windowTokens) && windowTokens > 0) contextWindowTokens = windowTokens;
-        opsDropAll();
-        opsSetTotal(data.id, data.operations);
-        // The stored decisions (tokens, title, highlight, suggestions,
-        // failures and retries) come back with the conversation.
-        opsSetActivity(data.id, data.activity);
+        liveContext = null;
+        contextBusyCount = 0;
+        applyConversationContext(data);
         resetChatView();
+        paintContextUsage();
         // A steer message belongs inside the assistant turn that consumed
         // it, not after it. Collect those ids from the traces first, defer
         // their user rows, and let renderStoredMessage place each one at its
@@ -4956,12 +3744,14 @@
         viewGeneration++;
         abortPendingResumeStream();
         currentConversationId = conversationId;
-        refreshChatActionAvailability();
         var requestGeneration = viewGeneration;
         isResponding = false;
         followOutput = false;
         // Whatever was running belongs to the chat that is being left.
-        opsDropAll();
+        liveContext = null;
+        contextState = null;
+        contextBusyCount = 0;
+        paintContextUsage();
         if (followTimer) {
           clearInterval(followTimer);
           followTimer = null;
@@ -5085,8 +3875,12 @@
         positionScrollBtn();
       }
 
-      function enqueueMessage(text, row) {
-        queue.push({ text: text, row: row && row.isConnected ? row : null });
+      function enqueueMessage(text, row, images) {
+        queue.push({
+          text: text,
+          row: row && row.isConnected ? row : null,
+          images: Array.isArray(images) && images.length ? images : null,
+        });
         renderQueue();
       }
 
@@ -5186,7 +3980,10 @@
         if (queue.length) {
           var next = queue.shift();
           renderQueue();
-          handleUserMessage(next.text, { row: next.row });
+          handleUserMessage(next.text, {
+            row: next.row,
+            images: next.images && next.images.length ? next.images : undefined,
+          });
         } else {
           if (followOutput) scrollPageBottom(false);
           updateScrollBtn();
@@ -5218,22 +4015,19 @@
       function autosizeInput() {
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 140) + 'px';
-        form.classList.toggle('has-draft', Boolean(input.value.trim()));
+        form.classList.toggle('has-draft', Boolean(input.value.trim()) || (Array.isArray(pendingImages) && pendingImages.length > 0));
         // Every path that writes the textarea - typing, dictation, queue edit,
-        // a new chat - passes through here, so the slash command strip is kept
-        // in step from this one place. The function is declared further down;
-        // declarations hoist, and it no-ops until the strip exists.
-        if (typeof syncSlashCommand === 'function') syncSlashCommand();
+        // a new chat - passes through here, so the suggestions palette stays
+        // in step from this one place.
+        if (typeof syncComposerSuggestions === 'function') syncComposerSuggestions();
       }
 
       input.addEventListener('input', autosizeInput);
 
       input.addEventListener('keydown', function (e) {
-        // A leading "/" turns the composer into a command line: the strip
-        // above then takes Enter and the arrow keys, so they pick an action
-        // instead of sending the text. slashCommandKeydown() is defined
-        // further down; function declarations hoist, so it is reachable here.
-        if (slashCommandKeydown(e)) return;
+        // The suggestion palette owns arrow keys, Tab and Enter while it is
+        // open above the composer.
+        if (suggestionKeydown(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
           form.requestSubmit();
@@ -5241,18 +4035,6 @@
       });
 
       var emptyInner = empty ? empty.innerHTML : '';
-
-      document.addEventListener('click', function (event) {
-        var target = event.target;
-        var promptButton = target && target.closest ? target.closest('[data-welcome-prompt]') : null;
-        if (!promptButton) return;
-        var value = promptButton.getAttribute('data-welcome-prompt');
-        if (!value) return;
-        input.value = value;
-        autosizeInput();
-        input.focus();
-        input.setSelectionRange(value.length, value.length);
-      });
 
       function setChatLoading(isLoading) {
         if (chatLoading) chatLoading.hidden = !isLoading;
@@ -5278,7 +4060,6 @@
         empty = d;
         chatWrap.classList.remove('has-messages');
         hasEnteredactivity = false;
-        closeTurnActivityMenu(false);
         hideFollowup();
         if (typeof questionDock !== 'undefined' && questionDock) {
           questionDock.classList.remove('is-active');
@@ -5287,6 +4068,8 @@
         queue = [];
         renderQueue();
         input.value = '';
+        if (typeof closeComposerSuggestions === 'function') closeComposerSuggestions({ focusInput: false });
+        if (typeof clearPendingImages === 'function') clearPendingImages();
         autosizeInput();
         input.focus();
         followOutput = false;
@@ -5309,12 +4092,10 @@
         setComposerToolLock(false);
         setChatLoading(false);
         currentConversationId = null;
-        refreshChatActionAvailability();
-        // No chat is loaded, so there is nothing to count: the pill goes
-        // empty - it only shows itself once a chat exists - and any
-        // operation that was still running for the previous chat is
-        // dropped.
-        opsDropAll();
+        clearLiveContext();
+        contextState = null;
+        contextBusyCount = 0;
+        paintContextUsage();
         // No chat is loaded, so there is no title to show: the pill keeps
         // only the sidebar toggle until a conversation is opened.
         if (chatTopTitle) chatTopTitle.textContent = '';
@@ -5418,651 +4199,1062 @@
         });
       }
 
-      // ---------- Chat actions / model picker ----------
-      var modelPicker = document.getElementById('model-picker');
-      var modelPickerTrigger = document.getElementById('model-picker-trigger');
-      var chatActionsPanel = document.getElementById('chat-actions-panel');
-      var chatActionNew = document.getElementById('chat-action-new');
-      var chatActionModel = document.getElementById('chat-action-model');
-      var chatActionModelLabel = document.getElementById('chat-action-model-label');
-      var chatActionHistory = document.getElementById('chat-action-history');
-      var chatActionRename = document.getElementById('chat-action-rename');
-      var chatActionRenameDetail = document.getElementById('chat-action-rename-detail');
-      var chatActionDelete = document.getElementById('chat-action-delete');
-      var chatActionDeleteDetail = document.getElementById('chat-action-delete-detail');
-      var chatActionSettings = document.getElementById('chat-action-settings');
-      var chatActionsTrack = document.getElementById('chat-actions-track');
-      var modelPickerPanel = document.getElementById('model-picker-panel');
-
-      var chatActionCards = Array.prototype.slice.call(
-        chatActionsTrack.querySelectorAll('.chat-action-card'));
-      // Each card carries its full title and detail visibly; the shared
-      // tooltip would repeat them and cover the card the keyboard is on.
-      chatActionCards.forEach(function (card) { card.setAttribute('data-no-tooltip', ''); });
-      var actionProgress = 0;
-      var actionIndex = 0;
-      var actionAnimating = false;
-      var actionDrag = null;
-      var actionWheelAccum = 0;
-      var actionSuppressClickUntil = 0;
-      var actionLiveStatus = document.createElement('span');
-      actionLiveStatus.className = 'chat-actions-status';
-      actionLiveStatus.setAttribute('role', 'status');
-      actionLiveStatus.setAttribute('aria-live', 'polite');
-      chatActionsPanel.appendChild(actionLiveStatus);
-      var actionAnnouncedIndex = -1;
-
-      function actionViewport() {
-        return chatActionsTrack.parentElement;
+      // ---------- Effort level picker ----------
+      var effortPicker = document.getElementById('effort-picker');
+      var effortTrigger = document.getElementById('effort-picker-trigger');
+      var effortPanel = document.getElementById('effort-picker-panel');
+      var effortLabel = document.getElementById('effort-picker-label');
+      var EFFORT_STORAGE_KEY = 'initium-effort-level';
+      var effortLevel = 'agent';
+      try {
+        var savedEffort = localStorage.getItem(EFFORT_STORAGE_KEY);
+        if (savedEffort === 'chat' || savedEffort === 'mini' || savedEffort === 'agent') effortLevel = savedEffort;
+      } catch (error) {
+        // Storage is optional; agent remains the default.
       }
 
-      function actionStep() {
-        var viewport = actionViewport();
-        var width = viewport ? viewport.clientWidth : 560;
-        return Math.min(126, Math.max(92, width * 0.22));
+      function effortLabelKey(id) {
+        return id === 'chat' ? 'effort.chat' : (id === 'mini' ? 'effort.mini' : 'effort.agent');
       }
 
-      function wrapActionProgress(value) {
-        var count = chatActionCards.length;
-        if (!count) return 0;
-        return ((value % count) + count) % count;
-      }
-
-      // Coverflow, but restrained: a few degrees of rotation, a small drop
-      // in scale, and transparency for the cards behind. The index is
-      // circular, so wheel/drag never hit an edge - the strip loops.
-      function renderChatActionCarousel(animate) {
-        if (!chatActionCards.length) return;
-        var count = chatActionCards.length;
-        var step = actionStep();
-        var currentIndex = Math.round(wrapActionProgress(actionProgress)) % count;
-        chatActionCards.forEach(function (card, index) {
-          var difference = ((index - actionProgress + count / 2) % count + count) % count - count / 2;
-          var distance = Math.abs(difference);
-          var x = difference * step;
-          var y = distance * 6;
-          var rotation = difference * 4.2;
-          var scale = 1 - Math.min(0.2, distance * 0.07);
-          var opacity = Math.max(0.38, 1 - distance * 0.28);
-          var isCurrent = distance < 0.5;
-          card.style.transition = animate ? '' : 'none';
-          card.style.zIndex = String(100 - Math.round(distance * 10));
-          card.style.opacity = String(opacity);
-          card.style.pointerEvents = distance > 2.35 ? 'none' : '';
-          card.style.transform = 'translate3d(calc(-50% + ' + x + 'px), ' + y +
-            'px, 0) rotate(' + rotation + 'deg) scale(' + scale + ')';
-          card.classList.toggle('is-current', isCurrent);
-          // Roving tabindex: the strip is one tab stop. Arrows move the
-          // carousel and move focus with it, so every card is reachable
-          // without tabbing through the off-screen stack.
-          card.tabIndex = isCurrent ? 0 : -1;
-          card.setAttribute('aria-posinset', String(index + 1));
-          card.setAttribute('aria-setsize', String(count));
-          if (isCurrent) card.setAttribute('aria-current', 'true');
-          else card.removeAttribute('aria-current');
-        });
-        if (actionLiveStatus && actionAnnouncedIndex !== currentIndex) {
-          actionAnnouncedIndex = currentIndex;
-          var currentCard = chatActionCards[currentIndex];
-          var currentTitle = currentCard && currentCard.querySelector('.chat-action-card-title');
-          actionLiveStatus.textContent = translate('actions.cardPosition', {
-            current: currentIndex + 1,
-            total: count
-          }) + (currentTitle ? ' — ' + currentTitle.textContent : '');
+      function refreshEffortPicker() {
+        if (effortLabel) effortLabel.textContent = translate(effortLabelKey(effortLevel));
+        if (effortTrigger) {
+          effortTrigger.setAttribute('data-effort', effortLevel);
+          effortTrigger.setAttribute('aria-label', translate('composer.effortCurrent', { level: translate(effortLabelKey(effortLevel)) }));
+          effortTrigger.setAttribute('title', translate('composer.effortCurrent', { level: translate(effortLabelKey(effortLevel)) }));
         }
-      }
-
-      function settleActionCarousel(target) {
-        actionAnimating = true;
-        actionProgress = target;
-        renderChatActionCarousel(true);
-        window.setTimeout(function () {
-          actionProgress = Math.round(wrapActionProgress(actionProgress));
-          actionIndex = actionProgress;
-          renderChatActionCarousel(false);
-          actionAnimating = false;
-        }, 480);
-      }
-
-      function moveChatActionCarousel(direction, shouldFocus) {
-        if (actionAnimating) return;
-        var base = Math.round(actionProgress);
-        settleActionCarousel(base + direction);
-        if (shouldFocus) {
-          var card = chatActionCards[Math.round(wrapActionProgress(actionProgress)) % chatActionCards.length];
-          if (card) card.focus({ preventScroll: true });
-        }
-      }
-
-      renderChatActionCarousel(false);
-      window.addEventListener('resize', function () {
-        if (!chatActionsPanel.hidden) renderChatActionCarousel(false);
-      });
-
-      // options.focusCard === false     - open without taking the caret (a
-      //                                   slash command is typed in the box).
-      // options.focusTrigger === false  - close without parking focus on the
-      //                                   "+" button.
-      function setActionPanelOpen(isOpen, options) {
-        if (!modelPicker || !chatActionsPanel) return;
-        options = options || {};
-        if (isOpen) setModelPickerOpen(false);
-        if (!isOpen && slashCommandActive) {
-          // Closed from outside the slash logic: the command is over, but the
-          // typed text is left alone.
-          slashCommandActive = false;
-          slashCommandOpenedPanel = false;
-          slashCommandQuery = '';
-          slashCommandCard = null;
-        }
-        var wasOpen = !chatActionsPanel.hidden;
-        chatActionsPanel.hidden = !isOpen;
-        if (chatInputArea) chatInputArea.classList.toggle('is-actions-open', isOpen);
-        modelPicker.classList.toggle('is-open', isOpen);
-        modelPickerTrigger.setAttribute('aria-expanded', String(isOpen));
-        if (isOpen) {
-          requestAnimationFrame(function () {
-            actionProgress = wrapActionProgress(actionProgress);
-            renderChatActionCarousel(false);
-            if (options.focusCard === false) return;
-            var card = chatActionCards[Math.round(actionProgress) % chatActionCards.length];
-            if (card) card.focus({ preventScroll: true });
+        if (effortPanel) {
+          effortPanel.querySelectorAll('[data-effort]').forEach(function (option) {
+            var selected = option.getAttribute('data-effort') === effortLevel;
+            option.classList.toggle('is-selected', selected);
+            option.setAttribute('aria-selected', String(selected));
           });
-        } else if (wasOpen && chatActionsPanel.contains(document.activeElement)) {
-          if (options.focusTrigger === false) {
-            if (input) input.focus({ preventScroll: true });
-          } else {
-            modelPickerTrigger.focus();
-          }
         }
       }
 
-      function setModelPickerOpen(isOpen) {
-        if (!modelPicker) return;
-        if (isOpen) {
-          setActionPanelOpen(false);
-          setComputerPickerOpen(false);
-        }
-        modelPicker.classList.toggle('is-open', isOpen);
-        modelPickerPanel.hidden = !isOpen;
-        if (chatActionModel) chatActionModel.setAttribute('aria-expanded', String(isOpen));
+      function setEffortPickerOpen(open) {
+        if (!effortPicker || !effortPanel || !effortTrigger) return;
+        effortPicker.classList.toggle('is-open', open);
+        effortPanel.hidden = !open;
+        effortTrigger.setAttribute('aria-expanded', String(open));
       }
 
-      function refreshChatActionAvailability() {
-        var hasConversation = Boolean(currentConversationId);
-        if (chatActionRename) {
-          chatActionRename.disabled = !hasConversation;
-          chatActionRename.title = hasConversation ? 'Rename current chat' : 'Open a chat to rename it';
-        }
-        if (chatActionRenameDetail) {
-          chatActionRenameDetail.textContent = hasConversation
-            ? translate('actions.renameCurrentDesc')
-            : translate('actions.openToRename');
-        }
-        if (chatActionDelete) {
-          chatActionDelete.disabled = !hasConversation;
-          chatActionDelete.title = hasConversation ? 'Delete current chat' : 'Open a chat to delete it';
-        }
-        if (chatActionDeleteDetail) {
-          chatActionDeleteDetail.textContent = hasConversation
-            ? translate('actions.deleteCurrentDesc')
-            : translate('actions.openToDelete');
-        }
-      }
-
-      function refreshModelPickerLabel() {
-        if (!modelPickerTrigger) return;
-        modelPickerTrigger.title = 'Chat actions';
-        modelPickerTrigger.setAttribute('aria-label', 'Open chat actions');
-        var label = 'Initium Cloud';
-        if (modelSettingsState && modelSettingsState.jobs && modelSettingsState.jobs.chat && modelSettingsState.jobs.chat.modelId) {
-          label = modelSettingsState.jobs.chat.modelId;
-        }
-        if (chatActionModelLabel) chatActionModelLabel.textContent = label;
-      }
-
-      if (modelPickerTrigger && modelPicker) {
-        modelPickerTrigger.addEventListener('click', function (event) {
+      if (effortTrigger && effortPanel) {
+        effortTrigger.addEventListener('click', function (event) {
           event.stopPropagation();
-          setActionPanelOpen(chatActionsPanel.hidden);
-          if (!chatActionsPanel.hidden) renderChatActionCarousel();
+          setEffortPickerOpen(effortPanel.hidden);
         });
-        var actionViewportEl = chatActionsTrack.parentElement;
-
-        // Keyboard parity with the carousel. The cards are real buttons in a
-        // menu, so Enter/Space already activate them; arrows, Home and End
-        // move the strip and focus together, and Escape returns to the "+"
-        // trigger that opened it.
-        chatActionsPanel.addEventListener('keydown', function (event) {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            setActionPanelOpen(false);
-            return;
-          }
-          var direction = 0;
-          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') direction = 1;
-          else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') direction = -1;
-          if (direction) {
-            event.preventDefault();
-            moveChatActionCarousel(direction, true);
-            return;
-          }
-          if (event.key === 'Home' || event.key === 'End') {
-            event.preventDefault();
-            settleActionCarousel(event.key === 'Home' ? 0 : chatActionCards.length - 1);
-            var card = chatActionCards[event.key === 'Home' ? 0 : chatActionCards.length - 1];
-            if (card) card.focus({ preventScroll: true });
-          }
+        effortPanel.querySelectorAll('[data-effort]').forEach(function (option) {
+          option.addEventListener('click', function () {
+            var value = option.getAttribute('data-effort');
+            if (value !== 'chat' && value !== 'mini' && value !== 'agent') return;
+            effortLevel = value;
+            try { localStorage.setItem(EFFORT_STORAGE_KEY, effortLevel); } catch (error) { /* best effort */ }
+            refreshEffortPicker();
+            setEffortPickerOpen(false);
+            if (input) input.focus({ preventScroll: true });
+          });
         });
-
-        // The cards are positioned by renderChatActionCarousel(), so a drag
-        // changes the float index rather than scrollLeft. No pointer capture:
-        // capturing on the viewport swallows the card's click event, which is
-        // why the actions stopped responding.
-        actionViewportEl.addEventListener('pointerdown', function (event) {
-          if (event.button !== 0) return;
-          actionDrag = {
-            pointerId: event.pointerId,
-            startX: event.clientX,
-            startProgress: actionProgress,
-            lastX: event.clientX,
-            lastTime: performance.now(),
-            velocity: 0,
-            moved: false,
-          };
-          actionViewportEl.classList.add('is-dragging');
-        });
-
-        document.addEventListener('pointermove', function (event) {
-          if (!actionDrag || event.pointerId !== actionDrag.pointerId) return;
-          var dx = event.clientX - actionDrag.startX;
-          if (!actionDrag.moved && Math.abs(dx) > 6) actionDrag.moved = true;
-          if (!actionDrag.moved) return;
-          var now = performance.now();
-          var elapsed = Math.max(1, now - actionDrag.lastTime);
-          actionDrag.velocity = (event.clientX - actionDrag.lastX) / elapsed * 1000;
-          actionDrag.lastX = event.clientX;
-          actionDrag.lastTime = now;
-          actionProgress = actionDrag.startProgress - dx / actionStep();
-          renderChatActionCarousel(false);
-        });
-
-        function endActionDrag(event) {
-          if (!actionDrag || (event && event.pointerId !== actionDrag.pointerId)) return;
-          var drag = actionDrag;
-          actionDrag = null;
-          actionViewportEl.classList.remove('is-dragging');
-          if (!drag.moved) {
-            renderChatActionCarousel(true);
-            return;
-          }
-          actionSuppressClickUntil = Date.now() + 320;
-          var endX = event && typeof event.clientX === 'number' ? event.clientX : drag.lastX;
-          var shift = Math.max(-3, Math.min(3,
-            Math.round(-(endX - drag.startX) / actionStep() - drag.velocity / 900)));
-          settleActionCarousel(Math.round(drag.startProgress) + shift);
-        }
-
-        document.addEventListener('pointerup', endActionDrag);
-        document.addEventListener('pointercancel', endActionDrag);
-
-        // The wheel loops through the cards. Both axes count, so a plain
-        // mouse wheel and a trackpad both work.
-        actionViewportEl.addEventListener('wheel', function (event) {
-          var delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-          if (!delta) return;
-          event.preventDefault();
-          actionWheelAccum += delta;
-          if (Math.abs(actionWheelAccum) < 38) return;
-          var direction = actionWheelAccum > 0 ? 1 : -1;
-          actionWheelAccum = 0;
-          moveChatActionCarousel(direction);
-        }, { passive: false });
-
         document.addEventListener('click', function (event) {
-          if (Date.now() >= actionSuppressClickUntil) return;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          actionSuppressClickUntil = 0;
-        }, true);
-        if (chatActionNew) {
-          chatActionNew.addEventListener('click', function () {
-            setActionPanelOpen(false);
-            startNewChat();
-          });
-        }
-        if (chatActionModel) {
-          chatActionModel.addEventListener('click', function () {
-            setModelPickerOpen(true);
-          });
-        }
-        if (chatActionHistory) {
-          chatActionHistory.addEventListener('click', function () {
-            setActionPanelOpen(false);
-            openHistoryNavigator();
-          });
-        }
-        if (chatActionRename) {
-          chatActionRename.addEventListener('click', function () {
-            if (!currentConversationId) return;
-            setActionPanelOpen(false);
-            renameConversation(currentConversationId);
-          });
-        }
-        if (chatActionDelete) {
-          chatActionDelete.addEventListener('click', function () {
-            if (!currentConversationId) return;
-            setActionPanelOpen(false);
-            deleteConversation(currentConversationId);
-          });
-        }
-        if (chatActionSettings) {
-          chatActionSettings.addEventListener('click', function () {
-            setActionPanelOpen(false);
-            openSettings();
-          });
-        }
-        document.addEventListener('click', function (event) {
-          if (modelPicker.contains(event.target) || chatActionsPanel.contains(event.target)) return;
-          setModelPickerOpen(false);
-          // While a command is being typed the strip belongs to the composer,
-          // so a click that only moves the caret leaves it up.
-          if (slashCommandActive && chatInputArea && chatInputArea.contains(event.target)) return;
-          // Anywhere else dismisses it. The typed text stays: the draft is
-          // ordinary text again once the strip is gone.
-          if (slashCommandActive) {
-            slashCommandDismiss();
-            return;
-          }
-          setActionPanelOpen(false);
+          if (!effortPicker.contains(event.target)) setEffortPickerOpen(false);
         });
         document.addEventListener('keydown', function (event) {
-          if (event.key === 'Escape') {
-            setModelPickerOpen(false);
-            setActionPanelOpen(false);
+          if (event.key === 'Escape' && !effortPanel.hidden) {
+            setEffortPickerOpen(false);
+            effortTrigger.focus({ preventScroll: true });
           }
         });
-        var cloudOptionBtn = modelPicker.querySelector('.model-picker-option[data-mode="cloud"]');
-        if (cloudOptionBtn) {
-          cloudOptionBtn.addEventListener('click', function () {
-            setModelPickerOpen(false);
+      }
+      refreshEffortPicker();
+
+      // Compatibility shims for settings/dialogs that used the old card strip.
+      var modelPicker = document.getElementById('model-picker');
+      var modelPickerTrigger = document.getElementById('model-picker-trigger');
+      function setActionPanelOpen() {}
+      function setModelPickerOpen() {}
+
+      // ---------- Image attachments ----------
+      var chatAttachBtn = document.getElementById('chat-attach-btn');
+      var chatImageInput = document.getElementById('chat-image-input');
+      var chatAttachmentStrip = document.getElementById('chat-attachment-strip');
+      var pendingImages = [];
+      var MAX_PENDING_IMAGES = 4;
+      var MAX_IMAGE_FILE_BYTES = 8 * 1024 * 1024;
+      var ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+      // Image lightbox: upload previews and chat images both open here.
+      var imageViewerOverlay = document.getElementById('image-viewer-overlay');
+      var imageViewerImg = document.getElementById('image-viewer-img');
+      var imageViewerCloseBtn = document.getElementById('image-viewer-close');
+      var imageViewerOpen = false;
+
+      function hideImageViewer() {
+        imageViewerOpen = false;
+        if (imageViewerOverlay) {
+          imageViewerOverlay.classList.remove('is-visible');
+          imageViewerOverlay.hidden = true;
+        }
+        if (imageViewerImg) imageViewerImg.removeAttribute('src');
+      }
+
+      function openImageViewer(src, alt) {
+        if (!imageViewerOverlay || !imageViewerImg || !src) return;
+        imageViewerImg.src = src;
+        imageViewerImg.alt = alt || translate('chat.imagePreview');
+        imageViewerOverlay.hidden = false;
+        imageViewerOverlay.classList.add('is-visible');
+        if (!imageViewerOpen) {
+          imageViewerOpen = true;
+          openOverlayLayer({ id: 'image-viewer', z: 1300, close: hideImageViewer });
+        }
+        if (imageViewerCloseBtn) imageViewerCloseBtn.focus();
+      }
+
+      function closeImageViewer() {
+        if (imageViewerOpen) closeOverlayLayer('image-viewer');
+        else hideImageViewer();
+      }
+
+      if (imageViewerCloseBtn) {
+        imageViewerCloseBtn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          closeImageViewer();
+        });
+      }
+      if (imageViewerOverlay) {
+        imageViewerOverlay.addEventListener('click', function (event) {
+          if (event.target === imageViewerOverlay) closeImageViewer();
+        });
+      }
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && imageViewerOpen) closeImageViewer();
+      });
+      document.addEventListener('click', function (event) {
+        var img = event.target && event.target.closest ? event.target.closest('.msg-images img') : null;
+        if (!img) return;
+        openImageViewer(img.src, img.alt);
+      });
+
+      function refreshAttachmentStrip() {
+        if (!chatAttachmentStrip) return;
+        chatAttachmentStrip.textContent = '';
+        pendingImages.forEach(function (image, index) {
+          var item = document.createElement('div');
+          item.className = 'chat-attachment';
+          var preview = document.createElement('img');
+          preview.src = image.dataUrl;
+          preview.alt = image.name || ('Image ' + (index + 1));
+          preview.title = translate('chat.viewImage');
+          preview.addEventListener('click', function () {
+            openImageViewer(image.dataUrl, preview.alt);
           });
+          var remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'chat-attachment-remove';
+          remove.setAttribute('aria-label', translate('composer.removeImage'));
+          remove.setAttribute('title', translate('composer.removeImage'));
+          remove.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+          remove.addEventListener('click', function () {
+            pendingImages.splice(index, 1);
+            refreshAttachmentStrip();
+            if (input) input.focus({ preventScroll: true });
+          });
+          item.appendChild(preview);
+          item.appendChild(remove);
+          chatAttachmentStrip.appendChild(item);
+        });
+        chatAttachmentStrip.hidden = pendingImages.length === 0;
+        if (typeof autosizeInput === 'function') autosizeInput();
+      }
+
+      function restoreDraftHeight() {
+        if (!input) return;
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+        if (form) {
+          form.classList.toggle('has-draft', Boolean(input.value.trim()) || pendingImages.length > 0);
         }
       }
 
-      /* ---------- Slash commands ("/" in the composer) ----------
-         Typing "/" as the first character of a message opens the chat
-         actions strip above the composer. What follows the slash is matched
-         against the cards - their titles, their details and the words in
-         their ids, so a translated title still answers to the English
-         command - and the best match is carried to the middle of the strip
-         while the user types ("/mod" walks it to Select model, "/re" to
-         Rename chat).
-
-         Enter runs the card in the middle and clears the command text, so
-         the slash never ends up in the sent message. Escape backs out and
-         empties the composer. This is a second way into the same strip the
-         "+" button opens, not a second menu: the cards, their disabled
-         states and their click handlers are shared. */
-      var slashCommandActive = false;       // the draft starts with "/"
-      var slashCommandOpenedPanel = false;  // this slash put the strip up
-      var slashCommandQuery = '';           // the word after the slash
-      var slashCommandCard = null;          // what Enter would run
-
-      // Only a draft that *starts* with "/" is a command: a slash inside a
-      // sentence ("/usr/local", "and/or") is ordinary text. A space ends the
-      // token, so "/new now please" is the "new" command followed by prose.
-      function slashCommandToken(value) {
-        var text = String(value == null ? '' : value);
-        if (text.charAt(0) !== '/') return null;
-        // Shift+Enter turns the draft into a multi-line message: from there on
-        // the slash is just text.
-        if (text.indexOf('\n') !== -1) return null;
-        var rest = text.slice(1);
-        var end = rest.search(/\s/);
-        return end === -1 ? rest : rest.slice(0, end);
+      function readImageFileAsDataUrl(file) {
+        return new Promise(function (resolve, reject) {
+          var reader = new FileReader();
+          reader.onload = function () { resolve(String(reader.result || '')); };
+          reader.onerror = function () { reject(new Error('Could not read image.')); };
+          reader.readAsDataURL(file);
+        });
       }
 
-      // What one card answers to, and how much each part counts. The id words
-      // are the stable English command ("/new", "/model", "/settings") even
-      // when the visible title is translated; the title is what the user
-      // reads; the detail line is descriptive prose, so a hit there scores
-      // lower than a real name ("/c" is not Rename because its detail happens
-      // to start with "Change").
-      function slashCommandKeywords(card) {
-        if (!card) return [];
-        var words = [];
-        if (card.id && card.id.indexOf('chat-action-') === 0) {
-          words.push({ text: card.id.slice('chat-action-'.length).replace(/-/g, ' '), weight: 1 });
-        }
-        var title = card.querySelector('.chat-action-card-title');
-        if (title) words.push({ text: title.textContent, weight: 1 });
-        var detail = card.querySelector('.chat-action-card-detail');
-        if (detail) words.push({ text: detail.textContent, weight: 0.6 });
-        return words.map(function (word) {
-          return {
-            text: String(word.text).toLowerCase().replace(/\s+/g, ' ').trim(),
-            weight: word.weight,
+      // Large photos are downscaled before they are sent so a few attachments
+      // stay comfortably inside the request and storage budgets.
+      function compressImageDataUrl(dataUrl) {
+        return new Promise(function (resolve) {
+          var image = new Image();
+          image.onload = function () {
+            try {
+              var maxSide = 1600;
+              var scale = Math.min(1, maxSide / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
+              var width = Math.max(1, Math.round((image.naturalWidth || 1) * scale));
+              var height = Math.max(1, Math.round((image.naturalHeight || 1) * scale));
+              var canvas = document.createElement('canvas');
+              canvas.width = width;
+              canvas.height = height;
+              var ctx = canvas.getContext('2d');
+              if (!ctx) return resolve(dataUrl);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, width, height);
+              ctx.drawImage(image, 0, 0, width, height);
+              resolve(canvas.toDataURL('image/jpeg', 0.86));
+            } catch (error) {
+              resolve(dataUrl);
+            }
           };
-        }).filter(function (word) { return Boolean(word.text); });
+          image.onerror = function () { resolve(dataUrl); };
+          image.src = dataUrl;
+        });
       }
 
-      // How well one keyword matches the typed token. Higher wins, 0 is no
-      // match. A whole-word or prefix hit beats a substring, and the letters
-      // appearing in order is the last resort, so a guessed abbreviation
-      // ("/st" for settings) still lands on something sensible.
-      function slashCommandScore(keyword, query) {
-        if (!keyword || !query) return 0;
-        var compact = keyword.replace(/[^a-z0-9]/g, '');
-        if (!compact) return 0;
-        if (keyword === query) return 100;
-        if (compact === query) return 96;
-        if (keyword.indexOf(query) === 0 || compact.indexOf(query) === 0) {
-          return 90 - Math.min(20, compact.length - query.length);
+      function prepareImageFile(file) {
+        if (!file || ALLOWED_IMAGE_TYPES.indexOf(file.type) === -1) {
+          return Promise.reject(new Error(translate('composer.imageTypeError')));
         }
-        var at = keyword.indexOf(query);
-        if (at > 0) return 60 - Math.min(20, at);
-        at = compact.indexOf(query);
-        if (at > 0) return 55 - Math.min(20, at);
+        if (file.size > MAX_IMAGE_FILE_BYTES) {
+          return Promise.reject(new Error(translate('composer.imageTooLarge')));
+        }
+        return readImageFileAsDataUrl(file).then(function (dataUrl) {
+          if (!dataUrl) throw new Error(translate('composer.imageReadError'));
+          if (file.type !== 'image/gif' && (file.size > 1.4 * 1024 * 1024 || dataUrl.length > 2.5 * 1024 * 1024)) {
+            return compressImageDataUrl(dataUrl);
+          }
+          return dataUrl;
+        }).then(function (finalUrl) {
+          if (finalUrl.length > 5.8 * 1024 * 1024) throw new Error(translate('composer.imageTooLarge'));
+          return {
+            dataUrl: finalUrl,
+            name: (file.name || 'image').slice(0, 120),
+            type: finalUrl.indexOf('data:image/jpeg') === 0 ? 'image/jpeg' : (file.type || 'image/png'),
+          };
+        });
+      }
+
+      function addImageFiles(files) {
+        var list = Array.prototype.slice.call(files || []).filter(function (file) {
+          return file && ALLOWED_IMAGE_TYPES.indexOf(file.type) !== -1;
+        });
+        if (!list.length) return;
+        var room = MAX_PENDING_IMAGES - pendingImages.length;
+        if (room <= 0) {
+          showNotice(translate('composer.attachTitle'), translate('composer.imageLimit'));
+          return;
+        }
+        var accepted = list.slice(0, room);
+        if (list.length > room) {
+          showNotice(translate('composer.attachTitle'), translate('composer.imageLimit'));
+        }
+        var failures = [];
+        Promise.all(accepted.map(function (file) {
+          return prepareImageFile(file).then(function (image) {
+            pendingImages.push(image);
+            refreshAttachmentStrip();
+          }).catch(function (error) {
+            failures.push(error && error.message ? error.message : translate('composer.imageReadError'));
+          });
+        })).then(function () {
+          if (failures.length) showNotice(translate('composer.attachTitle'), failures[0]);
+          var stillRoom = MAX_PENDING_IMAGES - pendingImages.length;
+          if (list.length > accepted.length && stillRoom === 0) {
+            // Limit notice was already shown above.
+          }
+          refreshAttachmentStrip();
+        });
+      }
+
+      function takePendingImages() {
+        var images = pendingImages.slice();
+        pendingImages = [];
+        refreshAttachmentStrip();
+        return images;
+      }
+
+      function clearPendingImages() {
+        if (!pendingImages.length) return;
+        pendingImages = [];
+        refreshAttachmentStrip();
+      }
+
+      if (chatAttachBtn && chatImageInput) {
+        chatAttachBtn.addEventListener('click', function () {
+          chatImageInput.click();
+        });
+        chatImageInput.addEventListener('change', function () {
+          addImageFiles(chatImageInput.files);
+          chatImageInput.value = '';
+        });
+      }
+      if (form) {
+        form.addEventListener('paste', function (event) {
+          var items = event.clipboardData && event.clipboardData.items;
+          if (!items) return;
+          var files = [];
+          for (var i = 0; i < items.length; i++) {
+            if (items[i].kind === 'file' && items[i].type && items[i].type.indexOf('image/') === 0) {
+              var file = items[i].getAsFile();
+              if (file) files.push(file);
+            }
+          }
+          if (!files.length) return;
+          event.preventDefault();
+          addImageFiles(files);
+        });
+        form.addEventListener('dragover', function (event) {
+          if (!event.dataTransfer || Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') === -1) return;
+          event.preventDefault();
+          form.classList.add('is-dragging-images');
+        });
+        form.addEventListener('dragleave', function (event) {
+          if (event.relatedTarget && form.contains(event.relatedTarget)) return;
+          form.classList.remove('is-dragging-images');
+        });
+        form.addEventListener('drop', function (event) {
+          form.classList.remove('is-dragging-images');
+          var files = event.dataTransfer && event.dataTransfer.files;
+          if (!files || !files.length) return;
+          var images = Array.prototype.slice.call(files).filter(function (file) {
+            return file && file.type && file.type.indexOf('image/') === 0;
+          });
+          if (!images.length) return;
+          event.preventDefault();
+          addImageFiles(images);
+        });
+      }
+
+      // ---------- Smart suggestions / slash command palette ----------
+      // A non-AI command palette shown above the composer when the draft starts
+      // with "/" (or when the "+" button is clicked). It mixes actions with
+      // prompt templates. Templates declare parameters and open small,
+      // Discord-style input bars before sending the composed message.
+      var composerSuggestions = document.getElementById('composer-suggestions');
+      var suggestionsList = document.getElementById('composer-suggestions-list');
+      var suggestionsEmpty = document.getElementById('composer-suggestions-empty');
+      var suggestionFormEl = document.getElementById('suggestion-form');
+      var suggestionFormCommand = document.getElementById('suggestion-form-command');
+      var suggestionFormDesc = document.getElementById('suggestion-form-desc');
+      var suggestionFieldsEl = document.getElementById('suggestion-fields');
+      var suggestionFormBack = document.getElementById('suggestion-form-back');
+      var suggestionFormSubmit = document.getElementById('suggestion-form-submit');
+      var suggestionFormHint = document.getElementById('suggestion-form-hint');
+
+      var SUGGESTION_ICONS = {
+        action: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 3 5 13h6l-1 8 8-11h-6l1-7Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+        writing: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        code: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        plan: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        learn: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 8.5 12 4l9 4.5-9 4.5-9-4.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 11v4.5c1.5 1.3 3.2 2 5 2s3.5-.7 5-2V11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+        idea: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18h6M10 21h4M8.5 14.5A6 6 0 1 1 15.5 14.5c-.9.7-1.5 1.5-1.5 2.5h-4c0-1-.6-1.8-1.5-2.5Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      };
+
+      function suggestionParam(key, label, placeholder, required) {
+        return { key: key, label: label, placeholder: placeholder || '', required: required !== false };
+      }
+
+      var ALL_SUGGESTIONS = [
+        {
+          name: 'new', title: 'New chat', description: 'Start a fresh conversation', category: 'Actions', icon: 'action',
+          aliases: ['new chat', 'reset', 'clear', 'start over', 'fresh'],
+          run: function () { startNewChat(); },
+        },
+        {
+          name: 'history', title: 'Search chats', description: 'Jump to an earlier conversation', category: 'Actions', icon: 'action',
+          aliases: ['history', 'search chats', 'chats', 'navigate', 'find chat'],
+          run: function () { openHistoryNavigator(); },
+        },
+        {
+          name: 'rename', title: 'Rename chat', description: 'Give the current conversation a new title', category: 'Actions', icon: 'action', requiresChat: true,
+          aliases: ['title', 'name chat'],
+          params: [suggestionParam('title', 'Chat title', 'e.g. Project kickoff notes')],
+          runWithParams: function (values) {
+            if (!currentConversationId) return;
+            fetch('/api/chat/conversations/' + currentConversationId + '/title', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ title: values.title }),
+            }).then(function (response) {
+              return response.json().catch(function () { return {}; }).then(function (body) {
+                if (!response.ok) throw new Error(body.error || translate('suggestions.renameError'));
+                return body;
+              });
+            }).then(function (body) {
+              applyConversationTitle(currentConversationId, body.title || values.title);
+            }).catch(function (error) {
+              showNotice(translate('suggestions.renameError'), error.message || translate('suggestions.renameError'));
+            });
+          },
+        },
+        {
+          name: 'delete', title: 'Delete chat', description: 'Delete the current conversation', category: 'Actions', icon: 'action', requiresChat: true,
+          aliases: ['remove chat', 'trash'],
+          run: function () { if (currentConversationId) deleteConversation(currentConversationId); },
+        },
+        {
+          name: 'model', title: 'Select model', description: 'Choose the provider and model in Settings', category: 'Actions', icon: 'action',
+          aliases: ['models', 'provider', 'ai model'],
+          run: function () { openSettings(); if (typeof activateSettingsCategory === 'function') activateSettingsCategory('models'); },
+        },
+        {
+          name: 'settings', title: 'Open settings', description: 'Account and app preferences', category: 'Actions', icon: 'action',
+          aliases: ['preferences', 'options', 'config'],
+          run: function () { openSettings(); },
+        },
+        {
+          name: 'appearance', title: 'Appearance settings', description: 'Theme, layout and interface options', category: 'Actions', icon: 'action',
+          aliases: ['theme', 'dark', 'light', 'layout', 'ui'],
+          run: function () { openSettings(); if (typeof activateSettingsCategory === 'function') activateSettingsCategory('appearance'); },
+        },
+        {
+          name: 'explain', title: 'Explain a topic', description: 'Break a concept down clearly', category: 'Learn', icon: 'learn', keywords: ['teach', 'understand', 'learn'],
+          params: [suggestionParam('topic', 'Topic', 'e.g. how transformers work'), suggestionParam('level', 'Level (optional)', 'e.g. beginner', false)],
+          build: function (v) { return 'Explain ' + v.topic + (v.level ? ' at a ' + v.level + ' level' : '') + '. Use clear sections and a simple example.'; },
+        },
+        {
+          name: 'summarize', title: 'Summarize text', description: 'Condense a passage into key points', category: 'Writing', icon: 'writing', keywords: ['summary', 'tl;dr', 'condense'],
+          params: [suggestionParam('text', 'Text to summarize', 'Paste the passage here')],
+          build: function (v) { return 'Summarize the following text in a few clear bullet points:\n\n' + v.text; },
+        },
+        {
+          name: 'translate', title: 'Translate text', description: 'Translate into another language', category: 'Writing', icon: 'writing', keywords: ['language', 'spanish', 'french'],
+          params: [suggestionParam('language', 'Target language', 'e.g. Spanish'), suggestionParam('text', 'Text to translate', 'Paste the text here')],
+          build: function (v) { return 'Translate the following text into ' + v.language + ':\n\n' + v.text; },
+        },
+        {
+          name: 'rewrite', title: 'Rewrite text', description: 'Rewrite with a different tone or style', category: 'Writing', icon: 'writing', keywords: ['rephrase', 'tone', 'style'],
+          params: [suggestionParam('style', 'Tone or style (optional)', 'e.g. formal, casual, concise', false), suggestionParam('text', 'Text to rewrite', 'Paste the text here')],
+          build: function (v) { return 'Rewrite the following text' + (v.style ? ' in a ' + v.style + ' tone' : '') + ':\n\n' + v.text; },
+        },
+        {
+          name: 'shorten', title: 'Shorten text', description: 'Trim a passage while keeping its meaning', category: 'Writing', icon: 'writing', keywords: ['trim', 'concise', 'short'],
+          params: [suggestionParam('text', 'Text to shorten', 'Paste the text here')],
+          build: function (v) { return 'Make the following text shorter while keeping its meaning:\n\n' + v.text; },
+        },
+        {
+          name: 'expand', title: 'Expand text', description: 'Add detail and clarity to a passage', category: 'Writing', icon: 'writing', keywords: ['elaborate', 'longer', 'detail'],
+          params: [suggestionParam('text', 'Text to expand', 'Paste the text here')],
+          build: function (v) { return 'Expand the following text with more detail and clarity:\n\n' + v.text; },
+        },
+        {
+          name: 'proofread', title: 'Proofread text', description: 'Fix grammar, spelling and flow', category: 'Writing', icon: 'writing', keywords: ['grammar', 'spelling', 'correct', 'edit'],
+          params: [suggestionParam('text', 'Text to proofread', 'Paste the text here')],
+          build: function (v) { return 'Proofread and correct the following text. Keep the meaning and tone, and list the main changes:\n\n' + v.text; },
+        },
+        {
+          name: 'email', title: 'Write an email', description: 'Draft a clear, polite email', category: 'Writing', icon: 'writing', keywords: ['mail', 'message', 'draft'],
+          params: [suggestionParam('goal', 'What should the email say?', 'e.g. ask for a deadline extension'), suggestionParam('recipient', 'Recipient (optional)', 'e.g. my manager', false)],
+          build: function (v) { return 'Write a professional email' + (v.recipient ? ' to ' + v.recipient : '') + ' about: ' + v.goal + '. Include a subject line.'; },
+        },
+        {
+          name: 'code', title: 'Write code', description: 'Generate code for a task', category: 'Code', icon: 'code', keywords: ['program', 'function', 'script', 'build'],
+          params: [suggestionParam('task', 'What should the code do?', 'e.g. debounce a function'), suggestionParam('language', 'Language (optional)', 'e.g. JavaScript', false)],
+          build: function (v) { return 'Write ' + (v.language || 'clean, well-structured') + ' code to ' + v.task + '. Include a short explanation and an example.'; },
+        },
+        {
+          name: 'debug', title: 'Debug an issue', description: 'Diagnose an error or bug', category: 'Code', icon: 'code', keywords: ['bug', 'error', 'fix', 'traceback'],
+          params: [suggestionParam('problem', 'What is going wrong?', 'Describe the error or unexpected behavior'), suggestionParam('code', 'Code or error output (optional)', 'Paste the snippet or traceback', false)],
+          build: function (v) { return 'Help me debug this problem: ' + v.problem + (v.code ? '\n\nCode / error:\n' + v.code : '') + '\n\nExplain the cause and give a fix.'; },
+        },
+        {
+          name: 'regex', title: 'Build a regex', description: 'Create a regular expression with an explanation', category: 'Code', icon: 'code', keywords: ['regular expression', 'pattern', 'match'],
+          params: [suggestionParam('need', 'What should it match?', 'e.g. email addresses with .co.uk domains')],
+          build: function (v) { return 'Write a regular expression that matches: ' + v.need + '. Explain each part and give a short example.'; },
+        },
+        {
+          name: 'sql', title: 'Write SQL', description: 'Turn a question into an SQL query', category: 'Code', icon: 'code', keywords: ['query', 'database', 'select'],
+          params: [suggestionParam('need', 'What should the query do?', 'e.g. top 10 customers by revenue')],
+          build: function (v) { return 'Write an SQL query to ' + v.need + '. Explain it briefly and note any assumptions.'; },
+        },
+        {
+          name: 'plan', title: 'Plan a project', description: 'Turn a goal into a step-by-step plan', category: 'Plan', icon: 'plan', keywords: ['roadmap', 'steps', 'project', 'organize'],
+          params: [suggestionParam('goal', 'Goal or project', 'e.g. launch a portfolio site in a month')],
+          build: function (v) { return 'Create a practical step-by-step plan for: ' + v.goal + '. Include milestones and a checklist.'; },
+        },
+        {
+          name: 'brainstorm', title: 'Brainstorm ideas', description: 'Generate a spread of creative ideas', category: 'Ideas', icon: 'idea', keywords: ['ideas', 'creative', 'generate'],
+          params: [suggestionParam('topic', 'Topic', 'e.g. weekend side projects')],
+          build: function (v) { return 'Brainstorm 10 creative ideas for ' + v.topic + '. Give each a one-line pitch.'; },
+        },
+        {
+          name: 'compare', title: 'Compare two things', description: 'Weigh options side by side', category: 'Learn', icon: 'learn', keywords: ['versus', 'vs', 'difference', 'pros cons'],
+          params: [suggestionParam('a', 'First option', 'e.g. PostgreSQL'), suggestionParam('b', 'Second option', 'e.g. MongoDB')],
+          build: function (v) { return 'Compare ' + v.a + ' and ' + v.b + '. Cover strengths, weaknesses, and when to choose each, ending with a short recommendation.'; },
+        },
+        {
+          name: 'outline', title: 'Create an outline', description: 'Structure a document or presentation', category: 'Writing', icon: 'writing', keywords: ['structure', 'sections', 'document'],
+          params: [suggestionParam('topic', 'Topic', 'e.g. a talk on clean architecture')],
+          build: function (v) { return 'Create a detailed outline for ' + v.topic + ' with clear sections and key points.'; },
+        },
+        {
+          name: 'quiz', title: 'Generate quiz questions', description: 'Test knowledge with answers included', category: 'Learn', icon: 'learn', keywords: ['test', 'questions', 'exam', 'practice'],
+          params: [suggestionParam('topic', 'Topic', 'e.g. basic chemistry')],
+          build: function (v) { return 'Generate 10 quiz questions about ' + v.topic + ', with answers and brief explanations.'; },
+        },
+        {
+          name: 'study', title: 'Make a study plan', description: 'Schedule learning a subject over time', category: 'Learn', icon: 'learn', keywords: ['learn', 'schedule', 'revision'],
+          params: [suggestionParam('subject', 'Subject', 'e.g. Spanish basics'), suggestionParam('time', 'Time available (optional)', 'e.g. 2 weeks', false)],
+          build: function (v) { return 'Create a study plan for ' + v.subject + (v.time ? ' over ' + v.time : '') + '. Break it into daily or weekly sessions with practice tasks.'; },
+        },
+        {
+          name: 'travel', title: 'Plan a trip', description: 'Build an itinerary for a destination', category: 'Plan', icon: 'plan', keywords: ['itinerary', 'vacation', 'holiday', 'trip'],
+          params: [suggestionParam('destination', 'Destination', 'e.g. Lisbon'), suggestionParam('days', 'Duration (optional)', 'e.g. 4 days', false)],
+          build: function (v) { return 'Plan a ' + (v.days || 'memorable') + ' trip to ' + v.destination + '. Include a day-by-day itinerary and practical tips.'; },
+        },
+        {
+          name: 'recipe', title: 'Suggest a recipe', description: 'Cook something from ingredients on hand', category: 'Ideas', icon: 'idea', keywords: ['cook', 'food', 'meal', 'dinner'],
+          params: [suggestionParam('ingredients', 'Ingredients you have', 'e.g. chicken, rice, broccoli')],
+          build: function (v) { return 'Suggest a recipe using ' + v.ingredients + '. Give the ingredients, steps, and an estimated time.'; },
+        },
+        {
+          name: 'advice', title: 'Get practical advice', description: 'Think through a situation with concrete steps', category: 'Ideas', icon: 'idea', keywords: ['help', 'how to', 'situation', 'tips'],
+          params: [suggestionParam('situation', 'What are you deciding or dealing with?', 'Describe the situation')],
+          build: function (v) { return 'Give me practical advice about this situation: ' + v.situation + '. List concrete next steps and trade-offs.'; },
+        },
+      ];
+      // Slash commands are the small set of app actions; the writing and
+      // productivity templates are the welcome-prompt suggestions instead.
+      var SUGGESTION_COMMANDS = ALL_SUGGESTIONS.filter(function (command) {
+        return !command.build && command.name !== 'appearance';
+      });
+      var PROMPT_TEMPLATES = ALL_SUGGESTIONS.filter(function (command) {
+        return Boolean(command.build);
+      });
+      SUGGESTION_COMMANDS.forEach(function (command) {
+        command.keywords = (command.keywords || []).concat(command.aliases || []);
+      });
+
+      var suggestionState = {
+        open: false,
+        mode: 'list',
+        source: 'slash',
+        query: '',
+        inlineRest: '',
+        items: [],
+        activeIndex: 0,
+        command: null,
+        values: {},
+      };
+
+      function suggestionCompact(value) {
+        return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      }
+
+      function suggestionLevenshtein(a, b) {
+        if (a === b) return 0;
+        if (!a.length) return b.length;
+        if (!b.length) return a.length;
+        var previous = [];
+        for (var i = 0; i <= b.length; i++) previous[i] = i;
+        for (var x = 1; x <= a.length; x++) {
+          var current = [x];
+          for (var y = 1; y <= b.length; y++) {
+            var cost = a.charAt(x - 1) === b.charAt(y - 1) ? 0 : 1;
+            current[y] = Math.min(current[y - 1] + 1, previous[y] + 1, previous[y - 1] + cost);
+          }
+          previous = current;
+        }
+        return previous[b.length];
+      }
+
+      function suggestionFuzzyScore(keyword, query) {
+        var text = String(keyword || '').toLowerCase();
+        var compact = suggestionCompact(text);
+        var q = suggestionCompact(query);
+        if (!compact || !q) return 0;
+        if (text === query) return 180;
+        if (compact === q) return 165;
+        if (compact.indexOf(q) === 0) return 140 - Math.min(24, compact.length - q.length);
+        if (text.indexOf(query) === 0 || text.split(/\s+/).some(function (word) { return word.indexOf(query) === 0; })) {
+          return 125 - Math.min(18, text.length - query.length);
+        }
+        if (text.indexOf(query) > 0) return 95;
+        if (compact.indexOf(q) > 0) return 88;
+        // Acronym match: "t" matches "Translate text".
+        var words = text.split(/\s+/).filter(Boolean);
+        if (words.length > 1 && words.map(function (word) { return word.charAt(0); }).join('').indexOf(q) === 0) return 105;
+        // Subsequence match.
         var index = 0;
         var gaps = 0;
-        for (var i = 0; i < compact.length && index < query.length; i++) {
-          if (compact.charAt(i) === query.charAt(index)) index += 1;
+        for (var i = 0; i < compact.length && index < q.length; i++) {
+          if (compact.charAt(i) === q.charAt(index)) index += 1;
           else if (index > 0) gaps += 1;
         }
-        if (index === query.length) return Math.max(1, 30 - gaps);
+        if (index === q.length) return Math.max(30, 68 - gaps * 2);
+        // Typo tolerance against the command name and aliases.
+        if (q.length >= 3 && Math.abs(compact.length - q.length) <= 2) {
+          var distance = suggestionLevenshtein(compact, q);
+          if (distance <= Math.max(1, Math.floor(q.length / 3))) return 110 - distance * 14;
+        }
         return 0;
       }
 
-      // The card the typed token points at. Disabled cards never win - the
-      // strip greys them out, and Enter must not run one. With an empty token
-      // the card in the middle stays the choice, or the next one that can run
-      // if the middle is greyed out (Rename and Delete with no chat open).
-      function slashCommandMatch(query) {
-        var count = chatActionCards.length;
-        if (!count) return null;
-        var current = Math.round(wrapActionProgress(actionProgress)) % count;
-        if (!query) {
-          for (var step = 0; step < count; step += 1) {
-            var candidate = chatActionCards[(current + step) % count];
-            if (candidate && !candidate.disabled) return candidate;
-          }
-          return null;
-        }
-        var best = null;
-        var bestScore = 0;
-        chatActionCards.forEach(function (card, index) {
-          if (card.disabled) return;
-          var score = 0;
-          slashCommandKeywords(card).forEach(function (keyword) {
-            score = Math.max(score, slashCommandScore(keyword.text, query) * keyword.weight);
-          });
-          if (!score) return;
-          // An equal score keeps the card already in the middle, so the strip
-          // does not flicker between two equally good matches.
-          if (score > bestScore || (score === bestScore && best && index === current)) {
-            best = card;
-            bestScore = score;
+      function suggestionScore(command, query) {
+        var boost = 0;
+        if (command.requiresChat && currentConversationId) boost += 8;
+        if (command.name === 'new' && !currentConversationId) boost += 10;
+        if (!query) return 20 + boost - (command.category === 'Actions' ? 4 : 0);
+        var best = 0;
+        best = Math.max(best, suggestionFuzzyScore(command.name, query));
+        (command.keywords || []).forEach(function (keyword) {
+          best = Math.max(best, suggestionFuzzyScore(keyword, query) - 4);
+        });
+        var titleScore = suggestionFuzzyScore(command.title, query);
+        if (titleScore) best = Math.max(best, titleScore - 8);
+        var descWords = String(command.description || '').toLowerCase();
+        if (descWords.indexOf(query) !== -1) best = Math.max(best, 42);
+        return best > 0 ? best + boost : 0;
+      }
+
+      function matchingSuggestions(query) {
+        var q = String(query || '').trim().toLowerCase();
+        var results = [];
+        SUGGESTION_COMMANDS.forEach(function (command, order) {
+          if (command.requiresChat && !currentConversationId) return;
+          var score = suggestionScore(command, q);
+          if (score > 0) results.push({ command: command, score: score, order: order });
+        });
+        results.sort(function (a, b) {
+          return b.score - a.score || a.order - b.order;
+        });
+        return results.map(function (entry) { return entry.command; });
+      }
+
+      function parseSlashSuggestion(value) {
+        var text = String(value == null ? '' : value);
+        if (text.charAt(0) !== '/') return null;
+        if (text.indexOf('\n') !== -1) return null;
+        var rest = text.slice(1);
+        var match = /^([^\s]*)(?:\s+([\s\S]+))?$/.exec(rest);
+        if (!match) return null;
+        return { query: (match[1] || '').toLowerCase(), inlineRest: (match[2] || '').trim() };
+      }
+
+      function setSuggestionsHint(text) {
+        var hint = composerSuggestions && composerSuggestions.querySelector('.composer-suggestions-hint');
+        if (hint) hint.textContent = text;
+      }
+
+      function refreshSuggestionActive() {
+        if (!suggestionsList) return;
+        var buttons = suggestionsList.querySelectorAll('.suggestion-item');
+        buttons.forEach(function (button, index) {
+          var active = index === suggestionState.activeIndex;
+          button.classList.toggle('is-active', active);
+          button.setAttribute('aria-selected', String(active));
+          if (active && button.scrollIntoView) {
+            var listRect = suggestionsList.getBoundingClientRect();
+            var rect = button.getBoundingClientRect();
+            if (rect.top < listRect.top) suggestionsList.scrollTop -= (listRect.top - rect.top) + 6;
+            else if (rect.bottom > listRect.bottom) suggestionsList.scrollTop += (rect.bottom - listRect.bottom) + 6;
           }
         });
-        return best;
       }
 
-      // Carry a card to the middle of the strip by the shortest way round.
-      // This writes the target straight into actionProgress: the cards'
-      // transition animates it, and there is no 480ms settle lock to fight
-      // with, so typing a whole word slides the strip instead of stuttering.
-      function slashCommandFocus(card) {
-        var count = chatActionCards.length;
-        if (!card || !count) return;
-        var target = chatActionCards.indexOf(card);
-        if (target < 0) return;
-        var current = Math.round(wrapActionProgress(actionProgress)) % count;
-        if (target === current && actionProgress === current) return;
-        var delta = ((target - current + count / 2) % count + count) % count - count / 2;
-        actionProgress = current + delta;
-        actionIndex = Math.round(wrapActionProgress(actionProgress));
-        renderChatActionCarousel(true);
+      function buildSuggestionRow(command, index) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'suggestion-item';
+        button.setAttribute('role', 'option');
+        button.setAttribute('data-index', String(index));
+        if (index === suggestionState.activeIndex) button.classList.add('is-active');
+        var icon = document.createElement('span');
+        icon.className = 'suggestion-item-icon';
+        icon.innerHTML = SUGGESTION_ICONS[command.icon] || SUGGESTION_ICONS.action;
+        var copy = document.createElement('span');
+        copy.className = 'suggestion-item-copy';
+        var top = document.createElement('span');
+        top.className = 'suggestion-item-top';
+        var cmd = document.createElement('span');
+        cmd.className = 'suggestion-item-command';
+        cmd.textContent = '/' + command.name;
+        var title = document.createElement('span');
+        title.className = 'suggestion-item-title';
+        title.textContent = command.title;
+        top.appendChild(cmd);
+        top.appendChild(title);
+        var desc = document.createElement('span');
+        desc.className = 'suggestion-item-desc';
+        desc.textContent = command.description;
+        copy.appendChild(top);
+        copy.appendChild(desc);
+        var badge = document.createElement('span');
+        badge.className = 'suggestion-item-badge' + (command.params && command.params.length ? ' is-params' : '');
+        badge.textContent = command.params && command.params.length
+          ? command.params.length + ' ' + (command.params.length === 1 ? 'input' : 'inputs')
+          : command.category;
+        button.appendChild(icon);
+        button.appendChild(copy);
+        button.appendChild(badge);
+        button.addEventListener('mouseenter', function () {
+          suggestionState.activeIndex = index;
+          refreshSuggestionActive();
+        });
+        button.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          selectSuggestionCommand(index);
+        });
+        return button;
       }
 
-      // Arrows step the strip one enabled card at a time, skipping the ones
-      // that cannot run right now.
-      function slashCommandStep(direction) {
-        var count = chatActionCards.length;
-        if (!count) return;
-        var from = Math.round(wrapActionProgress(actionProgress)) % count;
-        for (var step = 1; step <= count; step += 1) {
-          var index = ((from + direction * step) % count + count) % count;
-          var card = chatActionCards[index];
-          if (!card || card.disabled) continue;
-          slashCommandCard = card;
-          slashCommandFocus(card);
-          return;
+      function renderSuggestionList(query, inlineRest) {
+        if (!composerSuggestions || !suggestionsList) return;
+        suggestionState.mode = 'list';
+        suggestionState.source = 'slash';
+        suggestionState.query = query;
+        suggestionState.inlineRest = inlineRest || '';
+        suggestionState.command = null;
+        suggestionState.values = {};
+        suggestionState.items = matchingSuggestions(query);
+        if (suggestionState.activeIndex >= suggestionState.items.length) suggestionState.activeIndex = 0;
+        suggestionsList.textContent = '';
+        suggestionsList.hidden = false;
+        if (suggestionFormEl) suggestionFormEl.hidden = true;
+        if (suggestionsEmpty) suggestionsEmpty.hidden = suggestionState.items.length > 0;
+        suggestionState.items.forEach(function (command, index) {
+          suggestionsList.appendChild(buildSuggestionRow(command, index));
+        });
+        setSuggestionsHint(translate('suggestions.hint'));
+        refreshSuggestionActive();
+      }
+
+      function openSuggestionForm(command, source) {
+        if (!command || !suggestionFormEl || !suggestionFieldsEl) return;
+        var fromWelcome = source === 'welcome';
+        suggestionState.open = true;
+        suggestionState.mode = 'form';
+        suggestionState.source = fromWelcome ? 'welcome' : 'slash';
+        suggestionState.command = command;
+        suggestionState.values = {};
+        if (!fromWelcome && suggestionState.inlineRest && command.params && command.params.length === 1) {
+          suggestionState.values[command.params[0].key] = suggestionState.inlineRest;
         }
-      }
-
-      // Enter: the command is consumed, not sent. The text is cleared before
-      // the card runs, so a card that opens a dialog (rename, delete) does
-      // not sit behind a half-typed message.
-      function slashCommandRun(card) {
-        if (!card) return;
-        input.value = '';
-        autosizeInput();
-        slashCommandActive = false;
-        slashCommandOpenedPanel = false;
-        slashCommandQuery = '';
-        slashCommandCard = null;
-        setActionPanelOpen(false, { focusTrigger: false });
-        card.click();
-      }
-
-      // Escape: the whole command goes away, text included.
-      function slashCommandCancel() {
-        slashCommandActive = false;
-        slashCommandOpenedPanel = false;
-        slashCommandQuery = '';
-        slashCommandCard = null;
+        if (composerSuggestions) composerSuggestions.hidden = false;
+        if (chatInputArea) chatInputArea.classList.add('is-suggestions-open');
         if (input) {
-          input.value = '';
-          autosizeInput();
-          input.focus({ preventScroll: true });
+          input.value = fromWelcome ? '' : '/' + command.name;
+          restoreDraftHeight();
         }
-        setActionPanelOpen(false, { focusTrigger: false });
-      }
-
-      // The command is over without the text being touched: a click
-      // elsewhere, or a token that names no action.
-      function slashCommandDismiss() {
-        slashCommandActive = false;
-        slashCommandOpenedPanel = false;
-        slashCommandQuery = '';
-        slashCommandCard = null;
-        setActionPanelOpen(false, { focusTrigger: false });
-      }
-
-      // Keeps the strip in step with the composer: open on "/", follow the
-      // token as it is typed, close again once the slash is gone.
-      function syncSlashCommand() {
-        if (!input || !chatActionsPanel) return;
-        var token = slashCommandToken(input.value);
-        if (token === null) {
-          slashCommandActive = false;
-          slashCommandQuery = '';
-          slashCommandCard = null;
-          if (slashCommandOpenedPanel) {
-            slashCommandOpenedPanel = false;
-            setActionPanelOpen(false, { focusTrigger: false });
+        if (suggestionsList) suggestionsList.hidden = true;
+        if (suggestionsEmpty) suggestionsEmpty.hidden = true;
+        suggestionFormEl.hidden = false;
+        if (suggestionFormCommand) suggestionFormCommand.textContent = fromWelcome ? command.title : '/' + command.name;
+        if (suggestionFormDesc) suggestionFormDesc.textContent = command.description;
+        suggestionFieldsEl.textContent = '';
+        command.params.forEach(function (param, index) {
+          var field = document.createElement('label');
+          field.className = 'suggestion-field';
+          field.setAttribute('data-param', param.key);
+          var label = document.createElement('span');
+          label.className = 'suggestion-field-label';
+          var labelText = document.createElement('span');
+          labelText.textContent = param.label;
+          label.appendChild(labelText);
+          if (!param.required) {
+            var optional = document.createElement('em');
+            optional.textContent = translate('suggestions.optional');
+            label.appendChild(optional);
           }
-          return;
+          var fieldInput = document.createElement('input');
+          fieldInput.type = 'text';
+          fieldInput.autocomplete = 'off';
+          fieldInput.spellcheck = false;
+          fieldInput.placeholder = param.placeholder || '';
+          fieldInput.value = suggestionState.values[param.key] || '';
+          fieldInput.setAttribute('aria-label', param.label);
+          fieldInput.dataset.param = param.key;
+          fieldInput.addEventListener('input', function () {
+            suggestionState.values[param.key] = fieldInput.value;
+            field.classList.remove('is-invalid');
+          });
+          fieldInput.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              submitSuggestionForm();
+              return;
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              suggestionBackToList();
+              return;
+            }
+            if (event.key === 'Tab' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              var inputs = Array.prototype.slice.call(suggestionFieldsEl.querySelectorAll('input'));
+              var currentIndex = inputs.indexOf(fieldInput);
+              var direction = (event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey)) ? -1 : 1;
+              var nextIndex = currentIndex + direction;
+              if (nextIndex < 0) nextIndex = inputs.length - 1;
+              if (nextIndex >= inputs.length) {
+                if (event.key === 'Tab' && !event.shiftKey && suggestionFormSubmit) {
+                  event.preventDefault();
+                  suggestionFormSubmit.focus();
+                  return;
+                }
+                nextIndex = 0;
+              }
+              event.preventDefault();
+              if (inputs[nextIndex]) {
+                inputs[nextIndex].focus();
+                inputs[nextIndex].select();
+              }
+            }
+          });
+          field.appendChild(label);
+          field.appendChild(fieldInput);
+          suggestionFieldsEl.appendChild(field);
+        });
+        if (suggestionFormHint) suggestionFormHint.textContent = translate('suggestions.formHint');
+        if (suggestionFormSubmit) suggestionFormSubmit.textContent = translate('suggestions.run');
+        var firstInput = suggestionFieldsEl.querySelector('input');
+        if (firstInput) {
+          firstInput.focus();
+          var end = firstInput.value.length;
+          firstInput.setSelectionRange(end, end);
+        } else if (suggestionFormSubmit) {
+          suggestionFormSubmit.focus();
         }
-        slashCommandQuery = token.toLowerCase().replace(/\s+/g, '');
-        slashCommandCard = slashCommandMatch(slashCommandQuery);
-        // A slash that names no action is prose again ("/usr/local bin"),
-        // not a menu: the strip goes away and Enter sends the message.
-        if (!slashCommandCard) {
-          slashCommandDismiss();
-          return;
-        }
-        slashCommandActive = true;
-        if (chatActionsPanel.hidden) {
-          slashCommandOpenedPanel = true;
-          setActionPanelOpen(true, { focusCard: false });
-        }
-        slashCommandFocus(slashCommandCard);
       }
 
-      // True when the event was consumed by the command line, so the normal
-      // Enter-sends and the strip's own keys stay out of the way.
-      function slashCommandKeydown(event) {
-        if (!slashCommandActive) return false;
+      function suggestionBackToList() {
+        if (!suggestionState.open) return;
+        if (suggestionState.source === 'welcome') {
+          closeComposerSuggestions({ clearInput: false, focusInput: true });
+          return;
+        }
+        if (input) input.value = suggestionState.query ? '/' + suggestionState.query : '/';
+        renderSuggestionList(suggestionState.query, suggestionState.inlineRest);
+        if (input) {
+          input.focus();
+          input.setSelectionRange(input.value.length, input.value.length);
+        }
+      }
+
+      function submitSuggestionForm() {
+        var command = suggestionState.command;
+        if (!command || !suggestionFieldsEl) return;
+        var values = {};
+        var firstInvalid = null;
+        command.params.forEach(function (param) {
+          var field = suggestionFieldsEl.querySelector('.suggestion-field[data-param="' + param.key + '"]');
+          var fieldInput = field ? field.querySelector('input') : null;
+          var value = fieldInput ? fieldInput.value.trim() : '';
+          if (param.required && !value && !firstInvalid) {
+            firstInvalid = { field: field, input: fieldInput };
+          }
+          values[param.key] = value;
+        });
+        if (firstInvalid) {
+          if (firstInvalid.field) firstInvalid.field.classList.add('is-invalid');
+          if (firstInvalid.input) firstInvalid.input.focus();
+          return;
+        }
+        var prompt = command.build ? command.build(values) : '';
+        if (command.runWithParams) {
+          var titleValue = values.title || '';
+          closeComposerSuggestions({ clearInput: true, focusInput: true });
+          command.runWithParams(values, titleValue);
+          return;
+        }
+        closeComposerSuggestions({ clearInput: true, focusInput: true });
+        if (prompt) {
+          var images = takePendingImages();
+          handleUserMessage(prompt, images.length ? { images: images } : undefined);
+        }
+      }
+
+      function selectSuggestionCommand(index) {
+        var command = suggestionState.items[index];
+        if (!command) return;
+        suggestionState.activeIndex = index;
+        if (command.params && command.params.length) {
+          openSuggestionForm(command);
+          return;
+        }
+        closeComposerSuggestions({ clearInput: true, focusInput: true });
+        if (command.run) command.run();
+      }
+
+      function closeComposerSuggestions(options) {
+        options = options || {};
+        suggestionState.open = false;
+        suggestionState.mode = 'list';
+        suggestionState.source = 'slash';
+        suggestionState.command = null;
+        suggestionState.values = {};
+        if (composerSuggestions) composerSuggestions.hidden = true;
+        if (suggestionsList) suggestionsList.hidden = false;
+        if (suggestionsEmpty) suggestionsEmpty.hidden = true;
+        if (suggestionFormEl) suggestionFormEl.hidden = true;
+        if (chatInputArea) chatInputArea.classList.remove('is-suggestions-open');
+        if (options.clearInput && input) input.value = '';
+        if (options.clearInput) restoreDraftHeight();
+        if (options.focusInput && input) input.focus({ preventScroll: true });
+      }
+
+      function openSuggestionsPanel(query, inlineRest) {
+        if (!composerSuggestions) return;
+        if (!suggestionState.open) {
+          suggestionState.open = true;
+          suggestionState.activeIndex = 0;
+          composerSuggestions.hidden = false;
+          if (chatInputArea) chatInputArea.classList.add('is-suggestions-open');
+        }
+        renderSuggestionList(query || '', inlineRest || '');
+      }
+
+      function syncComposerSuggestions() {
+        if (!input || !composerSuggestions) return;
+        if (suggestionState.open && suggestionState.mode === 'form') return;
+        var parsed = parseSlashSuggestion(input.value);
+        if (!parsed) {
+          if (suggestionState.open) closeComposerSuggestions({ focusInput: false });
+          return;
+        }
+        if (!suggestionState.open) suggestionState.activeIndex = 0;
+        openSuggestionsPanel(parsed.query, parsed.inlineRest);
+      }
+
+      function suggestionKeydown(event) {
+        if (!suggestionState.open || suggestionState.mode !== 'list') return false;
         if (event.key === 'Escape') {
-          // Swallow it: the composer's own Escape handlers (collapse the
-          // expanded box, close the pickers) must not fire as well.
           event.preventDefault();
           event.stopPropagation();
-          slashCommandCancel();
+          closeComposerSuggestions({ clearInput: true, focusInput: true });
           return true;
         }
-        if (event.key === 'Enter' && !event.shiftKey) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (!suggestionState.items.length) return false;
+          event.preventDefault();
+          var delta = event.key === 'ArrowDown' ? 1 : -1;
+          var count = suggestionState.items.length;
+          suggestionState.activeIndex = (suggestionState.activeIndex + delta + count) % count;
+          refreshSuggestionActive();
+          return true;
+        }
+        if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && !event.shiftKey)) {
+          if (!suggestionState.items.length) {
+            if (event.key === 'Tab') return false;
+            closeComposerSuggestions({ focusInput: false });
+            return false;
+          }
           event.preventDefault();
           event.stopPropagation();
-          // A token that matches nothing keeps the message intact: the user
-          // can finish typing, or press Escape to clear it.
-          if (slashCommandCard) slashCommandRun(slashCommandCard);
-          return true;
-        }
-        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-            input.value.indexOf('\n') === -1) {
-          event.preventDefault();
-          slashCommandStep(event.key === 'ArrowDown' ? 1 : -1);
+          selectSuggestionCommand(suggestionState.activeIndex);
           return true;
         }
         return false;
       }
 
-      if (chatActionsPanel) {
-        // A card clicked with the mouse while a command is typed spends that
-        // command the same way Enter does. The card's own click handler runs
-        // next; this only clears the text behind it first.
-        chatActionsPanel.addEventListener('click', function (event) {
-          if (!slashCommandActive) return;
-          var target = event.target;
-          var card = target && target.closest ? target.closest('.chat-action-card') : null;
-          if (!card) return;
-          input.value = '';
-          autosizeInput();
-          slashCommandActive = false;
-          slashCommandOpenedPanel = false;
-          slashCommandQuery = '';
-          slashCommandCard = null;
-        }, true);
+      // Welcome prompts are the non-AI starting suggestions in the empty
+      // state. They reuse the prompt templates (not slash commands): clicking
+      // one opens the compact parameter form above the composer.
+      var welcomePromptsEl = document.getElementById('welcome-prompts');
+      function renderWelcomePrompts() {
+        if (!welcomePromptsEl) return;
+        welcomePromptsEl.textContent = '';
+        PROMPT_TEMPLATES.forEach(function (prompt) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'welcome-prompt';
+          button.setAttribute('data-welcome-prompt', prompt.name);
+          button.setAttribute('title', prompt.description);
+          button.innerHTML = (SUGGESTION_ICONS[prompt.icon] || SUGGESTION_ICONS.idea) + '<span></span>';
+          var label = button.querySelector('span');
+          if (label) label.textContent = prompt.title;
+          button.addEventListener('click', function () {
+            if (prompt.params && prompt.params.length) {
+              openSuggestionForm(prompt, 'welcome');
+              return;
+            }
+            input.value = prompt.title;
+            autosizeInput();
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          });
+          welcomePromptsEl.appendChild(button);
+        });
       }
+      renderWelcomePrompts();
 
-      refreshModelPickerLabel();
-      // Translation table is assigned near the bottom of this file; the
-      // detail lines use it, so run the first paint after the current script
-      // turn instead of before the table exists.
-      window.setTimeout(refreshChatActionAvailability, 0);
+      // The row is a plain horizontal scroller with its own visible
+      // scrollbar: the wheel, a drag of the bar, a trackpad and a touch
+      // swipe are all native, so there is nothing to wire up here.
+
+      if (suggestionFormBack) {
+        suggestionFormBack.addEventListener('click', function () {
+          suggestionBackToList();
+        });
+      }
+      if (suggestionFormSubmit) {
+        suggestionFormSubmit.addEventListener('click', function () {
+          submitSuggestionForm();
+        });
+        suggestionFormSubmit.addEventListener('keydown', function (event) {
+          if (event.key === 'Tab' && event.shiftKey) {
+            var inputs = suggestionFieldsEl ? suggestionFieldsEl.querySelectorAll('input') : [];
+            if (inputs.length) {
+              event.preventDefault();
+              inputs[inputs.length - 1].focus();
+            }
+          }
+        });
+      }
+      if (composerSuggestions) {
+        composerSuggestions.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape' && suggestionState.mode === 'form') {
+            event.preventDefault();
+            event.stopPropagation();
+            suggestionBackToList();
+          }
+        });
+      }
+      document.addEventListener('click', function (event) {
+        if (!suggestionState.open) return;
+        var target = event.target;
+        if (composerSuggestions && composerSuggestions.contains(target)) return;
+        if (input && target === input) return;
+        if (target && target.closest && target.closest('#model-picker')) return;
+        // Welcome prompts open the same mini form above the composer; their
+        // click bubbles to document after the form is already open, so it
+        // must not be treated as an outside click that closes it again.
+        if (target && target.closest && target.closest('#welcome-prompts')) return;
+        closeComposerSuggestions({ focusInput: false });
+      });
+
+      // Clicking "+" types a slash into the composer and opens the suggestion
+      // palette right above it (the palette is the old card strip's upgrade).
+      if (modelPickerTrigger) {
+        modelPickerTrigger.addEventListener('click', function (event) {
+          event.stopPropagation();
+          if (!input) return;
+          setEffortPickerOpen(false);
+          var existing = input.value;
+          if (!existing.trim()) {
+            input.value = '/';
+            input.setSelectionRange(1, 1);
+          } else if (existing.charAt(0) !== '/') {
+            var start = typeof input.selectionStart === 'number' ? input.selectionStart : existing.length;
+            input.value = existing.slice(0, start) + '/' + existing.slice(start);
+            input.setSelectionRange(start + 1, start + 1);
+          }
+          restoreDraftHeight();
+          input.focus({ preventScroll: true });
+          if (input.value.charAt(0) === '/') {
+            suggestionState.activeIndex = 0;
+            syncComposerSuggestions();
+            if (composerSuggestions && composerSuggestions.hidden) {
+              openSuggestionsPanel('', '');
+            }
+          }
+        });
+      }
 
       var computerPicker = document.getElementById('computer-picker');
       var computerPickerTrigger = document.getElementById('computer-picker-trigger');
@@ -6510,70 +5702,51 @@
         }
       }
 
-      // Minimal markdown renderer for AI replies. Input is escaped to plain
-      // text FIRST, then markdown syntax is layered on top — so nothing the
-      // model outputs (or a prompt-injected instruction) can ever produce a
-      // live tag; every literal "<" in the reply stays inert text.
-      //
-      // The reply is walked line by line for block structure (fences,
-      // headings, lists, tables, quotes, rules) and only the prose that is
-      // left over is handed to inline(). inline() resolves its own
-      // placeholders before returning, so a table cell, list item or quote
-      // paragraph can never be left holding an internal BLOCK token.
+      /* ---------- Markdown rendering ----------
+         Input is escaped to plain text FIRST, then markdown syntax is layered
+         on top, so nothing the model outputs can produce a live tag. Block
+         structure is parsed line by line; prose paragraphs become real <p>
+         elements for proper spacing, and single newlines inside a paragraph
+         become <br>. The house ==highlight== syntax is rendered as a soft,
+         padded mark that can wrap across line breaks. */
       function renderMarkdown(raw) {
         var blocks = [];
         var text = escapeHtml(raw == null ? '' : String(raw)).replace(/\r\n?/g, '\n');
-
-        // \u0000 delimits the placeholders below. Drop it from the input up
-        // front so the model cannot forge a token and have renderer
-        // internals spliced into its own reply.
         text = text.replace(/\u0000/g, '');
 
-        // Reserve a placeholder; the value is spliced back in by inline().
         function stash(html) {
           blocks.push(html);
           return '\u0000' + (blocks.length - 1) + '\u0000';
         }
 
-        // Inline pass, run on the prose of one block only. Order matters:
-        // inline code and backslash escapes are pulled out first so no later
-        // rule can see inside them, images/links claim their URLs next (so
-        // emphasis can never rewrite something inside an href), then
-        // emphasis and the ==highlight== house convention.
         function inline(s) {
+          // Inline code first so no markdown rule can see inside it.
           s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, function (m, ticks, code) {
             return stash('<code class="md-inline-code">' + highlightInline(code) + '</code>');
           });
 
-          // Backslash escape — \* \_ \[ \] \| ... so a literal marker in the
-          // reply is not read as syntax by the rules below.
-          s = s.replace(/\\([\\`*_{}[\]()#+\-.!>|])/g, function (m, ch) {
+          // Backslash escapes: \* \_ \[ \] \| ... and already-escaped < > &.
+          s = s.replace(/\\([\\`*_{}[\]()#+\-.!>|~])/g, function (m, ch) {
             return stash(ch);
           });
-          // The same thing for the already-escaped forms of < > &.
-          s = s.replace(/\\(&gt;|&lt;|&amp;)/g, function (m, ch) {
+          s = s.replace(/\\(&gt;|&lt;|&amp;|&quot;|&#39;)/g, function (m, ch) {
             return stash(ch);
           });
 
-          // Images before links, otherwise "![alt](url)" keeps a stray "!".
+          // Images before links so "![alt](url)" does not keep a stray "!".
           s = s.replace(/!\[([^\]\n]*)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))*)\)/g, function (m, alt, url) {
             return stash('<img class="md-img" src="' + url + '" alt="' + alt +
               '" loading="lazy" referrerpolicy="no-referrer">');
           });
 
-          // Links: only the URL is stashed, the label stays in the text so
-          // emphasis and highlighting still apply to what the user reads.
+          // Links: stash the URL, keep the label in the prose so emphasis and
+          // highlights still apply to what the reader sees.
           s = s.replace(/\[([^\]\n]*)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))*)\)/g, function (m, label, url) {
             return '[' + label + '](' + stash(url) + ')';
           });
 
-          // Emphasis accepts * and _ alike. The leading [^\w*_] guard keeps
-          // intraword foo_bar_baz and a bare "a *** b" untouched, and the
-          // runs may not cross a line break, so an unclosed marker on one
-          // line can never pair up with one several paragraphs away. The
-          // strong runs may contain the single-marker form so **a *b* c**
-          // nests, and the em run may not, so a bare * cannot pair with the
-          // half of a ** that strong already declined.
+          // Emphasis. Intraword underscores and unclosed markers are left
+          // alone; strong runs can nest an em run.
           s = s
             .replace(/(^|[^\w*_])\*\*\*(\S[^\n]*?)\*\*\*(?!\*)/g, '$1<strong><em>$2</em></strong>')
             .replace(/(^|[^\w*_])\*\*(\S[^\n]*?)\*\*/g, '$1<strong>$2</strong>')
@@ -6582,41 +5755,37 @@
             .replace(/(^|[^\w*_])__(\S[^_\n]*?)__(?!_)/g, '$1<strong>$2</strong>')
             .replace(/(^|[^\w*_])_([^_\s][^_\n]*?)_(?!_)/g, '$1<em>$2</em>');
 
-          // Links are turned into anchors before the highlight runs, so a
-          // ==highlighted link== keeps working.
+          // Links become anchors before highlights so ==[label](url)== works.
           s = s.replace(/\[([^\]\n]+)\]\(\u0000(\d+)\u0000\)/g, function (m, label, id) {
             var url = blocks[Number(id)];
             return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
           });
 
-          // Non-standard, house convention: ==text== marks an important
-          // line/passage with a soft yellow highlight. No official markdown
-          // spec covers this, so the model is told about it explicitly in
-          // the system prompt. <span> is what the .md-hl rule expects
-          // (display:inline + box-decoration-break, so the highlight wraps
-          // across a line break instead of being torn apart by a block).
-          s = s.replace(/==([\s\S]+?)==/g, function (m, inner) {
+          // House highlight syntax: ==passage== -> soft rounded mark. The
+          // opening and closing markers must hug a non-space character, which
+          // stops a stray pair of equals signs ("a == b == c") from turning
+          // into a highlight.
+          s = s.replace(/==(?=\S)([\s\S]*?\S)==/g, function (m, inner) {
             return stash('<span class="md-hl">' + inner + '</span>');
           });
 
-          // Resolve placeholders — a highlight or a link can wrap inline
-          // code, so one pass is not enough — then fold the paragraph's own
-          // line breaks into <br>.
-          for (var pass = 0; pass < 8 && s.indexOf('\u0000') !== -1; pass++) {
+          // Resolve placeholders, including nested ones (a highlight wrapping
+          // inline code, a link inside emphasis, and so on).
+          for (var pass = 0; pass < 12; pass++) {
+            var before = s;
             s = s.replace(/\u0000(\d+)\u0000/g, function (m, id) {
               var value = blocks[Number(id)];
               return value === undefined ? '' : value;
             });
+            if (s === before) break;
           }
-          return s.replace(/\u0000\d*\u0000/g, '').replace(/\n/g, '<br>').replace(/\u0000/g, '');
+          return s.replace(/\u0000\d*\u0000/g, '').replace(/\u0000/g, '').replace(/\n/g, '<br>');
         }
 
         function isBlank(line) {
           return /^\s*$/.test(line);
         }
 
-        // Splits a table row on its pipes, honouring "a \| b" and leaving any
-        // pipe that sits inside an inline code span alone.
         function splitTableRow(line) {
           var s = line.trim();
           if (s.charAt(0) === '|') s = s.slice(1);
@@ -6668,11 +5837,8 @@
           return '';
         }
 
-        // "- x", "* x", "+ x", "1. x" and "1) x" all open a list item. The
-        // marker must be followed by whitespace or end the line, which is
-        // what keeps "---" a horizontal rule and "***" a rule too.
         function listMatchAt(line) {
-          return /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/.exec(line.replace(/^[ \t]*/, ''));
+          return /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/.exec(line);
         }
 
         function isBlockStart(line) {
@@ -6686,11 +5852,6 @@
           return false;
         }
 
-        // One <ul>/<ol> with at most one nested level inside it. Descending
-        // opens the sub-list *inside* the item we are already in, so the
-        // markup stays <li>text<ul>...</ul></li> and not a stray sibling.
-        // Nesting is measured from the indent of the first item, so a list
-        // that is itself indented still nests correctly.
         function buildList(list, type, startAttr) {
           var tag = type === 'ol' ? 'ol' : 'ul';
           var base = list.length ? list[0].indent : 0;
@@ -6716,9 +5877,6 @@
           return html + '</' + tag + '>';
         }
 
-        // Every row is padded or clipped to the header's column count, or a
-        // short row leaves ragged cells behind and a long one spills out
-        // through the rounded border of .md-table-wrap.
         function rowCells(row, tag, aligns) {
           var html = '';
           for (var c = 0; c < aligns.length; c++) {
@@ -6728,11 +5886,6 @@
           return html;
         }
 
-        // The copy button that sits on a code block and on a table. The
-        // click is handled once, on the body, and the text is read from
-        // the DOM at the moment of the click - the reply is re-rendered on
-        // every frame while it types, so a listener per button would be
-        // thrown away with it.
         function copyButton(label) {
           return '<button class="md-copy" type="button" data-md-copy aria-label="' + label +
             '" data-tooltip="' + label + '">' +
@@ -6742,23 +5895,6 @@
             '<span>' + translate('chat.copy') + '</span></button>';
         }
 
-        // Splices the parsed blocks together. A <br> is only emitted
-        // between two runs of prose — never next to a block element, whose
-        // CSS margin already provides the spacing and would otherwise be
-        // stacked on top of a line break. Inside a blockquote the runs are
-        // wrapped in their own <p> instead.
-        function itemsHtml(items, wrapPara) {
-          var html = '';
-          var prevBlock = true;
-          for (var i = 0; i < items.length; i++) {
-            var item = items[i];
-            if (i > 0 && !wrapPara && !prevBlock && !item.block) html += '<br>';
-            html += item.block ? item.html : (wrapPara ? '<p>' + item.html + '</p>' : item.html);
-            prevBlock = !!item.block;
-          }
-          return html;
-        }
-
         function renderBlocks(src) {
           var items = [];
           var para = [];
@@ -6766,7 +5902,7 @@
 
           function flushPara() {
             if (!para.length) return;
-            items.push({ block: false, html: inline(para.join('\n')) });
+            items.push({ html: '<p class="md-p">' + inline(para.join('\n')) + '</p>' });
             para = [];
           }
 
@@ -6781,11 +5917,7 @@
               continue;
             }
 
-            // Fenced code first: its contents must survive every other rule
-            // below untouched. The fence is matched on its own length, so a
-            // 4-backtick fence can wrap a 3-backtick one, and a fence that
-            // is never closed still runs to the end of the reply instead of
-            // dumping "# comment" into the page as a live <h1>.
+            // Fenced code: contents survive every other rule untouched.
             var fence = /^(?:`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*$/.exec(rest);
             if (fence) {
               flushPara();
@@ -6799,17 +5931,12 @@
                 i++;
               }
               i++;
-              // The fence's info string (```css) is a HINT, not a decision:
-              // it is used when it names a language the highlighter knows,
-              // and ignored when it does not, so a model that writes
-              // ```cssstyle still gets sensible colours instead of none.
               var painted = highlightBlock(code.join('\n'), fence[1]);
               items.push({
-                block: true,
                 html: '<div class="md-code-frame">' +
                   '<div class="md-code-head">' +
                     '<span class="md-lang">' + painted.label + '</span>' +
-                    copyButton('Copy code') +
+                    copyButton(translate('chat.copyCode')) +
                   '</div>' +
                   '<pre class="md-code-block"><code>' + painted.html + '</code></pre>' +
                   '</div>'
@@ -6821,13 +5948,12 @@
             if (heading) {
               flushPara();
               var level = heading[1].length;
-              items.push({ block: true, html: '<h' + level + ' class="md-h' + level + '">' + inline(heading[2]) + '</h' + level + '>' });
+              items.push({ html: '<h' + level + ' class="md-h' + level + '">' + inline(heading[2]) + '</h' + level + '>' });
               i++;
               continue;
             }
 
-            // Header row + "---|---" separator, then every following piped
-            // line is a data row.
+            // Table: header row + "---|---" separator, followed by piped rows.
             var nextLine = src[i + 1];
             if (line.indexOf('|') !== -1 && nextLine !== undefined && isTableSeparator(nextLine)) {
               flushPara();
@@ -6839,11 +5965,10 @@
                 scan++;
               }
               items.push({
-                block: true,
                 html: '<div class="md-table-frame">' +
                   '<div class="md-table-head">' +
-                    '<span class="md-lang">Table</span>' +
-                    copyButton('Copy table') +
+                    '<span class="md-lang">' + translate('chat.table') + '</span>' +
+                    copyButton(translate('chat.copyTable')) +
                   '</div>' +
                   '<div class="md-table-wrap"><table class="md-table"><thead><tr>' +
                   rowCells(splitTableRow(line), 'th', aligns) + '</tr></thead><tbody>' +
@@ -6854,26 +5979,26 @@
               continue;
             }
 
-            // Setext heading. Handled before the horizontal rule so the
-            // "===" underline is not eaten by the ==highlight== rule.
+            // Setext heading (handled before the horizontal-rule check so
+            // "===" underlines are not read as highlight delimiters).
             if (para.length && /^=+[ \t]*$/.test(rest)) {
               var setext = inline(para.join('\n'));
               para = [];
-              items.push({ block: true, html: '<h1 class="md-h1">' + setext + '</h1>' });
+              items.push({ html: '<h1 class="md-h1">' + setext + '</h1>' });
               i++;
               continue;
             }
             if (para.length && /^-{2,}[ \t]*$/.test(rest)) {
               var setext2 = inline(para.join('\n'));
               para = [];
-              items.push({ block: true, html: '<h2 class="md-h2">' + setext2 + '</h2>' });
+              items.push({ html: '<h2 class="md-h2">' + setext2 + '</h2>' });
               i++;
               continue;
             }
 
             if (/^(?:-{3,}|\*{3,}|_{3,})[ \t]*$/.test(rest)) {
               flushPara();
-              items.push({ block: true, html: '<hr class="md-hr">' });
+              items.push({ html: '<hr class="md-hr">' });
               i++;
               continue;
             }
@@ -6887,30 +6012,25 @@
               while (i < src.length) {
                 var item = listMatchAt(src[i]);
                 if (!item || (/\d/.test(item[2]) ? 'ol' : 'ul') !== type) {
-                  // A blank line between two items of the same list keeps
-                  // the list together; anything else ends it.
-                  var resumes = isBlank(src[i]) && listMatchAt(src[i + 1] || '\u0000');
-                  if (!resumes || (/\d/.test(listMatchAt(src[i + 1])[2]) ? 'ol' : 'ul') !== type) break;
+                  var nextItem = listMatchAt(src[i + 1] || '');
+                  var resumes = isBlank(src[i]) && nextItem && (/\d/.test(nextItem[2]) ? 'ol' : 'ul') === type;
+                  if (!resumes) break;
                   i++;
                   continue;
                 }
                 var itemIndent = /^[ \t]*/.exec(src[i])[0].length;
-                if (type === 'ol' && i === 0) {
+                if (type === 'ol' && list.length === 0) {
                   var first = parseInt(item[2], 10);
                   if (first !== 1) startAttr = ' start="' + first + '"';
                 }
                 list.push({ indent: itemIndent, html: inline(item[4]) });
                 i++;
               }
-              items.push({ block: true, html: buildList(list, type, startAttr) });
+              items.push({ html: buildList(list, type, startAttr) });
               continue;
             }
 
-            // Blockquote. escapeHtml() has already turned ">" into "&gt;"
-            // by this point. Consecutive lines stay in one paragraph — the
-            // .md-blockquote p margin would otherwise open a gap between
-            // every line of a continuous quote — and a bare ">" starts the
-            // next one.
+            // Blockquote. escapeHtml() has already turned ">" into "&gt;".
             if (/^&gt;/.test(rest)) {
               flushPara();
               var quoted = [];
@@ -6928,8 +6048,7 @@
                 }
                 break;
               }
-              items.push({ block: true, html: '<blockquote class="md-blockquote">' +
-                itemsHtml(renderBlocks(quoted), true) + '</blockquote>' });
+              items.push({ html: '<blockquote class="md-blockquote">' + renderBlocks(quoted) + '</blockquote>' });
               continue;
             }
 
@@ -6940,7 +6059,7 @@
           return items;
         }
 
-        return itemsHtml(renderBlocks(text.split('\n')), false);
+        return renderBlocks(text.split('\n')).map(function (item) { return item.html; }).join('');
       }
 
       function copyText(text, btn) {
@@ -7139,10 +6258,8 @@
       // Highlights and follow-ups ride inside that answer, so there are no
       // extra model jobs to track here.
       function requestTitle(options) {
-        // A stream that dies on the way out must not leave the title job
-        // spinning in the menu for ever, so every survivor is closed when
-        // the request settles, one way or the other.
-        var tracked = [];
+        var titleBusy = true;
+        beginContextBusy();
         return fetch('/api/chat/enhance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -7156,42 +6273,6 @@
           .then(function (response) {
             if (!response.ok) return null;
             return readMessageStream(response, function (event) {
-              if (event.type === 'activity') {
-                opsRecordActivity(event.activity);
-                return;
-              }
-              if (event.type === 'op_start') {
-                if (options.requestGeneration === viewGeneration) {
-                  tracked.push({
-                    kind: event.kind,
-                    id: opsBegin(event.kind, options.conversationId, {
-                      activityId: event.activityId,
-                      startedAt: event.startedAt,
-                      messageId: options.assistantMessageId,
-                    }),
-                    activityId: event.activityId,
-                    completed: false,
-                  });
-                } else {
-                  opsCount(1, options.conversationId);
-                }
-                return;
-              }
-              if (event.type === 'op_done') {
-                var matched = null;
-                for (var i = 0; i < tracked.length; i++) {
-                  if (tracked[i].kind === event.kind && !tracked[i].completed) {
-                    matched = tracked[i];
-                    break;
-                  }
-                }
-                if (event.activity) opsRecordActivity(event.activity);
-                if (matched && options.requestGeneration === viewGeneration) {
-                  matched.completed = true;
-                  opsEnd(matched.id, event.activity);
-                }
-                return;
-              }
               if (options.requestGeneration !== viewGeneration) return;
               if (event.type === 'enhance_done') {
                 if (event.title) applyConversationTitle(options.conversationId, event.title);
@@ -7202,16 +6283,14 @@
               }
             });
           })
-          .then(function () {
-            tracked.forEach(function (entry) {
-              if (!entry.completed) opsEnd(entry.id);
-            });
-          })
           .catch(function (error) {
             console.error('Title generation failed:', error);
-            tracked.forEach(function (entry) {
-              if (!entry.completed) opsEnd(entry.id);
-            });
+          })
+          .then(function () {
+            if (titleBusy) {
+              titleBusy = false;
+              endContextBusy();
+            }
           });
       }
 
@@ -7246,11 +6325,9 @@
         return btn;
       }
 
-      // Time, copy and (on the latest reply) retry are laid out directly
-      // under the message - there is no options menu to open. Assistant
-      // messages also get a "View activity" button that opens the same
-      // activity menu, narrowed to the work that produced this message.
-      function makeMeta(text, time, stripHighlights, row) {
+      // Time and copy are laid out directly under the message; retry and edit
+      // are appended when the message is the latest turn.
+      function makeMeta(text, time, stripHighlights) {
         var meta = document.createElement('div');
         meta.className = 'msg-meta';
         var timeEl = document.createElement('span');
@@ -7261,19 +6338,6 @@
           copyText(stripHighlights ? stripHighlightMarkers(text) : text, copyBtn);
         });
         meta.appendChild(copyBtn);
-        if (row) {
-          var activityBtn = makeMetaButton(
-            'meta-activity',
-            translate('activity.turn.open'),
-            META_ACTIVITY_ICON,
-            function () {
-              openTurnActivityMenu(row, activityBtn);
-            });
-          activityBtn.setAttribute('aria-haspopup', 'dialog');
-          activityBtn.setAttribute('aria-expanded', 'false');
-          activityBtn.setAttribute('aria-controls', 'activity-turn-menu');
-          meta.appendChild(activityBtn);
-        }
         return meta;
       }
 
@@ -7404,7 +6468,9 @@
           row.classList.remove('is-editing');
           bubble.hidden = false;
           if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-          bubble.textContent = value;
+          var bubbleTextEl = bubble.querySelector('.msg-text');
+          if (bubbleTextEl) bubbleTextEl.textContent = value;
+          else bubble.textContent = value;
           closeTurnActivityMenu(false);
 
           if (meta && meta.parentNode) {
@@ -7632,7 +6698,7 @@
         sendBotReply(sourceMessage, { retry: true, retryOf: assistantMessageId || null });
       }
 
-      function addBubble(text, who, messageDate) {
+      function addBubble(text, who, messageDate, images) {
         enteractivity();
         var date = messageDate instanceof Date ? messageDate : (parseServerDate(messageDate) || new Date());
         var time = formatTime(date);
@@ -7640,9 +6706,38 @@
         wrap.className = 'msg-user';
         var userDiv = document.createElement('div');
         userDiv.className = 'chat-bubble user';
-        userDiv.textContent = text;
+        var imageList = Array.isArray(images) ? images.filter(function (image) {
+          return image && typeof image.dataUrl === 'string' && image.dataUrl;
+        }) : [];
+        if (imageList.length) {
+          userDiv.classList.add('has-images');
+          var gallery = document.createElement('div');
+          gallery.className = 'msg-images';
+          imageList.forEach(function (image, index) {
+            var img = document.createElement('img');
+            img.src = image.dataUrl;
+            img.alt = image.name || ('Attached image ' + (index + 1));
+            img.loading = 'lazy';
+            img.tabIndex = 0;
+            img.setAttribute('role', 'button');
+            img.setAttribute('title', translate('chat.viewImage'));
+            img.addEventListener('keydown', function (event) {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              openImageViewer(img.src, img.alt);
+            });
+            gallery.appendChild(img);
+          });
+          userDiv.appendChild(gallery);
+        }
+        if (text) {
+          var textEl = document.createElement('span');
+          textEl.className = 'msg-text';
+          textEl.textContent = text;
+          userDiv.appendChild(textEl);
+        }
         wrap.appendChild(userDiv);
-        wrap.appendChild(makeMeta(text, time));
+        wrap.appendChild(makeMeta(text || '', time));
         messages.appendChild(wrap);
         chatWrap.scrollTop = chatWrap.scrollHeight;
         return wrap;
@@ -7899,9 +6994,12 @@
         // The trace and the reply of this turn are live context from here on.
         // A resumed/retried turn already has its prompt in the saved history;
         // a normal send is adding its source message to that history now.
+        var sourceLabel = sourceMessage || (options.images && options.images.length ? 'Image' : '');
         beginLiveContext(sourceMessage, {
           includeSource: !resumeRequest && !retryRequest && !editRequest,
+          images: options.images || [],
         });
+        beginContextBusy();
         var wasNewConversation = !currentConversationId;
 
         var turnRowId = 'turn-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
@@ -7935,12 +7033,15 @@
         // splits the turn into a new continuation row after their message, so
         // what the model says next can never appear above it.
         var activeText = null;      // { el, text } prose currently streaming
-        var activeTrace = null;     // current run of tool steps/labels
+        var activeToolGroup = null; // one collapsed group for every tool call in this segment
+        var groupSeconds = 0;
+        var activeThought = null;   // streaming reasoning element for the current round
         var activeThinking = null;  // waiting indicator, reused by the next prose
         var pendingSteerSplitRow = null;
         var streamRenderFrame = null;
         var currentRound = 1;
         var textBlocks = [];
+        var toolSteps = {};
 
         function createThinkingBlock() {
           var el = document.createElement('div');
@@ -7969,9 +7070,6 @@
             el.className = 'chat-bubble bot';
             timeline.appendChild(el);
           }
-          // A prose block ends the current run of tools; a later tool starts
-          // a fresh trace group below this text.
-          activeTrace = null;
           activeText = { el: el, text: '', round: currentRound, dirty: false };
           textBlocks.push(activeText);
           streamedAnswer = '';
@@ -7982,17 +7080,40 @@
           activeText = null;
         }
 
-        function ensureTraceGroup() {
-          if (activeTrace) return activeTrace;
-          activeTrace = document.createElement('div');
-          activeTrace.className = 'tool-trace';
-          activeTrace.setAttribute('aria-live', 'polite');
-          timeline.appendChild(activeTrace);
-          return activeTrace;
+        function ensureToolGroup() {
+          if (activeToolGroup) return activeToolGroup;
+          activeToolGroup = createToolGroup();
+          timeline.appendChild(activeToolGroup);
+          updateToolGroupSummary(activeToolGroup, groupSeconds, true);
+          return activeToolGroup;
         }
 
-        function closeTraceGroup() {
-          activeTrace = null;
+        function refreshToolGroupRunning() {
+          if (!activeToolGroup) return;
+          var running = Boolean(activeToolGroup.querySelector('.tool-group-body .tool-step.is-active'));
+          updateToolGroupSummary(activeToolGroup, groupSeconds, running);
+        }
+
+        function closeActiveThought() {
+          if (!activeThought) return;
+          activeThought.classList.remove('is-active');
+          activeThought.open = false;
+          activeThought = null;
+        }
+
+        function appendReasoningDelta(piece) {
+          if (!piece) return;
+          if (!activeThought) {
+            activeThought = createThoughtStep('', true);
+            if (activeThinking && activeThinking.parentNode === timeline) {
+              timeline.insertBefore(activeThought, activeThinking);
+            } else {
+              timeline.appendChild(activeThought);
+            }
+          }
+          var body = activeThought.querySelector('.thought-body');
+          if (body) body.textContent += String(piece);
+          if (followOutput) scrollPageBottom(false);
         }
 
         createThinkingBlock();
@@ -8028,7 +7149,9 @@
           if (!(row.compareDocumentPosition(steerRow) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
           removeThinkingBlock();
           closeTextBlock();
-          closeTraceGroup();
+          closeActiveThought();
+          activeToolGroup = null;
+          groupSeconds = 0;
           logo.classList.remove('is-generating');
           var oldRow = row;
           if (!timeline.childNodes.length && oldRow.parentNode) {
@@ -8054,16 +7177,11 @@
           logo = nextLogo;
           content = nextContent;
           timeline = nextTimeline;
-          // The per-turn activity menu follows the last row of the answer.
-          opsActive.forEach(function (op) {
-            if (op.id === answerOpId) op.row = nextRow;
-          });
           nextLogo.classList.add('is-generating');
           createThinkingBlock();
           chatWrap.scrollTop = chatWrap.scrollHeight;
         }
 
-        var toolSteps = {};
         var replyReceived = false;
         var typewriterDone = false;
         var streamedAnswer = '';
@@ -8079,19 +7197,14 @@
           if (activeAssistantSplit === steerSplitHandler) activeAssistantSplit = null;
         }
 
-        // The answer itself is the first operation of the turn: it lands in
-        // the menu with its own spinner and counts towards the chat. A title
-        // job may follow for a new chat, and this one fades out the moment
-        // the reply itself is in.
-        var answerOpId = opsBegin('answer', null, { row: row, count: !resumeRequest });
         var answerOpOpen = true;
-        var answerActivityRecord = null;
-        function closeAnswerOp(record) {
+        function closeAnswerOp() {
           if (!answerOpOpen) return;
           answerOpOpen = false;
           // The turn is over: whatever it was estimating is settled now.
-          clearLiveContext(requestGeneration);
-          opsEnd(answerOpId, record || answerActivityRecord);
+          settleLiveContext(requestGeneration);
+          closeActiveThought();
+          endContextBusy();
         }
 
         function releaseResumeStream() {
@@ -8192,23 +7305,11 @@
 
         function addSimplifiedLabel(seconds, actions) {
           generationTimes.push(seconds);
-          var label = document.createElement('div');
-          label.className = 'thinking-indicator generation-time-label';
-          actions = Number(actions) || 0;
-          label.textContent = translate('chat.simplified') + ' ' + formatElapsed(seconds) + ' · ' + actions + ' ' + translate(actions === 1 ? 'chat.action' : 'chat.actions');
-          // The round's label belongs above the prose it timed, which is
-          // already on screen when this event arrives. Tools from the same
-          // round still go below that prose.
-          if (activeText && activeText.el.parentNode === timeline) {
-            var group = document.createElement('div');
-            group.className = 'tool-trace';
-            group.setAttribute('aria-live', 'polite');
-            timeline.insertBefore(group, activeText.el);
-            group.appendChild(label);
-            activeTrace = null;
-            return;
+          groupSeconds += Number(seconds) || 0;
+          closeActiveThought();
+          if (activeToolGroup) {
+            refreshToolGroupRunning();
           }
-          ensureTraceGroup().appendChild(label);
         }
 
         function ensureSimplifiedLabels(times) {
@@ -8230,9 +7331,7 @@
         function adoptConversation(conversationId) {
           if (!conversationId || conversationId === currentConversationId) return;
           currentConversationId = conversationId;
-          refreshChatActionAvailability();
-          opsAdoptConversation(conversationId);
-          applyConversationTitle(conversationId, deriveTitle(sourceMessage));
+          applyConversationTitle(conversationId, deriveTitle(sourceLabel));
           loadHistoryList(currentConversationId);
           setLastConversationCookie(currentConversationId);
           updateUrlForConversation(currentConversationId, true);
@@ -8258,6 +7357,13 @@
             }
             return;
           }
+          // The server creates a new conversation before the model call and
+          // stamps its id on every event. Adopt it on the first event (the
+          // initial "thinking" tick) so the chat appears in the sidebar and
+          // URL immediately after the message is sent, not after the answer.
+          if (event.conversationId && event.conversationId !== currentConversationId) {
+            adoptConversation(event.conversationId);
+          }
           if (event.type === 'resume') {
             // The server's turn clock started before this view attached, so
             // the elapsed indicator keeps counting from the real start.
@@ -8274,6 +7380,8 @@
           if (event.type === 'thinking') {
             currentRound = Number(event.phase) > 0 ? Number(event.phase) : currentRound + 1;
             closeTextBlock();
+            closeActiveThought();
+            resetLiveContextRound();
             // A steer is injected just before this round's thinking event.
             // Move the rest of the answer below the user's message now.
             if (pendingSteerSplitRow) {
@@ -8282,6 +7390,10 @@
             }
             if (!activeThinking && !activeText) createThinkingBlock();
             setThinkingPhase(event.label || 'Thinking');
+            return;
+          }
+          if (event.type === 'reasoning_delta') {
+            appendReasoningDelta(event.delta);
             return;
           }
           if (event.type === 'context') {
@@ -8316,6 +7428,7 @@
           }
           if (event.type === 'tool_start') {
             closeTextBlock();
+            closeActiveThought();
             removeThinkingBlock();
             setComposerToolLock(true);
             if (event.name === 'ask_question' && chatInputArea) chatInputArea.classList.add('is-asking');
@@ -8324,7 +7437,9 @@
             var call = { name: event.name, args: event.args || {} };
             var step = createToolStep(call, true);
             toolSteps[key] = step;
-            ensureTraceGroup().appendChild(step);
+            var startGroup = ensureToolGroup();
+            startGroup.querySelector('.tool-group-body').appendChild(step);
+            updateToolGroupSummary(startGroup, groupSeconds, true);
             if (followOutput) scrollPageBottom(false);
             return;
           }
@@ -8332,12 +7447,14 @@
             var doneKey = String(event.round || 1) + ':' + String(event.index || 0);
             var doneStep = toolSteps[doneKey];
             if (!doneStep) {
+              var doneGroup = ensureToolGroup();
               doneStep = createToolStep(event, false);
               toolSteps[doneKey] = doneStep;
-              ensureTraceGroup().appendChild(doneStep);
+              doneGroup.querySelector('.tool-group-body').appendChild(doneStep);
             } else {
               finishToolStep(doneStep, event);
             }
+            refreshToolGroupRunning();
             addLiveContextTool(event, doneKey);
             // Unlock between tool rounds so the composer stays usable for steering.
             // (The next tool_start will re-apply the running state if needed.)
@@ -8374,16 +7491,10 @@
             replyReceived = true;
             stopThinking();
             removeThinkingBlock();
+            closeActiveThought();
             noteMessageTime(new Date(), 'assistant');
             logo.classList.remove('is-generating');
-            if (event.activity) {
-              answerActivityRecord = event.activity;
-              opsRecordActivity(event.activity);
-              // The server's record carries the real token counts now, so the
-              // estimates gathered during the stream are dropped rather than
-              // added on top of them.
-              clearLiveContext(requestGeneration);
-            }
+            settleLiveContext(requestGeneration);
             ensureSimplifiedLabels(event.generationTimes);
             assistantMessageId = event.assistantMessageId || null;
             if (assistantMessageId) {
@@ -8391,18 +7502,14 @@
             }
             if (event.conversationId && event.conversationId !== currentConversationId) {
               currentConversationId = event.conversationId;
-              refreshChatActionAvailability();
-              // The operations of this turn belong to the chat that has just
-              // been created, so they move over to it.
-              opsAdoptConversation(event.conversationId);
-              applyConversationTitle(event.conversationId, deriveTitle(sourceMessage));
+              applyConversationTitle(event.conversationId, deriveTitle(sourceLabel));
               loadHistoryList(currentConversationId);
               setLastConversationCookie(currentConversationId);
               updateUrlForConversation(currentConversationId, true);
             }
             if (event.toolCalls && event.toolCalls.length && !Object.keys(toolSteps).length) {
               // The stream dropped the tool events (reconnect): rebuild the
-              // trace before the answer instead of after it.
+              // collapsed group before the answer instead of after it.
               var fallbackTrace = document.createElement('div');
               fallbackTrace.className = 'tool-trace';
               fallbackTrace.setAttribute('aria-live', 'polite');
@@ -8411,12 +7518,15 @@
               } else {
                 timeline.appendChild(fallbackTrace);
               }
-              activeTrace = fallbackTrace;
+              activeToolGroup = createToolGroup();
+              fallbackTrace.appendChild(activeToolGroup);
+              var fallbackBody = activeToolGroup.querySelector('.tool-group-body');
               event.toolCalls.forEach(function (toolCall, index) {
                 var fallbackStep = createToolStep(toolCall, false);
                 toolSteps['fallback:' + index] = fallbackStep;
-                fallbackTrace.appendChild(fallbackStep);
+                fallbackBody.appendChild(fallbackStep);
               });
+              updateToolGroupSummary(activeToolGroup, groupSeconds, false);
             }
             var answer = event.reply || streamedAnswer || "I don't have a response for that.";
             // Follow-up chips arrived inside the answer; the server stripped
@@ -8433,12 +7543,9 @@
             replyReceived = true;
             stopThinking();
             removeThinkingBlock();
+            closeActiveThought();
+            settleLiveContext(requestGeneration);
             noteMessageTime(new Date(), 'assistant');
-            if (event.activity) {
-              answerActivityRecord = event.activity;
-              opsRecordActivity(event.activity);
-              clearLiveContext();
-            }
             if (chatInputArea) chatInputArea.classList.remove('is-asking');
             if (event.assistantMessageId) {
               assistantMessageId = event.assistantMessageId;
@@ -8456,12 +7563,15 @@
               } else {
                 timeline.appendChild(questionTrace);
               }
-              activeTrace = questionTrace;
+              activeToolGroup = createToolGroup();
+              questionTrace.appendChild(activeToolGroup);
+              var questionBody = activeToolGroup.querySelector('.tool-group-body');
               event.toolCalls.forEach(function (toolCall, index) {
                 var questionStep = createToolStep(toolCall, false);
                 toolSteps['question:' + index] = questionStep;
-                questionTrace.appendChild(questionStep);
+                questionBody.appendChild(questionStep);
               });
+              updateToolGroupSummary(activeToolGroup, groupSeconds, false);
             }
             var qSummary = event.questions.length > 1
               ? 'I have a few questions before continuing — see below.'
@@ -8486,9 +7596,8 @@
             return;
           }
           if (event.type === 'done') {
-            // The answer is over the moment the stream has delivered it:
-            // this row fades out of the menu now, and the title job behind it
-            // brings its own up if this was a brand-new chat.
+            // The answer is over the moment the stream has delivered it; the
+            // title job for a brand-new chat runs quietly behind it.
             settleSteerMarkers();
             closeAnswerOp();
             // The cached copy was read before the reply existed; the next
@@ -8498,7 +7607,7 @@
               requestTitle({
                 conversationId: event.conversationId,
                 assistantMessageId: assistantMessageId,
-                message: sourceMessage,
+                message: sourceLabel || 'Image',
                 requestGeneration: requestGeneration,
               });
             }
@@ -8534,6 +7643,8 @@
               retryOf: retryOf,
               edit: editRequest,
               clientRequestId: clientRequestId,
+              effort: effortLevel,
+              images: (options.images && options.images.length) ? options.images : undefined,
             }),
           })
             .then(function (response) {
@@ -8552,9 +7663,6 @@
               // it before reconnecting. The retry then continues that
               // conversation instead of starting another one.
               if (error && error.conversationId) adoptConversation(error.conversationId);
-              // A failed attempt is an activity row too, even when the client
-              // immediately reconnects and the next attempt succeeds.
-              if (error && error.activity) opsRecordActivity(error.activity);
               if (!resumeRequest && !replyReceived && requestAttempts < 2
                   && (!error || error.message !== 'rate_limited')) {
                 setThinkingPhase('Reconnecting');
@@ -8586,12 +7694,9 @@
           .catch(function (error) {
             stopThinking();
             removeThinkingBlock();
+            closeActiveThought();
             logo.classList.remove('is-generating');
-            if (error && error.activity) {
-              answerActivityRecord = error.activity;
-              opsRecordActivity(error.activity);
-            }
-            closeAnswerOp(error && error.activity ? error.activity : answerActivityRecord);
+            closeAnswerOp();
             if (requestGeneration !== viewGeneration) {
               completeResponse();
               return;
@@ -8619,9 +7724,10 @@
           });
       }
 
-      function steerActiveTurn(text, marker) {
+      function steerActiveTurn(text, marker, images) {
+        var steerImages = Array.isArray(images) && images.length ? images : null;
         if (!currentConversationId) {
-          enqueueMessage(text, marker && marker.row);
+          enqueueMessage(text, marker && marker.row, steerImages);
           if (marker) {
             marker.settled = true;
             setSteerStatus(marker.row, 'queued');
@@ -8633,7 +7739,7 @@
         fetch('/api/chat/steer', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ conversationId: currentConversationId, message: text }),
+          body: JSON.stringify({ conversationId: currentConversationId, message: text, images: steerImages || undefined }),
         })
           .then(function (response) {
             if (response.status === 409) {
@@ -8644,9 +7750,9 @@
                 removeSteerMarker(marker);
               }
               if (!isResponding) {
-                handleUserMessage(text, { row: marker && marker.row });
+                handleUserMessage(text, { row: marker && marker.row, images: steerImages || undefined });
               } else {
-                enqueueMessage(text, marker && marker.row);
+                enqueueMessage(text, marker && marker.row, steerImages);
                 setSteerStatus(marker && marker.row, 'queued');
               }
               return null;
@@ -8687,7 +7793,7 @@
             // reach the model, and the row is reused when it is sent.
             if (isResponding) {
               setSteerStatus(marker.row, 'queued');
-              enqueueMessage(text, marker.row);
+              enqueueMessage(text, marker.row, steerImages);
             } else {
               setSteerStatus(marker.row, 'failed');
             }
@@ -8701,12 +7807,15 @@
         if (activeMessageEditor) closeMessageEditor();
         // Writing in a chat moves it to the top of the history list.
         promoteHistoryItem(currentConversationId);
+        var outgoingImages = Array.isArray(options.images) ? options.images.filter(function (image) {
+          return image && typeof image.dataUrl === 'string' && image.dataUrl;
+        }) : [];
         if (isResponding) {
           // Steer the running turn: show the message now and inject it into
           // the model context on the next round/tool step.
           var sentAtNow = new Date();
           noteMessageTime(sentAtNow, 'user');
-          var steerRow = addBubble(value, 'user', sentAtNow);
+          var steerRow = addBubble(value, 'user', sentAtNow, outgoingImages);
           steerRow.setAttribute('data-inline-steer', 'true');
           // Cut the live assistant timeline now, so everything the model
           // writes after this point appears below the user's message.
@@ -8715,12 +7824,13 @@
           steerMarkers.push(marker);
           setSteerStatus(steerRow, 'sending');
           refreshEdit();
+          closeComposerSuggestions({ focusInput: false });
           input.value = '';
           autosizeInput();
           scrollPageBottom(false);
           updateScrollBtn();
           hideFollowup();
-          steerActiveTurn(value, marker);
+          steerActiveTurn(value, marker, outgoingImages);
           return;
         }
         isResponding = true;
@@ -8733,7 +7843,7 @@
         noteMessageTime(sentAt, 'user');
         var row = options.row && options.row.isConnected
           ? options.row
-          : addBubble(value, 'user', sentAt);
+          : addBubble(value, 'user', sentAt, outgoingImages);
         // A row that was waiting in the local queue is being sent for real
         // now: the steering status no longer applies to it.
         var staleStatus = row.querySelector('.msg-steer-status');
@@ -8741,6 +7851,7 @@
         row.removeAttribute('data-steer-state');
         row.removeAttribute('data-inline-steer');
         refreshEdit();
+        closeComposerSuggestions({ focusInput: false });
         input.value = '';
         autosizeInput();
         scrollPageBottom(false);
@@ -8749,21 +7860,30 @@
         questionDock.classList.remove('is-active');
         questionDock.innerHTML = '';
         if (chatInputArea) chatInputArea.classList.remove('is-asking');
-        sendBotReply(value);
+        sendBotReply(value, outgoingImages.length ? { images: outgoingImages } : undefined);
       }
 
       form.addEventListener('submit', function (e) {
         e.preventDefault();
-        // A live slash command takes the send: the Send button, like Enter,
-        // runs the highlighted action rather than posting "/new" as a
-        // message. With no command the text is sent as usual.
-        if (slashCommandActive) {
-          if (slashCommandCard) slashCommandRun(slashCommandCard);
-          return;
+        // A live suggestion command takes the send: the Send button runs the
+        // highlighted command or submits the open parameter form.
+        if (suggestionState.open) {
+          if (suggestionState.mode === 'form') {
+            submitSuggestionForm();
+            return;
+          }
+          if (suggestionState.items.length) {
+            selectSuggestionCommand(suggestionState.activeIndex);
+            return;
+          }
+          closeComposerSuggestions({ focusInput: false });
         }
         var value = input.value.trim();
-        if (!value) return;
-        handleUserMessage(value);
+        var images = pendingImages.slice();
+        if (!value && !images.length) return;
+        if (images.length) takePendingImages();
+        closeComposerSuggestions({ focusInput: false });
+        handleUserMessage(value, images.length ? { images: images } : undefined);
       });
 
       var settingsOverlay = document.getElementById('settings-modal-overlay');
@@ -8862,6 +7982,73 @@
       });
 
       applyAppearanceSettings();
+
+      // Layout and accessibility preferences live on the document element so
+      // the stylesheet reacts immediately; localStorage mirrors them for the
+      // pre-paint script in theme-init.js.
+      var LAYOUT_WIDTH_KEY = 'initium-chat-width';
+      var DENSITY_KEY = 'initium-message-density';
+      var REDUCE_MOTION_KEY = 'initium-reduce-motion';
+      var layoutWidthChoices = Array.prototype.slice.call(document.querySelectorAll('[data-layout-width]'));
+      var densityChoices = Array.prototype.slice.call(document.querySelectorAll('[data-layout-density]'));
+      var reduceMotionToggle = document.getElementById('settings-reduce-motion');
+
+      function storeLayoutPreference(key, value) {
+        try { localStorage.setItem(key, value); } catch (error) { /* best effort */ }
+      }
+
+      function applyLayoutWidth(value) {
+        var next = value === 'wide' ? 'wide' : 'standard';
+        document.documentElement.setAttribute('data-chat-width', next);
+        layoutWidthChoices.forEach(function (choice) {
+          choice.setAttribute('aria-pressed', choice.getAttribute('data-layout-width') === next ? 'true' : 'false');
+        });
+        return next;
+      }
+
+      function applyDensity(value) {
+        var next = value === 'compact' ? 'compact' : 'comfortable';
+        document.documentElement.setAttribute('data-density', next);
+        densityChoices.forEach(function (choice) {
+          choice.setAttribute('aria-pressed', choice.getAttribute('data-layout-density') === next ? 'true' : 'false');
+        });
+        return next;
+      }
+
+      function applyReduceMotion(value) {
+        var next = value === true || value === 'true';
+        document.documentElement.setAttribute('data-reduce-motion', next ? 'true' : 'false');
+        if (reduceMotionToggle) {
+          reduceMotionToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+          reduceMotionToggle.setAttribute('aria-label', translate('settings.reduceMotion'));
+        }
+        return next ? 'true' : 'false';
+      }
+
+      applyLayoutWidth(document.documentElement.getAttribute('data-chat-width') || 'standard');
+      applyDensity(document.documentElement.getAttribute('data-density') || 'comfortable');
+      applyReduceMotion(document.documentElement.getAttribute('data-reduce-motion') || 'false');
+
+      layoutWidthChoices.forEach(function (choice) {
+        choice.addEventListener('click', function () {
+          var value = applyLayoutWidth(choice.getAttribute('data-layout-width'));
+          storeLayoutPreference(LAYOUT_WIDTH_KEY, value);
+        });
+      });
+      densityChoices.forEach(function (choice) {
+        choice.addEventListener('click', function () {
+          var value = applyDensity(choice.getAttribute('data-layout-density'));
+          storeLayoutPreference(DENSITY_KEY, value);
+        });
+      });
+      if (reduceMotionToggle) {
+        reduceMotionToggle.addEventListener('click', function () {
+          var current = document.documentElement.getAttribute('data-reduce-motion') === 'true';
+          var value = applyReduceMotion(!current);
+          storeLayoutPreference(REDUCE_MOTION_KEY, value);
+        });
+      }
+
 var accountToggleBtn = document.getElementById('account-toggle');
         var accountAvatar = document.getElementById('account-avatar');
       var settingsAvatarEl = document.getElementById('settings-avatar');
@@ -9200,9 +8387,11 @@ var accountToggleBtn = document.getElementById('account-toggle');
       function openSettings() {
         if (accountName) applyAccountName(accountName);
         else accountRequest.then(function () { if (accountName) applyAccountName(accountName); });
-        if (opsMenuOpen) setOpsMenuOpen(false);
+        if (contextMenuOpen) setContextMenuOpen(false);
         if (typeof setActionPanelOpen === 'function') setActionPanelOpen(false);
         if (typeof setModelPickerOpen === 'function') setModelPickerOpen(false);
+        if (typeof closeComposerSuggestions === 'function') closeComposerSuggestions({ focusInput: false });
+        if (typeof setEffortPickerOpen === 'function') setEffortPickerOpen(false);
         if (chatMain) chatMain.classList.add('is-settings-open');
         settingsOverlay.classList.add('is-visible');
         if (settingsCloseBtn) settingsCloseBtn.focus();
@@ -9937,6 +9126,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'historyGroups.yesterday': 'Yesterday',
           'historyGroups.thisWeek': 'This week',
           'historyGroups.lastWeek': 'Last week',
+          'historyGroups.thisMonth': 'Earlier this month',
           'historyGroups.lastMonth': 'Last month',
           'actions.delete': 'Delete chat',
           'actions.openToDelete': 'Open a chat to delete',
@@ -9953,7 +9143,63 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'settings.search': 'Search settings',
           'settings.relatedPages': 'Related pages',
           'settings.languageSearch': 'Search languages',
-          'settings.languageAuto': 'Auto Detect'
+          'settings.languageAuto': 'Auto Detect',
+          'sidebar.history': 'History',
+          'settings.subtitle': 'Personalize the look, layout and behaviour of your workspace.',
+          'settings.appearanceDesc': 'Theme, layout and interface preferences are saved on this device.',
+          'settings.themeSection': 'Theme',
+          'settings.layoutSection': 'Layout',
+          'settings.uxSection': 'Interface & accessibility',
+          'settings.chatWidth': 'Chat width',
+          'settings.chatWidthDesc': 'How wide the conversation column can grow on large screens.',
+          'settings.widthStandard': 'Standard',
+          'settings.widthWide': 'Wide',
+          'settings.density': 'Message density',
+          'settings.densityDesc': 'Comfortable adds more breathing room around replies.',
+          'settings.densityComfortable': 'Comfortable',
+          'settings.densityCompact': 'Compact',
+          'settings.reduceMotion': 'Reduce motion',
+          'settings.reduceMotionDesc': 'Tone down animated transitions and effects.',
+          'context.heading': 'Context window',
+          'context.input': 'Input',
+          'context.tool': 'Tools',
+          'context.output': 'Output',
+          'context.working': 'Working',
+          'context.usageLabel': 'Context usage: {used} of {max} tokens, {percent}. Open context details.',
+          'context.usageLabelStatic': 'Context window',
+          'context.chartLabel': 'Context usage breakdown. Input {input}, tools {tool}, output {output} tokens.',
+          'context.noteReal': 'Reading reported by the model for the latest request.',
+          'context.noteEstimated': 'Estimated from the conversation until the next reply.',
+          'composer.openSuggestions': 'Open suggestions',
+          'composer.effort': 'Effort level',
+          'composer.effortCurrent': 'Effort level: {level}',
+          'composer.attach': 'Attach images',
+          'composer.attachTitle': 'Images',
+          'composer.removeImage': 'Remove image',
+          'composer.imageLimit': 'You can attach up to 4 images per message.',
+          'composer.imageTypeError': 'Only PNG, JPEG, WebP and GIF images are supported.',
+          'composer.imageTooLarge': 'One of the images is too large (max 8 MB before compression).',
+          'composer.imageReadError': 'Could not read that image.',
+          'effort.chat': 'Chat',
+          'effort.chatDesc': 'No tools — direct answers only',
+          'effort.mini': 'Mini agent',
+          'effort.miniDesc': 'All tools, fast and minimal',
+          'effort.agent': 'Agent',
+          'effort.agentDesc': 'Full tools and full capability',
+          'suggestions.title': 'Suggestions',
+          'suggestions.hint': '↑↓ navigate · Enter select · Esc close',
+          'suggestions.empty': 'No matching suggestions.',
+          'suggestions.back': 'Back to suggestions',
+          'suggestions.run': 'Send',
+          'suggestions.formHint': 'Tab to move · Enter to send',
+          'suggestions.optional': 'optional',
+          'suggestions.renameError': 'Could not rename chat.',
+          'chat.thought': 'Thought',
+          'chat.copyCode': 'Copy code',
+          'chat.copyTable': 'Copy table',
+          'chat.table': 'Table',
+          'chat.viewImage': 'View image',
+          'chat.imagePreview': 'Image preview'
         },
         ro: {
           'nav.general': 'General',
@@ -10351,6 +9597,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
         // needs a repaint after a language switch like the static labels get
         // from translateElement().
         if (typeof paintContextUsage === 'function') paintContextUsage();
+        if (typeof refreshEffortPicker === 'function') refreshEffortPicker();
+        if (typeof refreshAttachmentStrip === 'function' && typeof pendingImages !== 'undefined' && pendingImages.length) refreshAttachmentStrip();
         if (autoLanguageOption) autoLanguageOption.textContent = translate('settings.languageAuto');
         var typeLabel = accountType === 'Premium ultra' ? translate('account.premiumUltra') : translate('account.standard');
         if (settingsAccountTypeEl) settingsAccountTypeEl.textContent = typeLabel;
@@ -10381,6 +9629,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           if (typeof refreshStorageStats === 'function') refreshStorageStats();
           if (typeof refreshChatActionAvailability === 'function') refreshChatActionAvailability();
           if (typeof refreshModelSettingsLabels === 'function') refreshModelSettingsLabels();
+          if (typeof suggestionState !== 'undefined' && suggestionState.open) {
+            if (suggestionState.mode === 'form' && suggestionState.command) openSuggestionForm(suggestionState.command);
+            else renderSuggestionList(suggestionState.query, suggestionState.inlineRest);
+          }
           if (typeof refreshServiceStatus === 'function' && activeSettingsCategory === 'status') {
             refreshServiceStatus();
           }

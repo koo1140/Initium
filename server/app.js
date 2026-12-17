@@ -35,7 +35,9 @@ function createApp() {
   app.use(enforceHttps);
   app.use(securityHeaders);
   app.use(compression());
-  app.use(express.json({ limit: '2mb' }));
+  // Image attachments travel as base64 data URLs inside the JSON body, so the
+  // limit needs room for a few images plus the message text.
+  app.use(express.json({ limit: '25mb' }));
   app.use(cookieParser());
   app.use((req, res, next) => {
     if (!needsSession(req)) return next();

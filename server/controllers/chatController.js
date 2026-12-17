@@ -15,24 +15,106 @@ const db = require('../db/client');
 // The built-in prompt describes the job and the app's tools. The identity file
 // (INITIUM.md) is layered on top of it at the start of every turn, so who the
 // assistant is can change without touching this code.
-function buildCoreSystemPrompt() {
-  return 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ' +
-  'Use the ask_question tool whenever you have questions or a decision to make that belongs to the user — missing details, a choice between options, clarification, or a preference only they can settle. Ask through the tool instead of listing questions as plain text. ' +
-  'If you have more than one thing to ask, put every question in a single ask_question call as separate entries in the questions array — never ask one, wait, then call the tool again for the next one. ' +
-  'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables. ' +
-  (isFileToolEnabled()
-    ? 'You have direct access to the project workspace through the list_files, read_file, grep, write_file, and edit_file tools. When the user asks you to create, change, fix, refactor, or delete code or files, actually make the change with those tools instead of only describing it or saying you cannot edit files. Do not ask for permission before making a change the user already asked for: make it, verify it, and report what changed. Read an existing file before editing it, use grep to find where something lives instead of reading whole files, use edit_file for targeted changes (by find text, or by start_line/end_line for a region you do not want to copy back), and write_file for new files or full rewrites. Verify the result with tests or a command when possible. '
-    : '') +
-  (isWebToolEnabled()
-    ? 'You can fetch pages and API responses from the web with the fetch_url tool when the answer depends on something outside this workspace (documentation, an RFC, an error message). Prefer a source you can name over guessing, and say which URL you used. Private and loopback addresses cannot be fetched. '
-    : '') +
-  (isShellToolEnabled()
-    ? 'You can run commands in the project workspace with the run_command tool when the user asks you to inspect, test, build, or change the project. Use it instead of guessing about files or command output. Commands are non-interactive, so never start a long-running server or a command that waits for input. '
-    : '') +
-  REPLY_SYNTAX_PROMPT;
+function buildCoreSystemPrompt(effort) {
+  const mode = effort === 'chat' || effort === 'mini' ? effort : 'agent';
+  const toolsEnabled = mode !== 'chat';
+  let prompt = 'You are Initium, a helpful, concise assistant. Keep answers short and direct unless asked for detail. ';
+  if (toolsEnabled) {
+    prompt +=
+      'Use the ask_question tool whenever you have questions or a decision to make that belongs to the user — missing details, a choice between options, clarification, or a preference only they can settle. Ask through the tool instead of listing questions as plain text. ' +
+      'If you have more than one thing to ask, put every question in a single ask_question call as separate entries in the questions array — never ask one, wait, then call the tool again for the next one. ';
+  } else {
+    prompt += 'You are in chat mode: answer directly from your own knowledge without calling tools. No tools are available in this mode, so do not try to browse, run commands, or edit files. ';
+  }
+  prompt += 'You can format replies with standard markdown: bold, italic, `code`, fenced code blocks, links, lists, tables. ';
+  if (toolsEnabled) {
+    if (isFileToolEnabled()) {
+      prompt += 'You have direct access to the project workspace through the list_files, read_file, grep, write_file, and edit_file tools. When the user asks you to create, change, fix, refactor, or delete code or files, actually make the change with those tools instead of only describing it or saying you cannot edit files. Do not ask for permission before making a change the user already asked for: make it, verify it, and report what changed. Read an existing file before editing it, use grep to find where something lives instead of reading whole files, use edit_file for targeted changes (by find text, or by start_line/end_line for a region you do not want to copy back), and write_file for new files or full rewrites. Verify the result with tests or a command when possible. ';
+    }
+    if (isWebToolEnabled()) {
+      prompt += 'You can fetch pages and API responses from the web with the fetch_url tool when the answer depends on something outside this workspace (documentation, an RFC, an error message). Prefer a source you can name over guessing, and say which URL you used. Private and loopback addresses cannot be fetched. ';
+    }
+    if (isShellToolEnabled()) {
+      prompt += 'You can run commands in the project workspace with the run_command tool when the user asks you to inspect, test, build, or change the project. Use it instead of guessing about files or command output. Commands are non-interactive, so never start a long-running server or a command that waits for input. ';
+    }
+  }
+  if (mode === 'mini') {
+    prompt += 'Effort level: mini agent. Work fast and keep it to the bare minimum: make as few tool calls and steps as possible, skip optional exploration and polish, and return a short, direct result. ';
+  }
+  return prompt + REPLY_SYNTAX_PROMPT;
 }
 
+// Agent effort levels:
+//   chat       - plain conversation, no tool definitions are sent
+//   mini       - all tools, plus instructions to finish fast with minimal work
+//   agent      - the default behaviour, all tools with no extra instructions
+function normalizeEffort(value) {
+  return value === 'chat' || value === 'mini' ? value : 'agent';
+}
+
+const MAX_IMAGES = 4;
 const MAX_MESSAGE_LENGTH = 4000;
+const MAX_IMAGE_DATA_URL_CHARS = 6 * 1024 * 1024;
+const MAX_IMAGES_TOTAL_CHARS = 12 * 1024 * 1024;
+const IMAGE_DATA_URL = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+function sanitizeImages(raw) {
+  if (raw == null) return { images: [] };
+  if (!Array.isArray(raw)) return { error: 'Images must be an array.' };
+  if (raw.length > MAX_IMAGES) return { error: `At most ${MAX_IMAGES} images can be attached.` };
+  const images = [];
+  let totalChars = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || typeof item.dataUrl !== 'string') {
+      return { error: 'Invalid image attachment.' };
+    }
+    const dataUrl = item.dataUrl.trim();
+    if (!IMAGE_DATA_URL.test(dataUrl)) {
+      return { error: 'Images must be PNG, JPEG, WebP, or GIF data URLs.' };
+    }
+    if (dataUrl.length > MAX_IMAGE_DATA_URL_CHARS) {
+      return { error: 'One of the attached images is too large.' };
+    }
+    totalChars += dataUrl.length;
+    if (totalChars > MAX_IMAGES_TOTAL_CHARS) {
+      return { error: 'The attached images are too large together.' };
+    }
+    const match = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(dataUrl);
+    images.push({
+      dataUrl,
+      name: typeof item.name === 'string' ? item.name.trim().slice(0, 120) : '',
+      type: match ? match[1].toLowerCase() : 'image/png',
+    });
+  }
+  return { images };
+}
+
+function toModelMessage(message) {
+  if (message && message.role === 'user' && Array.isArray(message.images) && message.images.length) {
+    const parts = [{
+      type: 'text',
+      text: typeof message.content === 'string' && message.content.trim()
+        ? message.content
+        : 'Describe the attached image(s).',
+    }];
+    message.images.forEach((image) => {
+      if (image && typeof image.dataUrl === 'string' && image.dataUrl) {
+        parts.push({ type: 'image_url', image_url: { url: image.dataUrl } });
+      }
+    });
+    return { role: 'user', content: parts };
+  }
+  return { role: message.role, content: message.content };
+}
+
+function estimateHistoryMessageTokens(message) {
+  if (!message) return 0;
+  if (Array.isArray(message.images) && message.images.length) {
+    return usageService.estimateTokens(message.content) + message.images.length * 800;
+  }
+  return usageService.estimateTokens(message.content);
+}
+
 // Optional cap on tool-call rounds per turn. Unset (or 0) means no cap:
 // the loop already ends when the model stops calling tools, a repeat call
 // forces a final answer, or a terminal tool returns.
@@ -56,7 +138,7 @@ function trimHistoryToBudget(history, maxTokens) {
   let used = 0;
   for (let i = history.length - 1; i >= 0; i--) {
     const message = history[i];
-    const tokens = usageService.estimateTokens(message.content);
+    const tokens = estimateHistoryMessageTokens(message);
     if (kept.length && used + tokens > budget) break;
     kept.unshift(message);
     used += tokens;
@@ -65,6 +147,29 @@ function trimHistoryToBudget(history, maxTokens) {
 }
 
 const TITLE_SYSTEM_PROMPT = 'Summarize the following exchange as a short chat title: 3-6 words, no quotes, no trailing punctuation, no prefix like "Title:". Reply with only the title.';
+
+// The last real prompt reading stored with an answer row, in the simple shape
+// the simplified context meter consumes.
+function latestStoredContext(activityList, fallbackMaxTokens) {
+  for (const entry of activityList || []) {
+    if (!entry || entry.kind !== 'answer') continue;
+    const context = entry.context || (entry.details && entry.details.context);
+    if (!context || typeof context !== 'object') continue;
+    const input = Number(context.windowInput);
+    const tool = Number(context.windowTool);
+    const output = Number(context.windowOutput);
+    if (!Number.isFinite(input) && !Number.isFinite(tool)) continue;
+    const maxTokens = Number(context.maxTokens);
+    return {
+      input: Math.max(0, Number.isFinite(input) ? input : 0),
+      tool: Math.max(0, Number.isFinite(tool) ? tool : 0),
+      output: Number.isFinite(output) ? Math.max(0, output) : 0,
+      maxTokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : fallbackMaxTokens,
+      real: true,
+    };
+  }
+  return null;
+}
 
 function validateMessage(message) {
   if (typeof message !== 'string') return 'Message is required.';
@@ -210,14 +315,29 @@ async function sendMessage(req, res, next) {
   const clientRequestId = typeof rawClientRequestId === 'string' && rawClientRequestId.length <= 100
     ? rawClientRequestId
     : null;
+  const effort = normalizeEffort(req.body && req.body.effort);
   const requestedRetry = Boolean(retryOf) || Boolean(req.body && req.body.retry === true);
   const isEdit = !requestedRetry && Boolean(req.body && req.body.edit === true);
   let isRetry = requestedRetry;
   let trimmedMessage = '';
+  let images = [];
   if (!isRetry) {
-    const validationError = validateMessage(message);
-    if (validationError) return res.status(400).json({ error: validationError });
-    trimmedMessage = message.trim();
+    const sanitized = sanitizeImages(req.body && req.body.images);
+    if (sanitized.error) return res.status(400).json({ error: sanitized.error });
+    images = sanitized.images;
+    if (images.length) {
+      if (message != null && typeof message !== 'string') {
+        return res.status(400).json({ error: 'Message must be text.' });
+      }
+      trimmedMessage = typeof message === 'string' ? message.trim() : '';
+      if (trimmedMessage.length > MAX_MESSAGE_LENGTH) {
+        return res.status(400).json({ error: `Message is too long (max ${MAX_MESSAGE_LENGTH} characters).` });
+      }
+    } else {
+      const validationError = validateMessage(message);
+      if (validationError) return res.status(400).json({ error: validationError });
+      trimmedMessage = message.trim();
+    }
   }
   if (isEdit && !conversationId) {
     return res.status(400).json({ error: 'conversationId is required to edit a message.' });
@@ -501,7 +621,10 @@ async function sendMessage(req, res, next) {
       if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
     } else {
       if (isRetry) return res.status(400).json({ error: 'conversationId is required to retry a reply.' });
-      activeConversationId = await conversations.createConversation(req.user.id, trimmedMessage);
+      activeConversationId = await conversations.createConversation(
+        req.user.id,
+        trimmedMessage || (images.length ? 'Image' : ''),
+      );
     }
 
     // Publish the turn before the first model call so a client that switches
@@ -527,12 +650,22 @@ async function sendMessage(req, res, next) {
       modelHistory = await conversations.getConversationHistory(activeConversationId);
     } else {
       modelHistory = await conversations.getConversationHistory(activeConversationId);
-      await conversations.saveMessage(activeConversationId, 'user', trimmedMessage, null, null, null, null, clientRequestId);
+      await conversations.saveMessage(
+        activeConversationId,
+        'user',
+        trimmedMessage,
+        null,
+        null,
+        null,
+        null,
+        clientRequestId,
+        images,
+      );
       // The conversation is "used" from the moment the message is sent, not
       // when the answer comes back: the history is ordered by this stamp, and
       // the chat you just wrote in has to be the one on top of the list.
       await conversations.touchConversation(activeConversationId);
-      modelHistory = modelHistory.concat([{ role: 'user', content: trimmedMessage }]);
+      modelHistory = modelHistory.concat([{ role: 'user', content: trimmedMessage, images }]);
     }
 
     // Read the identity file now, once per turn: editing INITIUM.md changes
@@ -542,14 +675,17 @@ async function sendMessage(req, res, next) {
     const bounded = trimHistoryToBudget(modelHistory, MAX_CONTEXT_TOKENS);
     answerContext.messages = bounded.messages.length;
     answerContext.omitted = bounded.omitted;
-    const modelMessages = [{ role: 'system', content: combinePrompts(buildCoreSystemPrompt(), identity) }];
+    const chatModeRule = effort === 'chat'
+      ? '\n\nNo tools are available in this turn. Ignore any instruction to use tools, do not call tools or write tool-call markup, and answer directly in plain text.'
+      : '';
+    const modelMessages = [{ role: 'system', content: combinePrompts(buildCoreSystemPrompt(effort), identity) + chatModeRule }];
     if (bounded.omitted > 0) {
       modelMessages.push({
         role: 'system',
         content: `The first ${bounded.omitted} message(s) of this conversation were omitted to fit the context window. Continue from the recent messages below.`,
       });
     }
-    modelMessages.push(...bounded.messages);
+    modelMessages.push(...bounded.messages.map(toModelMessage));
 
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -579,6 +715,7 @@ async function sendMessage(req, res, next) {
 
     const toolCalls = [];
     const seenCalls = new Set();
+    const toolsEnabled = effort !== 'chat';
     let forceFinalAnswer = false;
     let lastSimplifiedAt = turnStartedAt;
     let reportedActionCount = 0;
@@ -586,7 +723,7 @@ async function sendMessage(req, res, next) {
     const injectSteeredMessages = () => {
       const pending = activeTurns.drainMessages(req.user.id, activeConversationId);
       for (const msg of pending) {
-        modelMessages.push({ role: 'user', content: msg.content });
+        modelMessages.push(toModelMessage({ role: 'user', content: msg.content, images: msg.images }));
         trace.push({ type: 'steer', messageId: msg.id, content: msg.content });
         sendEvent({ type: 'steer', messageId: msg.id, content: msg.content, conversationId: activeConversationId });
       }
@@ -611,32 +748,40 @@ async function sendMessage(req, res, next) {
         provider: chatModel.provider,
         model: chatModel.modelId,
         messages: modelMessages,
-        tools: forceFinalAnswer ? undefined : TOOL_DEFINITIONS,
+        tools: toolsEnabled && !forceFinalAnswer ? TOOL_DEFINITIONS : undefined,
         sessionId: activeConversationId,
         onUsage: addAnswerUsage,
+        onReasoning: (delta) => sendEvent({ type: 'reasoning_delta', delta, conversationId: activeConversationId }),
         onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
       });
       const now = Date.now();
       const seconds = Math.max(1, Math.round((now - lastSimplifiedAt) / 1000));
-      const pendingActions = (reply.tool_calls || []).length;
+      const replyToolCalls = toolsEnabled ? (reply.tool_calls || []) : [];
+      const pendingActions = replyToolCalls.length;
       const actions = toolCalls.length - reportedActionCount + pendingActions;
       lastSimplifiedAt = now;
       reportedActionCount = toolCalls.length + pendingActions;
+      // Reasoning comes before the round's tools/prose in the timeline, so
+      // the saved trace puts it ahead of the simplified label and tool calls.
+      if (reply.reasoning) {
+        trace.push({ type: 'reasoning', content: reply.reasoning, round: round + 1 });
+      }
       // Prose the model wrote alongside a tool call is part of the turn and
       // must stay in order with the tools. The browser streams it live; this
       // trace entry is what lets a reloaded chat put it back between the
       // calls instead of dropping it or moving it to the bottom.
       generationTimes.push(seconds);
       trace.push({ type: 'simplified', seconds, actions });
-      if (reply.content && reply.tool_calls && reply.tool_calls.length) {
+      if (reply.content && replyToolCalls.length) {
         trace.push({ type: 'text', content: reply.content, round: round + 1 });
       }
       sendEvent({ type: 'simplified', seconds, actions, conversationId: activeConversationId });
 
-      if (!reply.tool_calls || reply.tool_calls.length === 0) {
+      if (!replyToolCalls.length) {
         const replyText = reply.content || "I don't have a response for that.";
         return await finishTurn(replyText, toolCalls);
       }
+      reply.tool_calls = replyToolCalls;
 
       modelMessages.push({
         role: 'assistant',
@@ -722,11 +867,15 @@ async function sendMessage(req, res, next) {
       tools: undefined,
       sessionId: activeConversationId,
       onUsage: addAnswerUsage,
+      onReasoning: (delta) => sendEvent({ type: 'reasoning_delta', delta, conversationId: activeConversationId }),
       onToken: (token) => sendEvent({ type: 'token', delta: token, conversationId: activeConversationId }),
     });
     const now = Date.now();
     const seconds = Math.max(1, Math.round((now - lastSimplifiedAt) / 1000));
     const actions = toolCalls.length - reportedActionCount;
+    if (finalReply.reasoning) {
+      trace.push({ type: 'reasoning', content: finalReply.reasoning, round: MAX_TOOL_ROUNDS + 1 });
+    }
     generationTimes.push(seconds);
     trace.push({ type: 'simplified', seconds, actions });
     sendEvent({ type: 'simplified', seconds, actions, conversationId: activeConversationId });
@@ -1273,8 +1422,17 @@ async function steerMessage(req, res, next) {
   try {
     const { conversationId, message } = req.body || {};
     if (!conversationId) return res.status(400).json({ error: 'conversationId is required.' });
-    const validationError = validateMessage(message);
-    if (validationError) return res.status(400).json({ error: validationError });
+    const sanitized = sanitizeImages(req.body && req.body.images);
+    if (sanitized.error) return res.status(400).json({ error: sanitized.error });
+    const images = sanitized.images;
+    if (!images.length) {
+      const validationError = validateMessage(message);
+      if (validationError) return res.status(400).json({ error: validationError });
+    }
+    const trimmedMessage = typeof message === 'string' ? message.trim() : '';
+    if (trimmedMessage.length > MAX_MESSAGE_LENGTH) {
+      return res.status(400).json({ error: `Message is too long (max ${MAX_MESSAGE_LENGTH} characters).` });
+    }
 
     const owns = await conversations.ownsConversation(req.user.id, conversationId);
     if (!owns) return res.status(404).json({ error: 'Conversation not found.' });
@@ -1284,13 +1442,15 @@ async function steerMessage(req, res, next) {
       return res.status(409).json({ error: 'No active turn to steer.', active: false });
     }
 
-    const trimmedMessage = message.trim();
-    const userMessageId = await conversations.saveMessage(conversationId, 'user', trimmedMessage, null);
+    const userMessageId = await conversations.saveMessage(
+      conversationId, 'user', trimmedMessage, null, null, null, null, null, images,
+    );
     await conversations.touchConversation(conversationId);
 
     const queued = activeTurns.pushMessage(req.user.id, conversationId, {
       id: userMessageId,
       content: trimmedMessage,
+      images,
     });
     if (!queued) {
       // Turn ended between the check and the push: tell the client to send normally.
@@ -1328,6 +1488,7 @@ async function getConversation(req, res, next) {
     // denominator even before the first activity row is rendered.
     conversation.activity = await activityService.listActivity(req.user.id, conversation.id);
     conversation.contextWindow = MAX_CONTEXT_TOKENS;
+    conversation.context = latestStoredContext(conversation.activity, MAX_CONTEXT_TOKENS);
     res.json(conversation);
   } catch (error) {
     next(error);

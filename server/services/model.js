@@ -127,8 +127,20 @@ function getCloudModelStatus() {
 }
 
 function estimateTokens(value) {
-  const text = typeof value === 'string' ? value : JSON.stringify(value == null ? '' : value);
-  return text ? Math.max(1, Math.ceil(text.length / 4)) : 0;
+  if (value == null || value === '') return 0;
+  if (typeof value === 'string') return value ? Math.max(1, Math.ceil(value.length / 4)) : 0;
+  if (Array.isArray(value)) {
+    return value.reduce((total, item) => total + estimateTokens(item), 0);
+  }
+  if (typeof value === 'object') {
+    if (value.type === 'image_url') return 800;
+    if (typeof value.dataUrl === 'string' && value.dataUrl.indexOf('data:image/') === 0) return 800;
+    if (value.type === 'text' && typeof value.text === 'string') return estimateTokens(value.text);
+    let total = 0;
+    for (const item of Object.values(value)) total += estimateTokens(item);
+    return total;
+  }
+  return estimateTokens(String(value));
 }
 
 // Some models write their tool calls into the reply text as DSML markup
@@ -193,7 +205,7 @@ function unavailableError(reason, config) {
   return unavailable;
 }
 
-async function runCompletion(config, { messages, tools, maxTokens, onToken, onUsage, timeoutMs, headers }) {
+async function runCompletion(config, { messages, tools, maxTokens, onToken, onReasoning, onUsage, timeoutMs, headers }) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -249,6 +261,7 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
   const decoder = new TextDecoder();
   let buffer = '';
   let content = '';
+  let reasoning = '';
   let reportedUsage = null;
   const toolCalls = [];
   let dsmlSeen = false;
@@ -263,6 +276,103 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
       return existing === -1 ? toolCalls.length : existing;
     }
     return Math.max(0, toolCalls.length - 1);
+  }
+
+  let pendingContent = '';
+  let inThink = false;
+
+  function emitReasoning(text) {
+    if (!text) return;
+    reasoning += text;
+    if (onReasoning) onReasoning(text, reasoning);
+  }
+
+  function emitContent(text) {
+    if (!text) return;
+    content += text;
+    if (!dsmlSeen && DSML_START.test(content)) dsmlSeen = true;
+    if (onToken && !dsmlSeen) onToken(text, content);
+  }
+
+  function partialTagIndex(text, closing) {
+    const idx = text.lastIndexOf('<');
+    if (idx === -1) return -1;
+    const tail = text.slice(idx);
+    const pattern = closing
+      ? /^<\/(?:t(?:h(?:i(?:n(?:k)?)?)?)?)?\s*$/i
+      : /^<(?:t(?:h(?:i(?:n(?:k)?)?)?)?)?\s*$/i;
+    return pattern.test(tail) ? idx : -1;
+  }
+
+  function feedContent(piece) {
+    pendingContent += piece || '';
+    while (pendingContent) {
+      if (!inThink) {
+        const open = /<think(?:\s[^>]*)?>/i.exec(pendingContent);
+        if (open) {
+          if (open.index > 0) emitContent(pendingContent.slice(0, open.index));
+          pendingContent = pendingContent.slice(open.index + open[0].length);
+          inThink = true;
+          continue;
+        }
+        const hold = partialTagIndex(pendingContent, false);
+        if (hold !== -1) {
+          if (hold > 0) emitContent(pendingContent.slice(0, hold));
+          pendingContent = pendingContent.slice(hold);
+          break;
+        }
+        emitContent(pendingContent);
+        pendingContent = '';
+      } else {
+        const close = /<\/think\s*>/i.exec(pendingContent);
+        if (close) {
+          if (close.index > 0) emitReasoning(pendingContent.slice(0, close.index));
+          pendingContent = pendingContent.slice(close.index + close[0].length);
+          inThink = false;
+          continue;
+        }
+        const hold = partialTagIndex(pendingContent, true);
+        if (hold !== -1) {
+          if (hold > 0) emitReasoning(pendingContent.slice(0, hold));
+          pendingContent = pendingContent.slice(hold);
+          break;
+        }
+        emitReasoning(pendingContent);
+        pendingContent = '';
+      }
+    }
+  }
+
+  function collectReasoning(value, depth) {
+    if (value == null || depth > 4) return '';
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) return value.map((item) => collectReasoning(item, depth + 1)).join('');
+    if (typeof value === 'object') {
+      if (typeof value.text === 'string') return value.text;
+      if (typeof value.reasoning_content === 'string') return value.reasoning_content;
+      if (typeof value.reasoning === 'string') return value.reasoning;
+      if (typeof value.thinking === 'string') return value.thinking;
+      if (typeof value.summary === 'string') return value.summary;
+      let out = '';
+      for (const key of ['reasoning_details', 'reasoning', 'thinking', 'reasoning_content']) {
+        if (value[key] != null) out += collectReasoning(value[key], depth + 1);
+      }
+      return out;
+    }
+    return '';
+  }
+
+  function extractReasoningText(delta) {
+    for (const key of ['reasoning_content', 'reasoning', 'thinking']) {
+      if (typeof delta[key] === 'string' && delta[key]) return delta[key];
+    }
+    for (const key of ['reasoning_details', 'reasoning', 'thinking', 'reasoning_content']) {
+      if (delta[key] != null && typeof delta[key] !== 'string') {
+        const text = collectReasoning(delta[key], 0);
+        if (text) return text;
+      }
+    }
+    return '';
   }
 
   function processLine(line) {
@@ -303,13 +413,26 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
       }
     }
 
-    const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
+    const choice = chunk.choices && chunk.choices[0];
+    const delta = choice && (choice.delta || choice.message);
     if (!delta) return;
 
-    if (delta.content) {
-      content += delta.content;
-      if (!dsmlSeen && DSML_START.test(content)) dsmlSeen = true;
-      if (onToken && !dsmlSeen) onToken(delta.content, content);
+    const reasoningDelta = extractReasoningText(delta);
+    if (reasoningDelta) emitReasoning(reasoningDelta);
+
+    if (typeof delta.content === 'string') {
+      feedContent(delta.content);
+    } else if (Array.isArray(delta.content)) {
+      for (const part of delta.content) {
+        if (!part) continue;
+        if (typeof part === 'string') {
+          feedContent(part);
+        } else if (typeof part.text === 'string') {
+          const kind = String(part.type || '').toLowerCase();
+          if (kind.includes('reason') || kind.includes('think')) emitReasoning(part.text);
+          else feedContent(part.text);
+        }
+      }
     }
 
     if (Array.isArray(delta.tool_calls)) {
@@ -339,6 +462,11 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
     if (part.done) break;
   }
   if (buffer.trim()) processLine(buffer.trimEnd());
+  if (pendingContent) {
+    if (inThink) emitReasoning(pendingContent);
+    else emitContent(pendingContent);
+    pendingContent = '';
+  }
 
   // Calls written as DSML text are real intent even when the model also sent
   // structured calls. They run as tool steps, and the markup never reaches
@@ -379,6 +507,7 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onUs
   return {
     role: 'assistant',
     content: content || null,
+    reasoning: reasoning || null,
     tool_calls: toolCalls.length ? toolCalls : undefined,
   };
 }

@@ -94,6 +94,11 @@ async function migrate() {
   // turn it already saved instead of creating a second conversation.
   await addColumn('ALTER TABLE messages ADD COLUMN client_request_id TEXT');
 
+  // Image attachments for a user message, stored as a JSON array of
+  // { dataUrl, name, type } objects. The model receives them as image_url
+  // content parts on the turns that follow.
+  await addColumn('ALTER TABLE messages ADD COLUMN images TEXT');
+
   // 'auto' = generated from the first exchange, 'user' = typed by the user.
   // A generated title must never overwrite a title the user chose.
   await addColumn("ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'auto'");
