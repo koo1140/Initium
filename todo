@@ -1,12 +1,20 @@
-ill have to update settings 
+update settings (theme/layout/UI/UX)
 
 
-smart suggestions (non AI), 
-agent settings in input bar, 
-remove activities,
- remake context window calculator from ground up 
- + image inputs 
- + assistant response md highlighting and display and tool calls collapse 
+smart suggestions (non AI) it should be much more advanced. also have a bigger list of suggestions and smarter input bar conditioned on the suggestion with mini-input bars like a slash command on discord.
 
- make search chat and chat history load in chunks. 
- make chat history have some separators that show like "today", "yesterday", "this week", "last week", "last month" then "{date}" (based on month) and if no today then doesnt show the separator etc.
+upgrade slash command recognition
++ when you click '+' for cards, the slash '/' appears in chat. and it also has some suggestions above it.
+
+agent settings in input bar (effort level): 'chat' - it has no tools, 'mini agent' - it has all tools but should do the work fast and bare minimum, 'agent' - should be exactly like it is right now, with tools, no extra instructions.
+
+remove activities
+remake context window calculator from ground up simplified
+ + image inputs
+ + assistant response md highlighting make pretty/spacious/paragraphing/fix the processing and display and ALL tool calls collapse into one 'Existed for x sec · y actions' where y is tool count.
+ + show model reasoning for each tool and response in a separate tool alike element "Thought" and it has the symbol of a brain.
+
+  
+ improve the look of chat history have some separators that show like "today", "yesterday", "this week", "last week", "last month" then "{date}" (based on month) and if no today then doesnt show the separator etc. so it doesnt look like 'Utilities' and we have a 'History' same as 'Utilities' for chat history. but separators shouldnt be same UI element. i also ahve two last month, one is 'last motnh' the other is '{date of last month}'
+
+ make history-item-menu-open a bit darker background.
