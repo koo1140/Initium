@@ -99,6 +99,12 @@ async function migrate() {
   // content parts on the turns that follow.
   await addColumn('ALTER TABLE messages ADD COLUMN images TEXT');
 
+  // Categorized token usage for one assistant turn
+  // ({ inputTokens, toolTokens, outputTokens, thinkingTokens }). Summing
+  // these over a chat gives its cumulative session breakdown without
+  // counting previous replies or tool payloads as fresh input.
+  await addColumn('ALTER TABLE messages ADD COLUMN usage TEXT');
+
   // 'auto' = generated from the first exchange, 'user' = typed by the user.
   // A generated title must never overwrite a title the user chose.
   await addColumn("ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'auto'");

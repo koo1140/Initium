@@ -277,11 +277,11 @@ async function getAssistantMessageContext(userId, conversationId, messageId) {
   };
 }
 
-async function saveMessage(conversationId, role, content, toolCalls, generationTimes, trace, question, clientRequestId, images) {
+async function saveMessage(conversationId, role, content, toolCalls, generationTimes, trace, question, clientRequestId, images, usage) {
   const id = crypto.randomUUID();
   await db.execute({
-    sql: `INSERT INTO messages (id, conversation_id, role, content, images, tool_calls, generation_times, trace, question, client_request_id, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))`,
+    sql: `INSERT INTO messages (id, conversation_id, role, content, images, tool_calls, generation_times, trace, question, client_request_id, usage, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))`,
     args: [
       id,
       conversationId,
@@ -293,9 +293,62 @@ async function saveMessage(conversationId, role, content, toolCalls, generationT
       trace ? JSON.stringify(trace) : null,
       question ? JSON.stringify(question) : null,
       clientRequestId || null,
+      usage && typeof usage === 'object' ? JSON.stringify(usage) : null,
     ],
   });
   return id;
+}
+
+// Sum the categorized usage saved on every assistant message of a chat. It is
+// the authoritative session total: retries and edits delete the assistant
+// messages they replace, so their cost drops out automatically instead of
+// being counted a second time.
+async function getConversationUsage(conversationId) {
+  const result = await db.execute({
+    sql: "SELECT usage, trace FROM messages WHERE conversation_id = ? AND role = 'assistant' AND usage IS NOT NULL",
+    args: [conversationId],
+  });
+  const total = { inputTokens: 0, toolTokens: 0, outputTokens: 0, thinkingTokens: 0 };
+  for (const row of result.rows) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(row.usage);
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    // Replies saved before providers without a reasoning-token breakdown were
+    // handled have thinkingTokens at 0 even though their trace holds the
+    // streamed reasoning. Recover that slice from the trace on read instead
+    // of making the session total stay at zero forever.
+    const thinking = Math.max(0, Number(parsed.thinkingTokens) || 0);
+    const output = Math.max(0, Number(parsed.outputTokens) || 0);
+    if (!thinking && row.trace) {
+      let trace = null;
+      try {
+        trace = JSON.parse(row.trace);
+      } catch {
+        trace = null;
+      }
+      if (Array.isArray(trace)) {
+        const reasoningText = trace
+          .filter((entry) => entry && entry.type === 'reasoning' && typeof entry.content === 'string')
+          .map((entry) => entry.content)
+          .join('\n');
+        if (reasoningText.trim()) {
+          const estimate = Math.max(1, Math.ceil(reasoningText.length / 4));
+          const moved = Math.min(output, estimate);
+          parsed.thinkingTokens = moved;
+          parsed.outputTokens = output - moved;
+        }
+      }
+    }
+    ['inputTokens', 'toolTokens', 'outputTokens', 'thinkingTokens'].forEach((key) => {
+      total[key] += Math.max(0, Number(parsed[key]) || 0);
+    });
+  }
+  total.totalTokens = total.inputTokens + total.toolTokens + total.outputTokens + total.thinkingTokens;
+  return total;
 }
 
 async function updateLastAssistantMessage(conversationId, content) {
@@ -461,6 +514,7 @@ module.exports = {
   updateTitle,
   getTitleSource,
   getConversationHistory,
+  getConversationUsage,
   getAssistantMessageContext,
   saveMessage,
   updateLastAssistantMessage,

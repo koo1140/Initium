@@ -148,6 +148,103 @@ function trimHistoryToBudget(history, maxTokens) {
 
 const TITLE_SYSTEM_PROMPT = 'Summarize the following exchange as a short chat title: 3-6 words, no quotes, no trailing punctuation, no prefix like "Title:". Reply with only the title.';
 
+// Token estimates used only to decide how a reported total is split between
+// categories. The provider's number stays authoritative: the weights merely
+// distribute it, so the parts always add back up to what was billed.
+function estimateContextTokens(value) {
+  if (value == null || value === '') return 0;
+  if (typeof value === 'string') return value ? Math.max(1, Math.ceil(value.length / 4)) : 0;
+  if (Array.isArray(value)) {
+    return value.reduce((total, item) => total + estimateContextTokens(item), 0);
+  }
+  if (typeof value === 'object') {
+    if (value.type === 'image_url') return 800;
+    if (typeof value.dataUrl === 'string' && value.dataUrl.indexOf('data:image/') === 0) return 800;
+    if (value.type === 'text' && typeof value.text === 'string') return estimateContextTokens(value.text);
+    let total = 0;
+    for (const item of Object.values(value)) total += estimateContextTokens(item);
+    return total;
+  }
+  return estimateContextTokens(String(value));
+}
+
+// Weights for the categorized prompt of one model call. Previous model prose
+// and tool calls belong to Output (the model generated both), tool results
+// belong to Tools, and the system/user text is the actual Input. This is what
+// keeps a later round's prompt from relabeling earlier assistant output as
+// fresh input or as tool tokens.
+function promptCategoryWeights(messages) {
+  const weights = { inputTokens: 0, toolTokens: 0, outputTokens: 0 };
+  for (const message of messages || []) {
+    if (!message) continue;
+    if (message.role === 'tool') {
+      weights.toolTokens += estimateContextTokens(message.content);
+    } else if (message.role === 'assistant') {
+      if (message.content) weights.outputTokens += estimateContextTokens(message.content);
+      if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
+        weights.outputTokens += estimateContextTokens(message.tool_calls);
+      }
+    } else {
+      weights.inputTokens += estimateContextTokens(message.content);
+    }
+  }
+  return weights;
+}
+
+function allocateTokenParts(total, weights) {
+  const safeTotal = Math.max(0, Math.round(Number(total) || 0));
+  const keys = ['inputTokens', 'toolTokens', 'outputTokens'];
+  const result = { inputTokens: 0, toolTokens: 0, outputTokens: 0 };
+  if (!safeTotal) return result;
+  const raw = keys.map((key) => Math.max(0, Number(weights && weights[key]) || 0));
+  const sum = raw.reduce((acc, value) => acc + value, 0);
+  if (sum <= 0) {
+    result.inputTokens = safeTotal;
+    return result;
+  }
+  const fractions = [];
+  let allocated = 0;
+  keys.forEach((key, index) => {
+    const exact = (safeTotal * raw[index]) / sum;
+    const base = Math.floor(exact);
+    result[key] = base;
+    allocated += base;
+    fractions.push({ key, fraction: exact - base, index });
+  });
+  fractions.sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (let i = 0; allocated < safeTotal; i += 1, allocated += 1) {
+    result[fractions[i % fractions.length].key] += 1;
+  }
+  return result;
+}
+
+function classifyCompletionParts(usage) {
+  const total = Math.max(0, Math.round(Number(usage && usage.outputTokens) || 0));
+  const reasoning = Math.min(total, Math.max(0, Math.round(Number(usage && usage.reasoningTokens) || 0)));
+  // Reasoning is paid for as completion but is not resent as context, so it
+  // gets its own slice instead of inflating Output.
+  return { inputTokens: 0, toolTokens: 0, outputTokens: total - reasoning, thinkingTokens: reasoning };
+}
+
+function createUsageParts() {
+  return { inputTokens: 0, toolTokens: 0, outputTokens: 0, thinkingTokens: 0 };
+}
+
+function addUsageParts(target, parts) {
+  if (!target || !parts) return;
+  ['inputTokens', 'toolTokens', 'outputTokens', 'thinkingTokens'].forEach((key) => {
+    target[key] = Math.max(0, Number(target[key]) || 0) + Math.max(0, Number(parts[key]) || 0);
+  });
+}
+
+function snapshotUsageParts(usage) {
+  const snapshot = createUsageParts();
+  addUsageParts(snapshot, usage);
+  snapshot.totalTokens = snapshot.inputTokens + snapshot.toolTokens
+    + snapshot.outputTokens + snapshot.thinkingTokens;
+  return snapshot;
+}
+
 // The last real prompt reading stored with an answer row, in the simple shape
 // the simplified context meter consumes.
 function latestStoredContext(activityList, fallbackMaxTokens) {
@@ -160,12 +257,16 @@ function latestStoredContext(activityList, fallbackMaxTokens) {
     const output = Number(context.windowOutput);
     if (!Number.isFinite(input) && !Number.isFinite(tool)) continue;
     const maxTokens = Number(context.maxTokens);
+    const session = context.session && typeof context.session === 'object'
+      ? snapshotUsageParts(context.session)
+      : null;
     return {
       input: Math.max(0, Number.isFinite(input) ? input : 0),
       tool: Math.max(0, Number.isFinite(tool) ? tool : 0),
       output: Number.isFinite(output) ? Math.max(0, output) : 0,
       maxTokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : fallbackMaxTokens,
       real: true,
+      session,
     };
   }
   return null;
@@ -354,13 +455,18 @@ async function sendMessage(req, res, next) {
   const answerActivityId = crypto.randomUUID();
   const answerUsage = { inputTokens: 0, outputTokens: 0 };
   const answerContext = { messages: 0, omitted: 0, maxTokens: MAX_CONTEXT_TOKENS };
-  // Usage above is the cost of the turn: every round's prompt is added in.
-  // The meter asks a different question (how full is the window right now),
-  // so the last prompt reading and the call that consumed it are kept apart
-  // from that sum. Otherwise the pill jumps when the reply is saved.
+  // Two views of the same calls: `turnUsage` is the categorized breakdown
+  // saved on the assistant message, and `sessionUsage` is its running total
+  // across the whole chat. `answerUsage` stays the provider's billed sum for
+  // the activity log and account usage counters.
+  const turnUsage = createUsageParts();
+  let sessionUsage = createUsageParts();
+  let pendingPromptWeights = null;
+  // The window reading is how the latest request was composed, not a sum of
+  // every round. Previous output, tool calls and thinking each keep their own
+  // category so none of them is counted as Input again.
   let promptReadingGeneration = 0;
   let lastPromptReading = null;
-  let lastRoundUsage = { inputTokens: 0, outputTokens: 0, generation: -1 };
   let answerMessageId = null;
   // Usage is keyed by provider and effective model so the account page can
   // show exactly which model spent the tokens. Existing `cloud` rows keep
@@ -375,45 +481,39 @@ async function sendMessage(req, res, next) {
   function addAnswerUsage(usage) {
     const inputTokens = Math.max(0, Number(usage && usage.inputTokens) || 0);
     const outputTokens = Math.max(0, Number(usage && usage.outputTokens) || 0);
-    // Reasoning tokens are paid for but never returned to the model in the
-    // assistant message, so they are cost, not window contents.
-    const reasoningTokens = Math.max(0, Number(usage && usage.reasoningTokens) || 0);
-    const contextOutputTokens = Math.max(0, outputTokens - Math.min(outputTokens, reasoningTokens));
-    // This call's prompt is the window as it stands for this round: it
-    // already contains every earlier message and every tool result from the
-    // previous rounds. Keeping it is what makes the meter settle on the
-    // prompt size instead of the turn's cumulative cost.
+    // Split the provider-reported prompt by what each message was: actual
+    // input text, earlier assistant output, or tool calls/results. The
+    // provider total is authoritative; the estimates only allocate it.
+    const promptParts = allocateTokenParts(inputTokens, pendingPromptWeights || { inputTokens: 1 });
+    const completionParts = classifyCompletionParts(usage);
     promptReadingGeneration += 1;
-    // Tool payloads are carved out of the prompt total for the chart. The
-    // estimate only decides how to split a real total, so input + tool still
-    // equals what the API reported.
-    const toolTokens = Math.min(inputTokens, traceToolTokens());
     lastPromptReading = {
-      inputTokens: Math.max(0, inputTokens - toolTokens),
-      toolTokens,
+      inputTokens: promptParts.inputTokens,
+      toolTokens: promptParts.toolTokens,
+      outputTokens: promptParts.outputTokens + completionParts.outputTokens,
       generation: promptReadingGeneration,
     };
-    lastRoundUsage = {
-      inputTokens,
-      outputTokens: contextOutputTokens,
-      generation: promptReadingGeneration,
-    };
+    addUsageParts(turnUsage, promptParts);
+    addUsageParts(turnUsage, completionParts);
+    addUsageParts(sessionUsage, promptParts);
+    addUsageParts(sessionUsage, completionParts);
     answerUsage.inputTokens += inputTokens;
     answerUsage.outputTokens += outputTokens;
     addCloudUsage(usage);
 
-    // Push the API-reported prompt for this round to the live context meter.
-    // It arrives as soon as the round ends, which is the earliest moment the
-    // provider has told us the real prompt size.
+    // Push the categorized prompt and the running session breakdown to the
+    // live context meter. It arrives as soon as the round ends, which is the
+    // earliest moment the provider has told us the real prompt size.
     sendEvent({
       type: 'context',
       conversationId: activeConversationId,
       context: {
         inputTokens: lastPromptReading.inputTokens,
         toolTokens: lastPromptReading.toolTokens,
-        outputTokens: contextOutputTokens,
+        outputTokens: lastPromptReading.outputTokens,
         maxTokens: MAX_CONTEXT_TOKENS,
         real: !usage || !usage.estimated,
+        session: snapshotUsageParts(sessionUsage),
       },
     });
   }
@@ -436,12 +536,12 @@ async function sendMessage(req, res, next) {
   // these fields are the window, so clearing the live reading does not jump
   // the pill from "the prompt just sent" to "every prompt this turn".
   function stampContextWindow() {
-    if (!lastPromptReading) return;
-    answerContext.windowInput = lastPromptReading.inputTokens;
-    answerContext.windowTool = lastPromptReading.toolTokens;
-    if (lastRoundUsage.generation === lastPromptReading.generation) {
-      answerContext.windowOutput = lastRoundUsage.outputTokens;
+    if (lastPromptReading) {
+      answerContext.windowInput = lastPromptReading.inputTokens;
+      answerContext.windowTool = lastPromptReading.toolTokens;
+      answerContext.windowOutput = lastPromptReading.outputTokens;
     }
+    answerContext.session = snapshotUsageParts(sessionUsage);
   }
 
   function answerActivityDetails(extra) {
@@ -526,7 +626,10 @@ async function sendMessage(req, res, next) {
     // line; parseReply stays tolerant if it sends neither.
     const parsed = parseReply(rawReplyText);
     const replyText = parsed.text || "I don't have a response for that.";
-    const assistantMessageId = await conversations.saveMessage(activeConversationId, 'assistant', replyText, toolCalls.length ? toolCalls : null, generationTimes, trace);
+    const assistantMessageId = await conversations.saveMessage(
+      activeConversationId, 'assistant', replyText, toolCalls.length ? toolCalls : null,
+      generationTimes, trace, null, null, null, snapshotUsageParts(turnUsage),
+    );
     answerMessageId = assistantMessageId;
     await conversations.touchConversation(activeConversationId);
     await saveCloudUsage();
@@ -556,6 +659,7 @@ async function sendMessage(req, res, next) {
       conversationId: activeConversationId,
       assistantMessageId,
       activity,
+      sessionUsage: snapshotUsageParts(sessionUsage),
     });
     sendEvent({
       type: 'done',
@@ -571,7 +675,8 @@ async function sendMessage(req, res, next) {
     const replyText = 'I need a bit more information before I continue:\n' + summary;
 
     const assistantMessageId = await conversations.saveMessage(
-      activeConversationId, 'assistant', replyText, toolCalls, generationTimes, trace, questions);
+      activeConversationId, 'assistant', replyText, toolCalls, generationTimes, trace, questions,
+      null, null, snapshotUsageParts(turnUsage));
     answerMessageId = assistantMessageId;
     await conversations.touchConversation(activeConversationId);
     await saveCloudUsage();
@@ -597,6 +702,7 @@ async function sendMessage(req, res, next) {
       conversationId: activeConversationId,
       assistantMessageId,
       activity,
+      sessionUsage: snapshotUsageParts(sessionUsage),
     });
     sendEvent({ type: 'done', conversationId: activeConversationId });
     endResponse();
@@ -667,6 +773,11 @@ async function sendMessage(req, res, next) {
       await conversations.touchConversation(activeConversationId);
       modelHistory = modelHistory.concat([{ role: 'user', content: trimmedMessage, images }]);
     }
+
+    // The chat's cumulative breakdown comes from the assistant messages that
+    // are still in it. Retries and edits removed their replaced replies above,
+    // so those costs cannot linger in the session total.
+    sessionUsage = await conversations.getConversationUsage(activeConversationId);
 
     // Read the identity file now, once per turn: editing INITIUM.md changes
     // who answers the very next message without a server restart. A missing
@@ -760,11 +871,15 @@ async function sendMessage(req, res, next) {
         label: round === 0 ? 'Thinking' : 'Working through results',
         conversationId: activeConversationId,
       });
+      const roundTools = toolsEnabled && !forceFinalAnswer ? TOOL_DEFINITIONS : undefined;
+      // Remember how this round's prompt is composed so its reported
+      // prompt_tokens can be split by source as soon as it arrives.
+      pendingPromptWeights = promptCategoryWeights(modelMessages);
       const reply = await createChatCompletion({
         provider: chatModel.provider,
         model: chatModel.modelId,
         messages: modelMessages,
-        tools: toolsEnabled && !forceFinalAnswer ? TOOL_DEFINITIONS : undefined,
+        tools: roundTools,
         sessionId: activeConversationId,
         onUsage: addAnswerUsage,
         onReasoning: (delta) => sendEvent({ type: 'reasoning_delta', delta, conversationId: activeConversationId }),
@@ -880,6 +995,7 @@ async function sendMessage(req, res, next) {
       role: 'system',
       content: 'You have reached the tool call limit for this turn. Answer the user now in plain text from the tool results above. Do not call any tools.',
     }];
+    pendingPromptWeights = promptCategoryWeights(finalMessages);
     const finalReply = await createChatCompletion({
       provider: chatModel.provider,
       model: chatModel.modelId,
@@ -942,7 +1058,10 @@ async function sendMessage(req, res, next) {
     let errorAssistantMessageId = null;
     if (activeConversationId) {
       try {
-        errorAssistantMessageId = await conversations.saveMessage(activeConversationId, 'assistant', errorMessage, null);
+        errorAssistantMessageId = await conversations.saveMessage(
+          activeConversationId, 'assistant', errorMessage, null,
+          null, null, null, null, null, snapshotUsageParts(turnUsage),
+        );
         answerMessageId = errorAssistantMessageId;
         await conversations.touchConversation(activeConversationId);
       } catch (saveError) {
@@ -1552,6 +1671,12 @@ async function getConversation(req, res, next) {
     conversation.activity = await activityService.listActivity(req.user.id, conversation.id);
     conversation.contextWindow = MAX_CONTEXT_TOKENS;
     conversation.context = latestStoredContext(conversation.activity, MAX_CONTEXT_TOKENS);
+    // The session breakdown is summed from the saved assistant messages, so
+    // reloading or continuing the chat shows the same cumulative totals.
+    const savedSessionUsage = await conversations.getConversationUsage(conversation.id);
+    conversation.sessionUsage = savedSessionUsage.totalTokens > 0 || !conversation.context || !conversation.context.session
+      ? savedSessionUsage
+      : snapshotUsageParts(conversation.context.session);
     res.json(conversation);
   } catch (error) {
     next(error);

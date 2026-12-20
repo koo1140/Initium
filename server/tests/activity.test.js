@@ -80,6 +80,7 @@ test('the context snapshot survives a long tool trace', async () => {
         windowInput: 3456,
         windowTool: 789,
         windowOutput: 120,
+        session: { inputTokens: 4000, toolTokens: 900, outputTokens: 700, thinkingTokens: 200 },
       },
       tools,
     },
@@ -94,6 +95,7 @@ test('the context snapshot survives a long tool trace', async () => {
   assert.equal(stored.details.context.windowInput, 3456, 'the meter reading was not cut with the trace');
   assert.equal(stored.details.context.windowTool, 789);
   assert.equal(stored.context.windowOutput, 120, 'the snapshot is also returned on its own');
+  assert.equal(stored.details.context.session.thinkingTokens, 200, 'the session breakdown survives compaction');
 });
 
 test('failed and rejected decisions stay in the history', async () => {

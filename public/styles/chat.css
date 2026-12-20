@@ -62,6 +62,7 @@
     --context-input: var(--accent);
     --context-output: #2B54D6;
     --context-tool: #B3216B;
+    --context-thinking: #8A63D2;
     --context-title: #5F7D00;
     /* ---------- Command families ----------
        One hue per command category, chosen for strong separation from its
@@ -172,6 +173,7 @@
        contrast stays just as deliberate as in the light theme. */
     --context-output: #7FA6FF;
     --context-tool: #F477B5;
+    --context-thinking: #B79CFF;
     --context-title: #C2D95C;
     /* The six command-family hues, lifted for the dark palette surface. Same
        order of hue as the light block so a category reads the same in either
@@ -2848,6 +2850,9 @@
     width: 100%;
     margin: 0 0 10px;
     padding: 0 2px;
+    /* The row is layout only: chips sit directly on the pane/transcript
+       surface with no band of their own behind them. */
+    background: transparent;
   }
 
   /* Suggestions use the shared .btn-outline hairline and hover surface. */
@@ -4092,6 +4097,27 @@
     -webkit-user-select: text;
   }
 
+  /* The chat's own title is the exception to the sidebar's no-selection
+     rule: a chat's name is something you copy out (into a message, a note,
+     a bug report), so selection comes back for the title text alone. The
+     row, its status dot, the Unread pill and the actions stay unselectable,
+     and a text cursor over the title is the hint that it can be dragged
+     across. */
+  .chat-sidebar .history-item-title,
+  .chat-sidebar .history-item-title-text {
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+
+  /* The loop copy is a visual duplicate for the marquee, not a second
+     title: keeping it unselectable means a drag across the title yields the
+     name exactly once. */
+  .chat-sidebar .history-item-title-text-loop {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
   .chat-sidebar.is-collapsed {
     width: 0;
     flex-basis: 0;
@@ -4462,6 +4488,27 @@
     }
   }
 
+  /* While a selection lives inside this row's title (the row carries
+     .is-title-selecting, set from JS on pointerdown / selectionchange), the
+     hover marquee parks and the resting clip lifts: text that is sliding
+     under the pointer cannot be dragged across, and a faded end would hide
+     the very characters the selection is growing towards. The selectors are
+     spelled out at the same depth as the hover rule above so they win on
+     order, not on !important. */
+  .history-item.is-title-selecting .history-item-title.is-overflowing .history-item-title-track,
+  .history-item.is-title-selecting:hover .history-item-title.is-overflowing .history-item-title-track,
+  .history-item.is-title-selecting:focus-visible .history-item-title.is-overflowing .history-item-title-track {
+    animation: none;
+    will-change: auto;
+  }
+
+  .history-item.is-title-selecting .history-item-title.is-overflowing,
+  .history-item.is-title-selecting:hover .history-item-title.is-overflowing,
+  .history-item.is-title-selecting:focus-visible .history-item-title.is-overflowing {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
   .history-section-label {
     margin: 0;
     /* The 18px on top is the gap between the Utilities section above and
@@ -4538,6 +4585,12 @@
      off with an ellipsis - the menu scrolls if a title runs long. */
   .history-item-menu-title {
     padding: 7px 10px 2px;
+    /* The full name in the popup is the easiest copy of a long title, so it
+       is selectable like the row's title text - the buttons and timestamps
+       around it keep the popup's no-selection rule. */
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
     color: var(--fg);
     font-size: 13px;
     font-weight: 600;
@@ -4789,7 +4842,7 @@
     align-items: flex-start;
     gap: 4px;
     width: 100%;
-    padding: 14px 86px 14px 16px;
+    padding: 14px 120px 14px 16px;
     border: 1px solid transparent;
     border-radius: 13px;
     background: transparent;
@@ -4829,6 +4882,8 @@
     transition: background 0.15s ease, color 0.15s ease;
   }
   .history-nav-item-action:hover { background: var(--btn-outline-border); color: var(--fg); }
+  .history-nav-item-action.is-copied,
+  .history-nav-item-action.is-copied:hover { color: var(--chat-success); }
   .history-nav-item-action.is-danger:hover { background: var(--chat-accent-soft); color: var(--accent-text); }
   .history-nav-item-action svg { width: 15px; height: 15px; }
   .history-nav-item-title { width: 100%; overflow: hidden; color: var(--fg); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -6975,11 +7030,20 @@
   .context-segment.is-input { background: var(--context-input); }
   .context-segment.is-output { background: var(--context-output); }
   .context-segment.is-tool { background: var(--context-tool); }
+  .context-segment.is-thinking { background: var(--context-thinking); }
+  .context-session-section {
+    margin-top: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--outline-subtle);
+  }
   .context-legend {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
     margin-top: 12px;
+  }
+  .context-legend.is-session {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .context-legend-item {
     display: flex;
@@ -6996,6 +7060,7 @@
   .context-legend-item[data-context-kind="input"] { --context-swatch: var(--context-input); }
   .context-legend-item[data-context-kind="output"] { --context-swatch: var(--context-output); }
   .context-legend-item[data-context-kind="tool"] { --context-swatch: var(--context-tool); }
+  .context-legend-item[data-context-kind="thinking"] { --context-swatch: var(--context-thinking); }
   .context-legend-top {
     display: flex;
     align-items: center;

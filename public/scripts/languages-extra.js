@@ -404,4 +404,34 @@
       'settings.relatedPages': relatedPagesLabels[code]
     });
   });
+
+  // Copy-chat-id labels added to the history navigator and chat popup.
+  var copyIdLabels = {
+    ro: { copyId: 'Copiază ID-ul chatului', copied: 'ID-ul chatului a fost copiat' },
+    hi: { copyId: 'चैट ID कॉपी करें', copied: 'चैट ID कॉपी हो गई' },
+    es: { copyId: 'Copiar ID del chat', copied: 'ID del chat copiado' },
+    fr: { copyId: 'Copier l’ID du chat', copied: 'ID du chat copié' },
+    de: { copyId: 'Chat-ID kopieren', copied: 'Chat-ID kopiert' },
+    it: { copyId: 'Copia ID chat', copied: 'ID chat copiato' },
+    pt: { copyId: 'Copiar ID do chat', copied: 'ID do chat copiado' },
+    nl: { copyId: 'Chat-ID kopiëren', copied: 'Chat-ID gekopieerd' },
+    ru: { copyId: 'Копировать ID чата', copied: 'ID чата скопирован' },
+    uk: { copyId: 'Копіювати ID чату', copied: 'ID чату скопійовано' },
+    pl: { copyId: 'Kopiuj ID czatu', copied: 'Skopiowano ID czatu' },
+    tr: { copyId: 'Sohbet kimliğini kopyala', copied: 'Sohbet kimliği kopyalandı' },
+    ar: { copyId: 'نسخ معرّف المحادثة', copied: 'تم نسخ معرّف المحادثة' },
+    he: { copyId: 'העתקת מזהה השיחה', copied: 'מזהה השיחה הועתק' },
+    zh: { copyId: '复制聊天 ID', copied: '已复制聊天 ID' },
+    ja: { copyId: 'チャット ID をコピー', copied: 'チャット ID をコピーしました' },
+    ko: { copyId: '채팅 ID 복사', copied: '채팅 ID가 복사됨' },
+    vi: { copyId: 'Sao chép ID trò chuyện', copied: 'Đã sao chép ID trò chuyện' },
+    id: { copyId: 'Salin ID obrolan', copied: 'ID obrolan disalin' }
+  };
+  Object.keys(copyIdLabels).forEach(function (code) {
+    var labels = copyIdLabels[code];
+    languages[code] = Object.assign(languages[code] || {}, {
+      'historyNav.copyId': labels.copyId,
+      'historyNav.idCopied': labels.copied
+    });
+  });
 })();

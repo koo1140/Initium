@@ -175,6 +175,22 @@ function stripDsml(text) {
   return (match ? text.slice(0, match.index) : text).trimEnd();
 }
 
+function reportedReasoningTokens(usage) {
+  if (!usage || typeof usage !== 'object') return 0;
+  const details = usage.completion_tokens_details || usage.output_tokens_details;
+  const candidates = [
+    details && details.reasoning_tokens,
+    details && details.thinking_tokens,
+    usage.reasoning_tokens,
+    usage.thinking_tokens,
+  ];
+  for (const value of candidates) {
+    const count = Number(value);
+    if (Number.isFinite(count) && count > 0) return Math.max(0, count);
+  }
+  return 0;
+}
+
 const RATE_LIMIT_RETRY_DELAYS_MS = [1500, 4000];
 const TRANSIENT_RETRY_DELAYS_MS = [1000, 3000];
 const TRANSIENT_STATUSES = new Set([500, 502, 503, 504]);
@@ -402,12 +418,10 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onRe
         // Reasoning tokens are billed as output but are not sent back in the
         // assistant message, so they are not part of the next prompt's
         // context. Keep them separately so the meter can exclude them.
-        const reasoning = Number(chunk.usage.completion_tokens_details
-          && chunk.usage.completion_tokens_details.reasoning_tokens);
         reportedUsage = {
           inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
           outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
-          reasoningTokens: Number.isFinite(reasoning) ? Math.max(0, reasoning) : 0,
+          reasoningTokens: reportedReasoningTokens(chunk.usage),
           estimated: false,
         };
       }
@@ -502,11 +516,28 @@ async function runCompletion(config, { messages, tools, maxTokens, onToken, onRe
     if (!toolCall.id) toolCall.id = `call_${position}_${Date.now()}`;
   });
   if (onUsage) {
-    await onUsage(reportedUsage || {
-      inputTokens: estimateTokens({ messages, tools }),
-      outputTokens: estimateTokens({ content, toolCalls }),
-      estimated: true,
-    });
+    const reasoningEstimate = estimateTokens(reasoning);
+    let usageReport = reportedUsage;
+    if (usageReport) {
+      // Several OpenAI-compatible gateways do not include
+      // completion_tokens_details.reasoning_tokens even when reasoning was
+      // streamed. Fall back to the visible reasoning text instead of
+      // reporting zero thinking tokens.
+      if (reasoningEstimate > 0 && !usageReport.reasoningTokens) {
+        usageReport = {
+          ...usageReport,
+          reasoningTokens: Math.min(usageReport.outputTokens, reasoningEstimate),
+        };
+      }
+    } else {
+      usageReport = {
+        inputTokens: estimateTokens({ messages, tools }),
+        outputTokens: estimateTokens({ content, toolCalls, reasoning }),
+        reasoningTokens: reasoningEstimate,
+        estimated: true,
+      };
+    }
+    await onUsage(usageReport);
   }
   return {
     role: 'assistant',

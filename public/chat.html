@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261217-15">
+<link rel="stylesheet" href="/styles/chat.css?v=20261220-3">
 <link rel="stylesheet" href="/styles/usage-charts.css?v=20261214-1">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
@@ -139,8 +139,8 @@
             <span class="chat-top-activity-percent" id="context-percent"></span>
           </span>
         </button>
-        <!-- Simple context breakdown popover: input, tools and output tokens
-             against the model's window. -->
+        <!-- Context popover: the current window's source breakdown and the
+             cumulative token totals processed across the whole chat. -->
         <div class="activity-menu context-menu" id="context-menu" role="region" aria-label="Context window" hidden>
           <section class="context-section">
             <div class="activity-context-head">
@@ -154,6 +154,20 @@
             </div>
             <div class="context-legend" id="context-legend"></div>
             <p class="context-note" id="context-note"></p>
+          </section>
+          <section class="context-section context-session-section">
+            <div class="activity-context-head">
+              <p class="activity-heading" data-i18n="context.sessionHeading">Session usage</p>
+              <span class="context-head-value" id="context-session-head-value">0</span>
+            </div>
+            <div class="context-chart" id="context-session-chart" role="img" aria-label="Session usage breakdown">
+              <span class="context-segment is-input" data-context-kind="input" hidden></span>
+              <span class="context-segment is-tool" data-context-kind="tool" hidden></span>
+              <span class="context-segment is-output" data-context-kind="output" hidden></span>
+              <span class="context-segment is-thinking" data-context-kind="thinking" hidden></span>
+            </div>
+            <div class="context-legend is-session" id="context-session-legend"></div>
+            <p class="context-note" data-i18n="context.sessionNote">Cumulative tokens processed in this chat, grouped by where they came from.</p>
           </section>
         </div>
       </header>
@@ -840,8 +854,8 @@
   <script src="/scripts/syntax-highlight.js"></script>
   <script src="/scripts/cosmos-mark.js?v=20261213-2"></script>
   <script src="/scripts/languages.js?v=20261205-2"></script>
-  <script src="/scripts/languages-extra.js?v=20261206-3"></script>
+  <script src="/scripts/languages-extra.js?v=20261220-1"></script>
   <script src="/scripts/usage-charts.js?v=20261205-3"></script>
-  <script src="/scripts/chat-app.js?v=20261217-13"></script>
+  <script src="/scripts/chat-app.js?v=20261220-3"></script>
 </body>
 </html>

@@ -589,6 +589,9 @@
       var contextChart = document.getElementById('context-chart');
       var contextLegend = document.getElementById('context-legend');
       var contextNote = document.getElementById('context-note');
+      var contextSessionHeadValue = document.getElementById('context-session-head-value');
+      var contextSessionChart = document.getElementById('context-session-chart');
+      var contextSessionLegend = document.getElementById('context-session-legend');
 
       // The two header pills are moved out of the 66px header strip and into
       // the chat main box, so they can be snapped to any corner of the
@@ -640,6 +643,7 @@
 
       var contextWindowTokens = 1000000;
       var contextState = null;
+      var sessionState = null;
       var liveContext = null;
       var liveContextFrame = null;
       var contextMenuOpen = false;
@@ -679,24 +683,25 @@
         if (!Array.isArray(messages) || !messages.length) return null;
         // System prompt + tool schemas ride with every request but are not
         // messages. This constant keeps the estimate honest before the first
-        // real usage report arrives.
+        // real usage report arrives. Assistant replies and tool calls are
+        // Output; only tool results are Tools, never Input.
         var input = 2200;
         var tool = 0;
-        messages.forEach(function (message, index) {
-          if (!message) return;
-          if (message.role === 'assistant' && index === messages.length - 1) return;
-          input += contextMessageTokens(message);
-        });
-        var last = messages[messages.length - 1];
         var output = 0;
-        if (last && last.role === 'assistant') {
-          output = contextEstimateTokens(last.content);
-          if (Array.isArray(last.toolCalls)) {
-            last.toolCalls.forEach(function (call) {
-              tool += contextEstimateTokens({ args: call && call.args, result: call && call.result });
-            });
+        messages.forEach(function (message) {
+          if (!message) return;
+          if (message.role === 'assistant') {
+            output += contextEstimateTokens(message.content);
+            if (Array.isArray(message.toolCalls)) {
+              message.toolCalls.forEach(function (call) {
+                output += contextEstimateTokens({ name: call && call.name, args: call && call.args });
+                tool += contextEstimateTokens(call && call.result);
+              });
+            }
+          } else {
+            input += contextMessageTokens(message);
           }
-        }
+        });
         return { input: input, tool: tool, output: output, max: contextWindowTokens, real: false };
       }
 
@@ -717,11 +722,41 @@
         };
       }
 
+      function makeSessionReading(input, tool, output, thinking) {
+        var safeInput = Math.max(0, Number(input) || 0);
+        var safeTool = Math.max(0, Number(tool) || 0);
+        var safeOutput = Math.max(0, Number(output) || 0);
+        var safeThinking = Math.max(0, Number(thinking) || 0);
+        return {
+          input: safeInput,
+          tool: safeTool,
+          output: safeOutput,
+          thinking: safeThinking,
+          total: safeInput + safeTool + safeOutput + safeThinking,
+        };
+      }
+
+      function normalizeSessionUsage(value, fallback) {
+        if (!value || typeof value !== 'object') return fallback || null;
+        var hasField = value.inputTokens != null || value.toolTokens != null
+          || value.outputTokens != null || value.thinkingTokens != null
+          || value.input != null || value.tool != null
+          || value.output != null || value.thinking != null;
+        if (!hasField) return fallback || null;
+        return makeSessionReading(
+          value.inputTokens != null ? value.inputTokens : value.input,
+          value.toolTokens != null ? value.toolTokens : value.tool,
+          value.outputTokens != null ? value.outputTokens : value.output,
+          value.thinkingTokens != null ? value.thinkingTokens : value.thinking,
+        );
+      }
+
       function applyConversationContext(data) {
-        if (!data) { contextState = null; return; }
+        if (!data) { contextState = null; sessionState = null; return; }
         var windowTokens = Number(data.contextWindow);
         if (isFinite(windowTokens) && windowTokens > 0) contextWindowTokens = windowTokens;
         var saved = data.context;
+        var estimated = null;
         if (saved && typeof saved === 'object') {
           var input = Number(saved.input);
           var tool = Number(saved.tool);
@@ -734,13 +769,28 @@
               Number(saved.maxTokens) > 0 ? Number(saved.maxTokens) : contextWindowTokens,
               saved.real !== false,
             );
-            return;
           }
         }
-        var estimated = estimateConversationTokens(data.messages || []);
-        contextState = estimated
-          ? makeContextReading(estimated.input, estimated.tool, estimated.output, estimated.max, false)
-          : null;
+        if (!contextState) {
+          estimated = estimateConversationTokens(data.messages || []);
+          contextState = estimated
+            ? makeContextReading(estimated.input, estimated.tool, estimated.output, estimated.max, false)
+            : null;
+        }
+        // The cumulative session breakdown is summed on the server from the
+        // saved replies, so it survives reloads and retries/edits without
+        // double-counting. Older responses fall back to the snapshot stored
+        // in the context activity, or a local estimate.
+        var savedSession = normalizeSessionUsage(data.sessionUsage, null)
+          || normalizeSessionUsage(saved && saved.session, null);
+        if (savedSession) {
+          sessionState = savedSession;
+        } else {
+          if (!estimated) estimated = estimateConversationTokens(data.messages || []);
+          sessionState = estimated
+            ? makeSessionReading(estimated.input, estimated.tool, estimated.output, 0)
+            : makeSessionReading(0, 0, 0, 0);
+        }
       }
 
       function currentContextReading() {
@@ -755,6 +805,19 @@
         return contextState;
       }
 
+      function currentSessionReading() {
+        var base = liveContext && liveContext.session
+          ? liveContext.session
+          : (sessionState || makeSessionReading(0, 0, 0, 0));
+        var extraOutput = liveContext && liveContext.streamChars > 0
+          ? Math.ceil(liveContext.streamChars / 4)
+          : 0;
+        var extraThinking = liveContext && liveContext.thinkingChars > 0
+          ? Math.ceil(liveContext.thinkingChars / 4)
+          : 0;
+        return makeSessionReading(base.input, base.tool, base.output + extraOutput, base.thinking + extraThinking);
+      }
+
       function contextMeterHasChat() {
         return Boolean(currentConversationId) || Boolean(liveContext) || Boolean(contextState);
       }
@@ -765,25 +828,26 @@
       function beginLiveContext(message, options) {
         options = options || {};
         var messages = conversationMessageSnapshots[currentConversationId];
-        var tokens = 2200;
-        if (Array.isArray(messages)) {
-          messages.forEach(function (entry) {
-            if (entry) tokens += contextMessageTokens(entry);
-          });
-        }
+        var historyEstimate = estimateConversationTokens(messages);
+        var tokens = historyEstimate ? historyEstimate.input : 2200;
         if (options.includeSource !== false) {
           tokens += contextEstimateTokens(message);
           if (Array.isArray(options.images)) tokens += options.images.length * 800;
         }
+        var baseOutput = historyEstimate ? historyEstimate.output : 0;
         liveContext = {
           generation: viewGeneration,
           prompt: null,
           estimateInput: tokens,
-          tool: 0,
-          output: 0,
-          reportedOutput: 0,
+          tool: historyEstimate ? historyEstimate.tool : 0,
+          output: baseOutput,
+          baseOutput: baseOutput,
           streamChars: 0,
+          thinkingChars: 0,
           countedTools: {},
+          session: sessionState
+            ? makeSessionReading(sessionState.input, sessionState.tool, sessionState.output, sessionState.thinking)
+            : makeSessionReading(0, 0, 0, 0),
         };
         scheduleLiveContextPaint();
       }
@@ -802,6 +866,10 @@
         if (reading) {
           contextState = makeContextReading(reading.input, reading.tool, reading.output, reading.max, reading.real);
         }
+        var session = currentSessionReading();
+        if (session) {
+          sessionState = makeSessionReading(session.input, session.tool, session.output, session.thinking);
+        }
         liveContext = null;
         scheduleLiveContextPaint();
       }
@@ -816,20 +884,25 @@
         liveContext.prompt = {
           input: isFinite(input) ? Math.max(0, input) : 0,
           tool: isFinite(tool) ? Math.max(0, tool) : 0,
+          output: isFinite(output) ? Math.max(0, output) : 0,
           max: isFinite(max) && max > 0 ? max : contextWindowTokens,
           real: context.real !== false,
         };
         liveContext.tool = liveContext.prompt.tool;
-        liveContext.reportedOutput = isFinite(output) ? Math.max(0, output) : 0;
-        liveContext.output = liveContext.reportedOutput;
+        liveContext.baseOutput = liveContext.prompt.output;
+        liveContext.output = liveContext.baseOutput;
         liveContext.streamChars = 0;
+        liveContext.thinkingChars = 0;
+        var session = normalizeSessionUsage(context.session, null);
+        if (session) liveContext.session = session;
         scheduleLiveContextPaint();
       }
 
       function resetLiveContextRound() {
         if (!liveContext) return;
         liveContext.streamChars = 0;
-        if (liveContext.prompt) liveContext.output = liveContext.reportedOutput;
+        liveContext.thinkingChars = 0;
+        liveContext.output = liveContext.baseOutput;
       }
 
       function addLiveContextTool(call, key) {
@@ -847,14 +920,20 @@
       function addLiveContextOutput(piece) {
         if (!liveContext || piece == null || piece === '') return;
         liveContext.streamChars += String(piece).length;
-        liveContext.output = liveContext.reportedOutput + Math.ceil(liveContext.streamChars / 4);
+        liveContext.output = liveContext.baseOutput + Math.ceil(liveContext.streamChars / 4);
         scheduleLiveContextPaint();
       }
 
       function setLiveContextOutputText(text) {
         if (!liveContext || text == null) return;
         liveContext.streamChars = String(text).length;
-        liveContext.output = liveContext.reportedOutput + Math.ceil(liveContext.streamChars / 4);
+        liveContext.output = liveContext.baseOutput + Math.ceil(liveContext.streamChars / 4);
+        scheduleLiveContextPaint();
+      }
+
+      function addLiveContextThinking(piece) {
+        if (!liveContext || piece == null || piece === '') return;
+        liveContext.thinkingChars += String(piece).length;
         scheduleLiveContextPaint();
       }
 
@@ -884,6 +963,50 @@
 
       function contextLegendLabel(key) {
         return translate('context.' + key);
+      }
+
+      function paintContextSegments(container, reading, keys, scale) {
+        if (!container) return;
+        var safeScale = Math.max(Number(scale) || 0, 1);
+        container.querySelectorAll('[data-context-kind]').forEach(function (segment) {
+          var key = segment.getAttribute('data-context-kind');
+          if (keys.indexOf(key) === -1) {
+            segment.hidden = true;
+            segment.style.width = '0%';
+            return;
+          }
+          var tokens = reading[key] || 0;
+          segment.hidden = tokens <= 0;
+          segment.style.width = tokens > 0 ? (tokens / safeScale * 100) + '%' : '0%';
+          if (tokens > 0) segment.setAttribute('title', contextLegendLabel(key) + ' · ' + formatCompactNumber(tokens));
+          else segment.removeAttribute('title');
+        });
+      }
+
+      function paintContextLegend(container, reading, keys) {
+        if (!container) return;
+        container.textContent = '';
+        keys.forEach(function (key) {
+          var tokens = reading[key] || 0;
+          var item = document.createElement('span');
+          item.className = 'context-legend-item' + (tokens > 0 ? '' : ' is-empty');
+          item.setAttribute('data-context-kind', key);
+          var top = document.createElement('span');
+          top.className = 'context-legend-top';
+          var dot = document.createElement('span');
+          dot.className = 'context-legend-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          var label = document.createElement('span');
+          label.textContent = contextLegendLabel(key);
+          top.appendChild(dot);
+          top.appendChild(label);
+          var value = document.createElement('span');
+          value.className = 'context-legend-value';
+          value.textContent = formatCompactNumber(tokens);
+          item.appendChild(top);
+          item.appendChild(value);
+          container.appendChild(item);
+        });
       }
 
       function paintContextUsage() {
@@ -922,6 +1045,7 @@
         if (contextHeadValue) {
           contextHeadValue.textContent = usedText + ' / ' + maxText + ' · ' + percentText;
         }
+        var windowKeys = ['input', 'tool', 'output'];
         var scale = Math.max(reading.max, reading.total, 1);
         if (contextChart) {
           contextChart.setAttribute('aria-label', translate('context.chartLabel', {
@@ -929,44 +1053,32 @@
             output: formatTokenCount(reading.output),
             tool: formatTokenCount(reading.tool),
           }));
-          contextChart.querySelectorAll('[data-context-kind]').forEach(function (segment) {
-            var key = segment.getAttribute('data-context-kind');
-            var tokens = reading[key] || 0;
-            segment.hidden = tokens <= 0;
-            segment.style.width = tokens > 0 ? (tokens / scale * 100) + '%' : '0%';
-            if (tokens > 0) segment.setAttribute('title', contextLegendLabel(key) + ' · ' + formatCompactNumber(tokens));
-            else segment.removeAttribute('title');
-          });
+          paintContextSegments(contextChart, reading, windowKeys, scale);
         }
-        if (contextLegend) {
-          contextLegend.textContent = '';
-          ['input', 'tool', 'output'].forEach(function (key) {
-            var tokens = reading[key] || 0;
-            var item = document.createElement('span');
-            item.className = 'context-legend-item' + (tokens > 0 ? '' : ' is-empty');
-            item.setAttribute('data-context-kind', key);
-            var top = document.createElement('span');
-            top.className = 'context-legend-top';
-            var dot = document.createElement('span');
-            dot.className = 'context-legend-dot';
-            dot.setAttribute('aria-hidden', 'true');
-            var label = document.createElement('span');
-            label.textContent = contextLegendLabel(key);
-            top.appendChild(dot);
-            top.appendChild(label);
-            var value = document.createElement('span');
-            value.className = 'context-legend-value';
-            value.textContent = formatCompactNumber(tokens);
-            item.appendChild(top);
-            item.appendChild(value);
-            contextLegend.appendChild(item);
-          });
-        }
+        paintContextLegend(contextLegend, reading, windowKeys);
         if (contextNote) {
           contextNote.textContent = reading.real
             ? translate('context.noteReal')
             : translate('context.noteEstimated');
         }
+
+        var session = currentSessionReading() || makeSessionReading(0, 0, 0, 0);
+        var sessionKeys = ['input', 'tool', 'output', 'thinking'];
+        if (contextSessionHeadValue) {
+          var sessionTotalText = formatCompactNumber(session.total) + ' ' + translate('usage.tokensSuffix');
+          contextSessionHeadValue.textContent = sessionTotalText;
+          contextSessionHeadValue.setAttribute('title', formatTokenCount(session.total) + ' ' + translate('usage.tokensSuffix'));
+        }
+        if (contextSessionChart) {
+          contextSessionChart.setAttribute('aria-label', translate('context.sessionChartLabel', {
+            input: formatTokenCount(session.input),
+            tool: formatTokenCount(session.tool),
+            output: formatTokenCount(session.output),
+            thinking: formatTokenCount(session.thinking),
+          }));
+          paintContextSegments(contextSessionChart, session, sessionKeys, session.total);
+        }
+        paintContextLegend(contextSessionLegend, session, sessionKeys);
         if (typeof layoutPills === 'function') layoutPills();
       }
 
@@ -1679,14 +1791,56 @@
         }
       }
 
+      /* A sidebar title is selectable text (see .history-item-title in
+         chat.css). While the document selection lives inside one of those
+         titles the row carries .is-title-selecting, which parks the hover
+         marquee and keeps the hover popup from opening over the drag; the
+         row's own click handler ignores the release that ends the drag, so
+         copying a name never opens the chat. */
+      function refreshHistoryRowSelection() {
+        var selection = window.getSelection();
+        var anchor = selection && !selection.isCollapsed ? selection.anchorNode : null;
+        var focus = selection && !selection.isCollapsed ? selection.focusNode : null;
+        historyList.querySelectorAll('.history-item').forEach(function (item) {
+          var title = item.querySelector('.history-item-title');
+          var inside = Boolean(title && anchor && focus
+            && title.contains(anchor) && title.contains(focus));
+          item.classList.toggle('is-title-selecting', inside);
+        });
+      }
+      document.addEventListener('selectionchange', refreshHistoryRowSelection);
+
+      /* True when the user has a live selection inside this row's title -
+         used by the click and contextmenu handlers so a drag across the name
+         (or a right-click on it, which should offer the browser's Copy) does
+         not get read as a click on the row. */
+      function rowTitleHasSelection(title) {
+        var selection = window.getSelection();
+        return Boolean(selection && !selection.isCollapsed && selection.anchorNode
+          && title.contains(selection.anchorNode));
+      }
+
       function scheduleHistoryClose() {
         cancelHistoryClose();
         historyCloseTimer = setTimeout(function () {
           historyCloseTimer = null;
           if (!openHistoryMenu) return;
           if (openHistoryMenu.item.matches(':hover') || openHistoryMenu.menu.matches(':hover')) return;
+          // A selection being dragged out of the popup's title would be
+          // destroyed by hiding the popup, so it stays up until the selection
+          // is gone (a click elsewhere, Escape, or a scroll closes it).
+          if (menuTitleHasSelection(openHistoryMenu.menu)) return;
           closeHistoryMenu();
         }, 180);
+      }
+
+      /* True when the live selection sits inside a chat popup's full title. */
+      function menuTitleHasSelection(menu) {
+        if (!menu) return false;
+        var selection = window.getSelection();
+        if (!selection || selection.isCollapsed || !selection.anchorNode) return false;
+        var titleEl = menu.querySelector('.history-item-menu-title');
+        return Boolean(titleEl && titleEl.contains(selection.anchorNode));
       }
 
       function historyMenuCanFloat() {
@@ -1838,6 +1992,7 @@
       var historyNavHasMore = false;
       var historyNavLoading = false;
       var historyNavLastGroupKey = null;
+      var historyNavStatusTimer = null;
       /* The query/mode that produced the loaded pages. Later pages must
          reuse it, not whatever is currently typed: the input can already
          hold a new search whose debounce has not reset the list yet. */
@@ -1854,6 +2009,10 @@
           clearTimeout(historyNavSearchTimer);
           historyNavSearchTimer = null;
         }
+        if (historyNavStatusTimer) {
+          clearTimeout(historyNavStatusTimer);
+          historyNavStatusTimer = null;
+        }
         if (historyNavOverlay) {
           historyNavOverlay.classList.remove('is-visible');
           historyNavOverlay.hidden = true;
@@ -1868,6 +2027,18 @@
 
       function historyNavItemLabel(item) {
         return String((item && item.title) || '').trim() || translate('actions.newChat');
+      }
+
+      function announceHistoryNavCopied() {
+        if (!historyNavStatus) return;
+        if (historyNavStatusTimer) clearTimeout(historyNavStatusTimer);
+        historyNavStatus.textContent = translate('historyNav.idCopied');
+        historyNavStatusTimer = setTimeout(function () {
+          historyNavStatusTimer = null;
+          if (historyNavStatus && historyNavStatus.textContent === translate('historyNav.idCopied')) {
+            historyNavStatus.textContent = '';
+          }
+        }, 1600);
       }
 
       function setHistoryNavMode(mode, focusButton) {
@@ -1949,6 +2120,16 @@
             event.stopPropagation();
             renameConversation(item.id, historyNavItemLabel(item));
           });
+          var copyIdBtn = document.createElement('button');
+          copyIdBtn.type = 'button';
+          copyIdBtn.className = 'history-nav-item-action';
+          copyIdBtn.innerHTML = COPY_ICON_SVG;
+          copyIdBtn.title = translate('historyNav.copyId');
+          copyIdBtn.setAttribute('aria-label', translate('historyNav.copyId'));
+          copyIdBtn.addEventListener('click', function (event) {
+            event.stopPropagation();
+            copyConversationId(item.id, copyIdBtn, announceHistoryNavCopied);
+          });
           var deleteBtn = document.createElement('button');
           deleteBtn.type = 'button';
           deleteBtn.className = 'history-nav-item-action is-danger';
@@ -1960,6 +2141,7 @@
             deleteConversation(item.id);
           });
           actions.appendChild(renameBtn);
+          actions.appendChild(copyIdBtn);
           actions.appendChild(deleteBtn);
 
           row.appendChild(button);
@@ -2195,6 +2377,11 @@
       /* Pencil icon shared by the "Rename chat" buttons (sidebar popup,
          history navigator and the confirm dialog's Save button). */
       var PENCIL_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg>';
+
+      /* Copy glyph for the "Copy chat ID" buttons, and the check it swaps to
+         for a beat once the id lands on the clipboard. */
+      var COPY_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+      var CHECK_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>';
 
       function customPrompt(options) {
         return new Promise(function (resolve) {
@@ -2708,6 +2895,15 @@
           closeHistoryMenu();
           renameConversation(conversation.id);
         });
+        var copyIdBtn = document.createElement('button');
+        copyIdBtn.type = 'button';
+        copyIdBtn.className = 'history-item-copy-id';
+        copyIdBtn.setAttribute('role', 'menuitem');
+        copyIdBtn.innerHTML = COPY_ICON_SVG + '<span>' + translate('historyNav.copyId') + '</span>';
+        copyIdBtn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          copyConversationId(conversation.id, copyIdBtn);
+        });
         var del = document.createElement('button');
         del.type = 'button';
         del.className = 'history-item-delete';
@@ -2722,6 +2918,7 @@
           deleteConversation(conversation.id);
         });
         actionMenu.appendChild(renameBtn);
+        actionMenu.appendChild(copyIdBtn);
         actionMenu.appendChild(del);
         document.body.appendChild(actionMenu);
         // Re-measure for the hover marquee on entry (and on keyboard focus,
@@ -2740,6 +2937,9 @@
         item.addEventListener('pointerenter', function (event) {
           if (event.pointerType === 'touch') return;
           if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+          // Dragging across the title to select it must not have the popup
+          // land on top of the very text being dragged over.
+          if (item.classList.contains('is-title-selecting')) return;
           // On a narrow window the popup cannot sit beside the sidebar; it
           // would cover the row that is being hovered and swallow the click.
           // There the context menu (or keyboard) remains the way to open it.
@@ -2749,6 +2949,7 @@
           historyHoverTimer = setTimeout(function () {
             historyHoverTimer = null;
             if (!item.isConnected || !item.matches(':hover')) return;
+            if (item.classList.contains('is-title-selecting')) return;
             if (openHistoryMenu && openHistoryMenu.item === item) return;
             openHistoryMenuFor(item, actionMenu, false);
           }, 110);
@@ -2767,14 +2968,57 @@
         actionMenu.addEventListener('pointerleave', function () {
           scheduleHistoryClose();
         });
+        // A chat title is copyable text (see .history-item-title in
+        // chat.css), so a drag across it must not fight the hover marquee or
+        // the hover popup: while a selection lives inside this row's title
+        // the row carries .is-title-selecting, which parks the marquee and
+        // keeps the popup from opening over the drag. refreshHistoryRowSelection
+        // keeps that class in step with the document selection.
+        // True between a press on the title and the release that ends it when
+        // the pointer actually travelled: that release still fires a click on
+        // the row, and it means "I just copied this", not "open this chat".
+        var titleDragged = false;
+        item.addEventListener('pointerdown', function () {
+          titleDragged = false;
+        }, true);
+        title.addEventListener('pointerdown', function () {
+          item.classList.add('is-title-selecting');
+          titleDragged = false;
+          closeHistoryMenu();
+        });
+        // A drag across the title ends in a click on the row's mouseup; that
+        // click is the copy, not a request to open the chat, so it is marked
+        // here and swallowed by the click handler below. The marker is only
+        // armed while the pointer is down ON the title.
+        title.addEventListener('pointermove', function (event) {
+          if (!item.classList.contains('is-title-selecting')) return;
+          if ((event.buttons & 1) === 0) return;
+          titleDragged = true;
+        });
+        // A release (or a lost pointer) ends the drag; if it left a selection
+        // behind, the next selectionchange puts the class right back.
+        item.addEventListener('pointerup', function () {
+          if (!rowTitleHasSelection(title)) item.classList.remove('is-title-selecting');
+        });
+        item.addEventListener('pointercancel', function () {
+          titleDragged = false;
+          if (!rowTitleHasSelection(title)) item.classList.remove('is-title-selecting');
+        });
         // The row no longer carries its own options button, so a right-click
-        // (or a touch long-press) opens the same popup.
+        // (or a touch long-press) opens the same popup. A right-click on a
+        // selection inside the title is left to the browser, which is how
+        // the native Copy item is reached.
         item.addEventListener('contextmenu', function (event) {
+          if (rowTitleHasSelection(title)) return;
           event.preventDefault();
           openHistoryMenuFor(item, actionMenu, false);
         });
         item.addEventListener('click', function (event) {
           if (event.target.closest('button')) return;
+          if (titleDragged) {
+            titleDragged = false;
+            return;
+          }
           closeHistoryMenu();
           openConversation(conversation.id, { title: currentTitleFor(conversation.id) });
         });
@@ -4020,6 +4264,7 @@
         // Whatever was running belongs to the chat that is being left.
         liveContext = null;
         contextState = null;
+        sessionState = null;
         contextBusyCount = 0;
         paintContextUsage();
         if (followTimer) {
@@ -4474,6 +4719,7 @@
         currentConversationId = null;
         clearLiveContext();
         contextState = null;
+        sessionState = null;
         contextBusyCount = 0;
         paintContextUsage();
         // No chat is loaded, so there is no title to show: the pill keeps
@@ -6524,8 +6770,35 @@
         return renderBlocks(text.split('\n')).map(function (item) { return item.html; }).join('');
       }
 
+      // Writes text to the clipboard, preferring the async Clipboard API and
+      // falling back to a hidden textarea (plain-HTTP origins, older WebViews).
+      // Resolves true only when the copy was actually handed off.
+      function writeClipboardText(text) {
+        return new Promise(function (resolve) {
+          function legacy() {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.top = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            var copied = false;
+            try { copied = document.execCommand('copy'); } catch (e) {}
+            document.body.removeChild(ta);
+            resolve(copied);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { resolve(true); }, legacy);
+          } else {
+            legacy();
+          }
+        });
+      }
+
       function copyText(text, btn) {
-        function done() {
+        writeClipboardText(text).then(function (copied) {
+          if (!copied) return;
           var label = btn.querySelector('span');
           if (label) {
             // The label goes back to the words it started with, so a
@@ -6536,18 +6809,37 @@
             clearTimeout(btn._copyTimer);
             btn._copyTimer = setTimeout(function () { label.textContent = btn._copyLabel; }, 1200);
           }
-        }
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(done).catch(done);
-        } else {
-          var ta = document.createElement('textarea');
-          ta.value = text;
-          document.body.appendChild(ta);
-          ta.select();
-          try { document.execCommand('copy'); } catch (e) {}
-          document.body.removeChild(ta);
-          done();
-        }
+        });
+      }
+
+      // Copies a conversation's id and confirms it on the control that asked:
+      // a labelled menu item swaps its text to "Copied", an icon-only action
+      // swaps its glyph to a check. Both settle back after a beat so a second
+      // copy still gives feedback.
+      function copyConversationId(conversationId, button, onCopied) {
+        if (!conversationId || !button) return;
+        writeClipboardText(String(conversationId)).then(function (copied) {
+          if (!copied || !button.isConnected) return;
+          var label = button.querySelector('span');
+          if (label) {
+            if (button._copyLabel === undefined) button._copyLabel = label.textContent;
+            label.textContent = translate('chat.copied');
+            clearTimeout(button._copyTimer);
+            button._copyTimer = setTimeout(function () {
+              if (button._copyLabel !== undefined) label.textContent = button._copyLabel;
+            }, 1200);
+          } else {
+            if (button._copyHtml === undefined) button._copyHtml = button.innerHTML;
+            button.innerHTML = CHECK_ICON_SVG;
+            button.classList.add('is-copied');
+            clearTimeout(button._copyTimer);
+            button._copyTimer = setTimeout(function () {
+              button.innerHTML = button._copyHtml;
+              button.classList.remove('is-copied');
+            }, 1200);
+          }
+          if (typeof onCopied === 'function') onCopied();
+        });
       }
 
       // ---------- Hovering a table ----------
@@ -6694,6 +6986,12 @@
         hideFollowup();
         if (!currentSuggestions.length || !chatInputArea) return;
         if (!messages.querySelector('.bot-row')) return;
+        // A question card is the current turn's prompt. Suggestions from an
+        // earlier answer must not reappear above it (or float over it while
+        // the question card is still open).
+        if (questionDock && questionDock.classList.contains('is-active')) return;
+
+        var wasAtBottom = isAtBottom();
 
         followupRow.innerHTML = '';
         currentSuggestions.forEach(function (suggestion) {
@@ -6712,7 +7010,11 @@
         // composer: the disclaimer keeps its slot directly above the input
         // stack, so tuck the chips ahead of it instead of between the two.
         chatInputArea.insertBefore(followupRow, disclaimer || questionDock || form);
-        if (followOutput) scrollPageBottom(false);
+        // The chip row shrinks the transcript viewport from the bottom. If the
+        // reader was resting on the last message, keep it in view instead of
+        // letting the new band clip it off at the boundary.
+        if (wasAtBottom || followOutput) scrollPageBottom(false);
+        updateScrollBtn();
       }
 
       // The only post-answer enhancement left is the chat title for a brand
@@ -7220,6 +7522,13 @@
         });
         var answers = normalizedQuestions.map(function () { return { choices: [], custom: '' }; });
         var qIndex = 0;
+        // The question card and the follow-up chip row share the same input
+        // cluster: stale suggestions from an earlier answer would otherwise
+        // stay pinned above the question card. Keep the transcript anchored
+        // to the floor if it was resting there before the card took height.
+        var stickBottom = isAtBottom() || followOutput;
+        hideFollowup();
+        setSuggestions([]);
 
         container.innerHTML = '';
         container.classList.add('is-active');
@@ -7227,7 +7536,6 @@
         card.className = 'question-card';
         card.setAttribute('tabindex', '-1');
         container.appendChild(card);
-        if (followOutput) scrollPageBottom(false);
 
         function finishAll() {
           var summary = normalizedQuestions.map(function (question, index) {
@@ -7392,6 +7700,10 @@
         }
 
         renderStep();
+        if (stickBottom) {
+          scrollPageBottom(false);
+          updateScrollBtn();
+        }
       }
 
       function requestFailedMessage(error) {
@@ -7602,6 +7914,7 @@
 
         function appendReasoningDelta(piece) {
           if (!piece) return;
+          addLiveContextThinking(piece);
           if (!activeThought) {
             activeThought = createThoughtStep('', true);
             ensureToolGroup().querySelector('.tool-group-body').appendChild(activeThought);
@@ -8096,6 +8409,8 @@
             noteMessageTime(new Date(), 'assistant');
             setLogoGenerating(logo, false);
             settleLiveContext(requestGeneration);
+            var replySession = normalizeSessionUsage(event.sessionUsage, null);
+            if (replySession) sessionState = replySession;
             ensureSimplifiedLabels(event.generationTimes);
             assistantMessageId = event.assistantMessageId || null;
             if (assistantMessageId) {
@@ -8146,6 +8461,8 @@
             removeThinkingBlock();
             closeActiveThought();
             settleLiveContext(requestGeneration);
+            var questionSession = normalizeSessionUsage(event.sessionUsage, null);
+            if (questionSession) sessionState = questionSession;
             noteMessageTime(new Date(), 'assistant');
             if (chatInputArea) chatInputArea.classList.remove('is-asking');
             if (event.assistantMessageId) {
@@ -8184,7 +8501,6 @@
               content.appendChild(makeMeta(qSummary, formatTime(new Date()), false, row));
               refreshRetry();
               typewriterDone = true;
-              maybeShowFollowup();
               completeResponse();
             }, function () { return requestGeneration !== viewGeneration; });
             renderQuestionCard(questionDock, event.questions, function (answerText) {
@@ -8431,6 +8747,7 @@
           scrollPageBottom(false);
           updateScrollBtn();
           hideFollowup();
+          setSuggestions([]);
           steerActiveTurn(value, marker, outgoingImages);
           return;
         }
@@ -8458,6 +8775,7 @@
         scrollPageBottom(false);
         updateScrollBtn();
         hideFollowup();
+        setSuggestions([]);
         questionDock.classList.remove('is-active');
         questionDock.innerHTML = '';
         if (chatInputArea) chatInputArea.classList.remove('is-asking');
@@ -9500,10 +9818,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'queue.edit': 'Edit',
           'queue.forget': 'Forget',
           'usage.title': 'Model usage',
-          'usage.desc': 'Estimated token totals from your conversations.',
+          'usage.desc': 'Model-reported tokens across your conversations. Prompt includes conversation context; completion includes model reasoning.',
           'usage.model': 'Model',
-          'usage.input': 'Input tokens',
-          'usage.output': 'Output tokens',
+          'usage.input': 'Prompt tokens',
+          'usage.output': 'Completion tokens',
           'usage.total': 'Total',
           'usage.updated': 'Updated {time}',
           'usage.noActivity': 'No model activity yet.',
@@ -9655,11 +9973,11 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'usage.messages': 'Messages',
           'usage.aiTasks': 'AI tasks',
           'usage.totalTokens': 'Total tokens',
-          'usage.inputTokensShort': 'Input',
-          'usage.outputTokensShort': 'Output',
+          'usage.inputTokensShort': 'Prompt',
+          'usage.outputTokensShort': 'Completion',
           'usage.averagePerAnswer': 'Avg. per answer',
           'usage.last14Days': 'Tokens over the last 14 days',
-          'usage.splitTitle': 'Input vs output',
+          'usage.splitTitle': 'Prompt vs completion',
           'usage.byModelTitle': 'Usage by model',
           'usage.byTaskTitle': 'Usage by task',
           'usage.activityTitle': 'Activity over the last year',
@@ -9714,6 +10032,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'historyNav.close': 'Close',
           'historyNav.rename': 'Rename',
           'historyNav.delete': 'Delete',
+          'historyNav.copyId': 'Copy chat ID',
+          'historyNav.idCopied': 'Chat ID copied',
           'historyNav.search': 'Search chats',
           'historyNav.modeLabel': 'Search in',
           'historyNav.modeTitle': 'Title',
@@ -9771,12 +10091,16 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'context.input': 'Input',
           'context.tool': 'Tools',
           'context.output': 'Output',
+          'context.thinking': 'Thinking',
+          'context.sessionHeading': 'Session usage',
+          'context.sessionNote': 'Cumulative tokens processed across this chat, grouped by where they came from.',
           'context.working': 'Working',
           'context.paused': 'Paused',
           'context.usageLabel': 'Context usage: {used} of {max} tokens, {percent}. Open context details.',
           'context.usageLabelStatic': 'Context window',
-          'context.chartLabel': 'Context usage breakdown. Input {input}, tools {tool}, output {output} tokens.',
-          'context.noteReal': 'Reading reported by the model for the latest request.',
+          'context.chartLabel': 'Context window breakdown. Input {input}, tools {tool}, output {output} tokens.',
+          'context.sessionChartLabel': 'Session token usage. Input {input}, tools {tool}, output {output}, thinking {thinking} tokens.',
+          'context.noteReal': 'Current context window reported by the model for the latest request.',
           'context.noteEstimated': 'Estimated from the conversation until the next reply.',
           'composer.openSuggestions': 'Add files and more',
           'composer.effort': 'Effort level',

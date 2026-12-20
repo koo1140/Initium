@@ -71,8 +71,8 @@ async function withChatServer(run) {
   }
 }
 
-function promptSize(reading) {
-  return reading.context.inputTokens + reading.context.toolTokens;
+function windowSize(reading) {
+  return reading.context.inputTokens + reading.context.toolTokens + reading.context.outputTokens;
 }
 
 test('the meter takes each reading from the prompt the API actually billed', async () => {
@@ -112,23 +112,28 @@ test('the meter takes each reading from the prompt the API actually billed', asy
       // One reading per model round, sent as soon as that round reports its
       // usage. No estimate is invented before a round has actually run.
       assert.equal(readings.length, 2, 'a real reading for every model round');
-      assert.equal(promptSize(readings[0]), 1000);
-      assert.equal(promptSize(readings[1]), 1150);
+      // Round 1 prompt 1000 + 12 visible output; round 2 prompt 1150 + 20
+      // visible output (the 10 reasoning tokens are not folded into context).
+      assert.equal(windowSize(readings[0]), 1012);
+      assert.equal(windowSize(readings[1]), 1170);
       assert.ok(readings[0].context.real, 'the provider reported these counts');
       assert.ok(readings[1].context.real, 'the provider reported these counts');
       assert.equal(readings[0].context.maxTokens, require('../controllers/chatController').MAX_CONTEXT_TOKENS);
-      // The second prompt carries the first round's text and the tool result,
-      // so the whole window - previous conversation included - is larger.
+      // The second prompt carries the first round's tool call and the tool
+      // result, so the whole window - previous conversation included - is larger.
       assert.ok(
-        promptSize(readings[1]) > promptSize(readings[0]),
-        'the prompt grows once the tool result is in it',
+        windowSize(readings[1]) > windowSize(readings[0]),
+        'the window grows once the tool result is in it',
       );
-      assert.equal(readings[0].context.toolTokens, 0, 'no tool ran before the first prompt');
-      assert.ok(readings[1].context.toolTokens > 0, 'the tool payload has its own slice');
+      assert.equal(readings[0].context.toolTokens, 0, 'no tool result ran before the first prompt');
+      assert.ok(readings[1].context.toolTokens > 0, 'the tool result has its own slice');
       // The last call billed 30 output tokens, 10 of them reasoning. Only the
-      // 20 visible/tool tokens go back into the next prompt, so the window
-      // slice excludes the reasoning tokens while the cost keeps them.
-      assert.equal(readings[1].context.outputTokens, 20);
+      // 20 visible tokens are added, while the earlier tool call stays Output.
+      assert.ok(readings[1].context.outputTokens > 20, 'previous tool calls are Output, not Tools or Input');
+      assert.ok(
+        readings[1].context.inputTokens + readings[1].context.toolTokens < 1150,
+        'the previous tool call is carved out of Input/Tools',
+      );
       assert.equal(events.find((event) => event.type === 'reply').activity.outputTokens, 42);
 
       const contextIndexes = events
@@ -193,6 +198,30 @@ test('prose written with a tool call is kept in order in the saved trace', async
       const reply = events.find((event) => event.type === 'reply');
       assert.ok(reply && reply.conversationId);
 
+      // The second prompt contains the assistant's first-round prose. That
+      // prose belongs to Output, not Input, so the prompt's Input slice must
+      // be smaller than the full prompt total.
+      const readings = events.filter((event) => event.type === 'context');
+      assert.equal(readings[0].context.outputTokens, 14);
+      assert.equal(readings[0].context.inputTokens + readings[0].context.toolTokens, 950);
+      assert.ok(readings[1].context.outputTokens > 25, 'previous output is still Output, plus the new reply');
+      assert.ok(
+        readings[1].context.inputTokens + readings[1].context.toolTokens < 1100,
+        'previous output is not folded into Input on the next round',
+      );
+      assert.equal(
+        readings[1].context.inputTokens + readings[1].context.toolTokens + readings[1].context.outputTokens,
+        1125,
+        'the window slices still add up to the prompt plus the new visible output',
+      );
+      const session = reply.sessionUsage;
+      assert.ok(session, 'the reply carries the session breakdown');
+      assert.equal(session.totalTokens, reply.activity.inputTokens + reply.activity.outputTokens);
+      assert.equal(session.thinkingTokens, 0);
+      assert.ok(session.inputTokens < reply.activity.inputTokens, 'tool payloads in the prompt are carved out of Input');
+      assert.ok(session.outputTokens >= 39, 'visible completions are counted as Output');
+      assert.equal(session.toolTokens > 0, true);
+
       const conversation = await originalFetch(base + '/api/chat/conversations/' + reply.conversationId, {
         headers: { Cookie: `initium-session=${SESSION_ID}` },
       }).then((result) => result.json());
@@ -206,6 +235,7 @@ test('prose written with a tool call is kept in order in the saved trace', async
       assert.ok(textIndex >= 0, 'the prose between rounds is in the trace');
       assert.ok(simplifiedIndex < textIndex, 'the round label precedes its prose');
       assert.ok(textIndex < toolIndex, 'the prose precedes its tool call');
+      assert.deepEqual(conversation.sessionUsage, session, 'the session breakdown survives a reload');
     });
   } finally {
     globalThis.fetch = originalFetch;
@@ -252,7 +282,7 @@ test('a second tool round replaces the first reading with a bigger prompt', asyn
       // One per model round. The tool results land in the next prompt, which
       // is exactly what the second reading reports.
       assert.equal(readings.length, 2, 'a real reading for every model round');
-      assert.ok(promptSize(readings[1]) > promptSize(readings[0]));
+      assert.ok(windowSize(readings[1]) > windowSize(readings[0]));
       assert.equal(readings[1].context.toolTokens > 0, true);
 
       const toolDoneIndexes = events
@@ -270,6 +300,137 @@ test('a second tool round replaces the first reading with a bigger prompt', asyn
       assert.ok(saved, 'the reply carries the window snapshot');
       assert.equal(saved.windowInput, readings[1].context.inputTokens);
       assert.equal(saved.windowTool, readings[1].context.toolTokens);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('thinking tokens are estimated when the provider omits the reasoning breakdown', async () => {
+  const originalFetch = globalThis.fetch;
+  const reasoningText = 'Let me reason about this carefully before answering.';
+
+  globalThis.fetch = async (url) => {
+    if (!String(url).includes('/chat/completions')) return originalFetch(url);
+    return sseResponse([
+      JSON.stringify({ choices: [{ delta: { reasoning_content: reasoningText } }] }),
+      JSON.stringify({ choices: [{ delta: { content: 'The answer.' } }] }),
+      // No completion_tokens_details.reasoning_tokens: many compatible
+      // gateways send only the plain completion total.
+      usageChunk(120, 30),
+      '[DONE]',
+    ]);
+  };
+
+  try {
+    await withChatServer(async (base) => {
+      const response = await originalFetch(base + '/api/chat/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: `initium-session=${SESSION_ID}` },
+        body: JSON.stringify({ message: 'think first' }),
+      });
+      assert.equal(response.status, 200);
+      const events = await readEvents(response);
+      const reply = events.find((event) => event.type === 'reply');
+      const reading = events.find((event) => event.type === 'context');
+      const session = reply.sessionUsage;
+      const expectedThinking = Math.ceil(reasoningText.length / 4);
+
+      assert.equal(session.thinkingTokens, expectedThinking);
+      assert.ok(session.thinkingTokens > 0, 'thinking is not left at zero');
+      assert.equal(session.outputTokens + session.thinkingTokens, 30);
+      assert.equal(reading.context.outputTokens, session.outputTokens);
+      assert.equal(session.totalTokens, 150);
+      assert.equal(reply.activity.outputTokens, 30);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('session usage accumulates across replies and drops a retried reply', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+
+  globalThis.fetch = async (url) => {
+    if (!String(url).includes('/chat/completions')) return originalFetch(url);
+    modelCalls += 1;
+    if (modelCalls === 1) {
+      return sseResponse([
+        JSON.stringify({ choices: [{ delta: { content: 'First answer.' } }] }),
+        usageChunk(500, 45, 5),
+        '[DONE]',
+      ]);
+    }
+    if (modelCalls === 2) {
+      return sseResponse([
+        JSON.stringify({ choices: [{ delta: { content: 'Second answer.' } }] }),
+        usageChunk(700, 20),
+        '[DONE]',
+      ]);
+    }
+    return sseResponse([
+      JSON.stringify({ choices: [{ delta: { content: 'Replacement answer.' } }] }),
+      usageChunk(800, 10, 2),
+      '[DONE]',
+    ]);
+  };
+
+  try {
+    await withChatServer(async (base) => {
+      const headers = { 'Content-Type': 'application/json', Cookie: `initium-session=${SESSION_ID}` };
+      const message = (body) => originalFetch(base + '/api/chat/message', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      }).then(async (response) => {
+        assert.equal(response.status, 200);
+        return readEvents(response);
+      });
+
+      const firstEvents = await message({ message: 'first question' });
+      const firstReply = firstEvents.find((event) => event.type === 'reply');
+      assert.deepEqual(firstReply.sessionUsage, {
+        inputTokens: 500,
+        toolTokens: 0,
+        outputTokens: 40,
+        thinkingTokens: 5,
+        totalTokens: 545,
+      });
+      const conversationId = firstReply.conversationId;
+
+      const secondEvents = await message({ message: 'second question', conversationId });
+      const secondReadings = secondEvents.filter((event) => event.type === 'context');
+      const secondReply = secondEvents.find((event) => event.type === 'reply');
+      // The second prompt contains the first answer. It stays under Output
+      // instead of being counted as fresh Input, while the new reply adds 20
+      // visible tokens and the old 40 remain from the first turn.
+      assert.ok(secondReadings[0].context.outputTokens > 20);
+      assert.equal(
+        secondReadings[0].context.inputTokens + secondReadings[0].context.toolTokens + secondReadings[0].context.outputTokens,
+        720,
+      );
+      assert.ok(secondReply.sessionUsage.inputTokens < 500 + 700, 'the prior answer is not counted as Input');
+      assert.ok(secondReply.sessionUsage.outputTokens > 40 + 20, 'prior output is reprocessed under Output');
+      assert.equal(secondReply.sessionUsage.thinkingTokens, 5);
+      assert.equal(secondReply.sessionUsage.totalTokens, 545 + 720);
+      assert.deepEqual(secondReply.sessionUsage, secondReadings[0].context.session);
+
+      const reloaded = await originalFetch(base + '/api/chat/conversations/' + conversationId, { headers })
+        .then((result) => result.json());
+      assert.deepEqual(reloaded.sessionUsage, secondReply.sessionUsage);
+      assert.equal(reloaded.context.output, secondReadings[0].context.outputTokens);
+
+      // Retrying the last reply removes that assistant message. Its tokens
+      // must leave the session total before the replacement reply is added.
+      const retryEvents = await message({
+        conversationId,
+        retryOf: secondReply.assistantMessageId,
+      });
+      const retryReply = retryEvents.find((event) => event.type === 'reply');
+      assert.equal(modelCalls, 3);
+      assert.equal(retryReply.sessionUsage.totalTokens, 545 + (800 + 10));
+      assert.equal(retryReply.sessionUsage.thinkingTokens, 5 + 2);
     });
   } finally {
     globalThis.fetch = originalFetch;
