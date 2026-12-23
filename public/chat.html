@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261223-6">
+<link rel="stylesheet" href="/styles/chat.css?v=20261223-13">
 <link rel="stylesheet" href="/styles/usage-charts.css?v=20261214-1">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
@@ -288,37 +288,19 @@
           </div>
           <div class="chat-form-top">
             <textarea id="chat-input" rows="1" placeholder="Message Initium…" data-i18n-placeholder="composer.placeholder" autocomplete="off" aria-label="Message" data-i18n-aria-label="composer.messageLabel"></textarea>
+            <div class="prompt-template-editor" id="prompt-template-editor" hidden contenteditable="true" role="textbox" aria-label="Message" aria-multiline="true" data-placeholder="Message Initium…" spellcheck="true"></div>
+            <div class="composer-suggestions" id="composer-suggestions" hidden>
+              <div class="composer-suggestions-list" id="composer-suggestions-list" role="listbox" aria-label="Commands"></div>
+              <p class="composer-suggestions-empty" id="composer-suggestions-empty" hidden data-i18n="suggestions.empty">No matching commands.</p>
+            </div>
           </div>
           <button type="button" class="chat-expand" id="chat-expand" aria-expanded="false" data-tooltip="Expand composer" data-i18n-title="composer.expand" data-i18n-tooltip="composer.expand">
             <svg class="chat-expand-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4H20v5.5"/><path d="M20 4l-6.5 6.5"/><path d="M9.5 20H4v-5.5"/><path d="M4 20l6.5-6.5"/></svg>
             <svg class="chat-expand-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 9.5h-5.5V4"/><path d="M14.5 9.5 20 4"/><path d="M4 14.5h5.5V20"/><path d="M9.5 14.5 4 20"/></svg>
           </button>
-          <div class="composer-suggestions" id="composer-suggestions" hidden>
-            <div class="composer-suggestions-head">
-              <span class="composer-suggestions-title" data-i18n="suggestions.title">Commands</span>
-              <span class="composer-suggestions-hint" data-i18n="suggestions.hint">↑↓ navigate · Enter select · Esc close</span>
-            </div>
-            <div class="composer-suggestions-list" id="composer-suggestions-list" role="listbox" aria-label="Commands"></div>
-            <p class="composer-suggestions-empty" id="composer-suggestions-empty" hidden data-i18n="suggestions.empty">No matching commands.</p>
-            <div class="suggestion-form" id="suggestion-form" hidden>
-              <div class="suggestion-form-head">
-                <button type="button" class="suggestion-form-back" id="suggestion-form-back" aria-label="Back to commands" data-i18n-aria-label="suggestions.back">
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m14.5 6-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </button>
-                <div class="suggestion-form-copy">
-                  <p class="suggestion-form-command" id="suggestion-form-command"></p>
-                  <p class="suggestion-form-desc" id="suggestion-form-desc"></p>
-                </div>
-              </div>
-              <div class="suggestion-fields" id="suggestion-fields"></div>
-              <div class="suggestion-form-foot">
-                <span class="suggestion-form-hint" id="suggestion-form-hint" data-i18n="suggestions.formHint">Tab to move · Enter to send</span>
-                <button type="button" class="suggestion-form-submit" id="suggestion-form-submit" data-i18n="suggestions.run">Send</button>
-              </div>
-            </div>
-          </div>
         </form>
-        <div class="welcome-prompts" id="welcome-prompts" role="group" aria-label="Suggested starting prompts"></div>
+        <div class="welcome-prompts" id="welcome-prompts" role="group" tabindex="0" aria-label="Suggested starting prompts; scroll horizontally for more"></div>
+        <button class="welcome-prompts-more" id="welcome-prompts-more" type="button" aria-expanded="false" aria-controls="welcome-prompts">Show more ideas</button>
         <button class="scroll-bottom" id="scroll-bottom" type="button" hidden><span>Scroll to bottom</span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
@@ -965,6 +947,6 @@
   <script src="/scripts/languages.js?v=20261205-2"></script>
   <script src="/scripts/languages-extra.js?v=20261220-1"></script>
   <script src="/scripts/usage-charts.js?v=20261205-3"></script>
-  <script src="/scripts/chat-app.js?v=20261223-2"></script>
+  <script src="/scripts/chat-app.js?v=20261223-10"></script>
 </body>
 </html>

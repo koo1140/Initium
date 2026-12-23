@@ -4631,6 +4631,16 @@
       }
 
       input.addEventListener('input', autosizeInput);
+      input.addEventListener('input', function () {
+        if (promptTemplateState) {
+          clearPromptTemplateInput();
+          return;
+        }
+        if (input.value.indexOf('[]') !== -1) {
+          promptTemplateState = { command: null, values: {} };
+          renderPromptTemplateEditor(true);
+        }
+      });
 
       input.addEventListener('keydown', function (e) {
         // The suggestion palette owns arrow keys, Tab and Enter while it is
@@ -4727,6 +4737,7 @@
         if (chatTopTitle) chatTopTitle.textContent = '';
         document.title = 'Chat — Initium';
         resetChatView();
+        welcomePromptsExpanded = false;
         renderWelcomePrompts();
         setActiveHistoryItem(null);
         closeMobileSidebar();
@@ -5185,13 +5196,7 @@
       var composerSuggestions = document.getElementById('composer-suggestions');
       var suggestionsList = document.getElementById('composer-suggestions-list');
       var suggestionsEmpty = document.getElementById('composer-suggestions-empty');
-      var suggestionFormEl = document.getElementById('suggestion-form');
-      var suggestionFormCommand = document.getElementById('suggestion-form-command');
-      var suggestionFormDesc = document.getElementById('suggestion-form-desc');
-      var suggestionFieldsEl = document.getElementById('suggestion-fields');
-      var suggestionFormBack = document.getElementById('suggestion-form-back');
-      var suggestionFormSubmit = document.getElementById('suggestion-form-submit');
-      var suggestionFormHint = document.getElementById('suggestion-form-hint');
+      var promptTemplateEditor = document.getElementById('prompt-template-editor');
 
       /* One glyph per command, so two neighbours in the same family never read
          as the same row. The families (actions, writing, code, learn, ideas,
@@ -5422,15 +5427,12 @@
 
       var suggestionState = {
         open: false,
-        mode: 'list',
-        source: 'slash',
         query: '',
         inlineRest: '',
         items: [],
         activeIndex: 0,
-        command: null,
-        values: {},
       };
+      var promptTemplateState = null;
 
       function suggestionCompact(value) {
         return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -5521,14 +5523,9 @@
         if (text.charAt(0) !== '/') return null;
         if (text.indexOf('\n') !== -1) return null;
         var rest = text.slice(1);
-        var match = /^([^\s]*)(?:\s+([\s\S]+))?$/.exec(rest);
+        var match = /^([^\s]*)(?:\s+([\s\S]*))?$/.exec(rest);
         if (!match) return null;
         return { query: (match[1] || '').toLowerCase(), inlineRest: (match[2] || '').trim() };
-      }
-
-      function setSuggestionsHint(text) {
-        var hint = composerSuggestions && composerSuggestions.querySelector('.composer-suggestions-hint');
-        if (hint) hint.textContent = text;
       }
 
       function refreshSuggestionActive() {
@@ -5552,37 +5549,18 @@
         button.type = 'button';
         button.className = 'suggestion-item';
         button.setAttribute('role', 'option');
+        button.setAttribute('aria-label', '/' + command.name + ': ' + command.title + '. ' + command.description);
         button.setAttribute('data-index', String(index));
         if (index === suggestionState.activeIndex) button.classList.add('is-active');
         button.setAttribute('data-category', suggestionCategoryKey(command.category));
-        var icon = document.createElement('span');
-        icon.className = 'suggestion-item-icon';
-        icon.innerHTML = SUGGESTION_ICONS[command.icon] || SUGGESTION_ICONS.action;
-        var copy = document.createElement('span');
-        copy.className = 'suggestion-item-copy';
-        var top = document.createElement('span');
-        top.className = 'suggestion-item-top';
         var cmd = document.createElement('span');
         cmd.className = 'suggestion-item-command';
         cmd.textContent = '/' + command.name;
         var title = document.createElement('span');
         title.className = 'suggestion-item-title';
         title.textContent = command.title;
-        top.appendChild(cmd);
-        top.appendChild(title);
-        var desc = document.createElement('span');
-        desc.className = 'suggestion-item-desc';
-        desc.textContent = command.description;
-        copy.appendChild(top);
-        copy.appendChild(desc);
-        var badge = document.createElement('span');
-        badge.className = 'suggestion-item-badge' + (command.params && command.params.length ? ' is-params' : '');
-        badge.textContent = command.params && command.params.length
-          ? command.params.length + ' ' + (command.params.length === 1 ? 'input' : 'inputs')
-          : command.category;
-        button.appendChild(icon);
-        button.appendChild(copy);
-        button.appendChild(badge);
+        button.appendChild(cmd);
+        button.appendChild(title);
         button.addEventListener('mouseenter', function () {
           suggestionState.activeIndex = index;
           refreshSuggestionActive();
@@ -5597,196 +5575,279 @@
 
       function renderSuggestionList(query, inlineRest) {
         if (!composerSuggestions || !suggestionsList) return;
-        suggestionState.mode = 'list';
-        suggestionState.source = 'slash';
         suggestionState.query = query;
         suggestionState.inlineRest = inlineRest || '';
-        suggestionState.command = null;
-        suggestionState.values = {};
         suggestionState.items = matchingSuggestions(query);
         if (suggestionState.activeIndex >= suggestionState.items.length) suggestionState.activeIndex = 0;
         suggestionsList.textContent = '';
         suggestionsList.hidden = false;
-        if (suggestionFormEl) suggestionFormEl.hidden = true;
         if (suggestionsEmpty) suggestionsEmpty.hidden = suggestionState.items.length > 0;
         suggestionState.items.forEach(function (command, index) {
           suggestionsList.appendChild(buildSuggestionRow(command, index));
         });
-        setSuggestionsHint(translate('suggestions.hint'));
         refreshSuggestionActive();
       }
 
-      function openSuggestionForm(command, source) {
-        if (!command || !suggestionFormEl || !suggestionFieldsEl) return;
-        var fromWelcome = source === 'welcome';
-        suggestionState.open = true;
-        suggestionState.mode = 'form';
-        suggestionState.source = fromWelcome ? 'welcome' : 'slash';
-        suggestionState.command = command;
-        suggestionState.values = {};
-        if (!fromWelcome && suggestionState.inlineRest && command.params && command.params.length === 1) {
-          suggestionState.values[command.params[0].key] = suggestionState.inlineRest;
-        }
-        if (composerSuggestions) composerSuggestions.hidden = false;
-        if (chatInputArea) chatInputArea.classList.add('is-suggestions-open');
-        if (input) {
-          input.value = fromWelcome ? '' : '/' + command.name;
-          restoreDraftHeight();
-        }
-        if (suggestionsList) suggestionsList.hidden = true;
-        if (suggestionsEmpty) suggestionsEmpty.hidden = true;
-        suggestionFormEl.hidden = false;
-        if (suggestionFormCommand) suggestionFormCommand.textContent = fromWelcome ? command.title : '/' + command.name;
-        // Same family hue as the row it was opened from, so the form still
-        // reads as that command.
-        suggestionFormEl.setAttribute('data-category', suggestionCategoryKey(command.category));
-        if (suggestionFormDesc) suggestionFormDesc.textContent = command.description;
-        suggestionFieldsEl.textContent = '';
-        command.params.forEach(function (param, index) {
-          var field = document.createElement('label');
-          field.className = 'suggestion-field';
-          field.setAttribute('data-param', param.key);
-          var label = document.createElement('span');
-          label.className = 'suggestion-field-label';
-          var labelText = document.createElement('span');
-          labelText.textContent = param.label;
-          label.appendChild(labelText);
-          if (!param.required) {
-            var optional = document.createElement('em');
-            optional.textContent = translate('suggestions.optional');
-            label.appendChild(optional);
-          }
-          var fieldInput = document.createElement('input');
-          fieldInput.type = 'text';
-          fieldInput.autocomplete = 'off';
-          fieldInput.spellcheck = false;
-          fieldInput.placeholder = param.placeholder || '';
-          fieldInput.value = suggestionState.values[param.key] || '';
-          fieldInput.setAttribute('aria-label', param.label);
-          fieldInput.dataset.param = param.key;
-          fieldInput.addEventListener('input', function () {
-            suggestionState.values[param.key] = fieldInput.value;
-            field.classList.remove('is-invalid');
+      function insertPromptTemplate(command) {
+        if (!command || !command.build || !input) return;
+        var params = (command.params || []).filter(function (param) { return param.required; });
+        promptTemplateState = params.length ? { command: command, values: {} } : null;
+        closeComposerSuggestions({ clearInput: false, focusInput: false });
+        if (promptTemplateState) {
+          var templateValues = {};
+          (command.params || []).forEach(function (param) {
+            templateValues[param.key] = param.required ? '[' + param.key + ']' : '';
           });
-          fieldInput.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              submitSuggestionForm();
-              return;
-            }
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              event.stopPropagation();
-              suggestionBackToList();
-              return;
-            }
-            if (event.key === 'Tab' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              var inputs = Array.prototype.slice.call(suggestionFieldsEl.querySelectorAll('input'));
-              var currentIndex = inputs.indexOf(fieldInput);
-              var direction = (event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey)) ? -1 : 1;
-              var nextIndex = currentIndex + direction;
-              if (nextIndex < 0) nextIndex = inputs.length - 1;
-              if (nextIndex >= inputs.length) {
-                if (event.key === 'Tab' && !event.shiftKey && suggestionFormSubmit) {
-                  event.preventDefault();
-                  suggestionFormSubmit.focus();
-                  return;
-                }
-                nextIndex = 0;
-              }
-              event.preventDefault();
-              if (inputs[nextIndex]) {
-                inputs[nextIndex].focus();
-                inputs[nextIndex].select();
-              }
-            }
-          });
-          field.appendChild(label);
-          field.appendChild(fieldInput);
-          suggestionFieldsEl.appendChild(field);
-        });
-        if (suggestionFormHint) suggestionFormHint.textContent = translate('suggestions.formHint');
-        if (suggestionFormSubmit) suggestionFormSubmit.textContent = translate('suggestions.run');
-        var firstInput = suggestionFieldsEl.querySelector('input');
-        if (firstInput) {
-          firstInput.focus();
-          var end = firstInput.value.length;
-          firstInput.setSelectionRange(end, end);
-        } else if (suggestionFormSubmit) {
-          suggestionFormSubmit.focus();
+          input.value = command.build(templateValues)
+            .replace(/\s*\n+\s*/g, ' ')
+            .replace(/[\t ]{2,}/g, ' ')
+            .trim();
+          autosizeInput();
+        } else {
+          input.value = command.build({});
+          autosizeInput();
         }
-      }
-
-      function suggestionBackToList() {
-        if (!suggestionState.open) return;
-        if (suggestionState.source === 'welcome') {
-          closeComposerSuggestions({ clearInput: false, focusInput: true });
-          return;
-        }
-        if (input) input.value = suggestionState.query ? '/' + suggestionState.query : '/';
-        renderSuggestionList(suggestionState.query, suggestionState.inlineRest);
-        if (input) {
-          input.focus();
+        if (promptTemplateState) renderPromptTemplateEditor(true);
+        else {
+          input.focus({ preventScroll: true });
           input.setSelectionRange(input.value.length, input.value.length);
         }
       }
 
-      function submitSuggestionForm() {
-        var command = suggestionState.command;
-        if (!command || !suggestionFieldsEl) return;
-        var values = {};
-        var firstInvalid = null;
-        command.params.forEach(function (param) {
-          var field = suggestionFieldsEl.querySelector('.suggestion-field[data-param="' + param.key + '"]');
-          var fieldInput = field ? field.querySelector('input') : null;
-          var value = fieldInput ? fieldInput.value.trim() : '';
-          if (param.required && !value && !firstInvalid) {
-            firstInvalid = { field: field, input: fieldInput };
+      function refreshPromptTemplateDraft() {
+        if (!promptTemplateState || !input || !promptTemplateEditor) return;
+        input.value = serializePromptTemplateChildren(promptTemplateEditor);
+        autosizeInput();
+      }
+
+      function serializePromptTemplateChildren(parent) {
+        var result = '';
+        Array.prototype.forEach.call(parent.childNodes, function (node) {
+          if (node.nodeType === Node.TEXT_NODE) {
+            result += node.nodeValue;
+            return;
           }
-          values[param.key] = value;
+          if (node.nodeType !== Node.ELEMENT_NODE) return;
+          if (node.matches && node.matches('input.prompt-template-slot')) {
+            var value = node.value || '';
+            result += value || (node.dataset.param ? '[' + node.dataset.param + ']' : '[]');
+            return;
+          }
+          if (node.tagName === 'BR') {
+            result += '\n';
+            return;
+          }
+          if (node.tagName === 'DIV' && result && !result.endsWith('\n')) result += '\n';
+          result += serializePromptTemplateChildren(node);
         });
-        if (firstInvalid) {
-          if (firstInvalid.field) firstInvalid.field.classList.add('is-invalid');
-          if (firstInvalid.input) firstInvalid.input.focus();
+        return result;
+      }
+
+      function createPromptTemplateSlot(paramKey, param, initialValue) {
+        var field = document.createElement('input');
+        field.className = 'prompt-template-slot';
+        field.type = 'text';
+        field.autocomplete = 'off';
+        field.spellcheck = false;
+        field.setAttribute('data-prompt-slot', '');
+        if (paramKey) field.dataset.param = paramKey;
+        else field.dataset.custom = 'true';
+        field.setAttribute('aria-label', param ? param.label : 'Prompt input');
+        field.placeholder = param && param.placeholder ? param.placeholder : 'Type here';
+        field.value = initialValue || '';
+        field.addEventListener('input', refreshPromptTemplateDraft);
+        field.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            form.requestSubmit();
+            return;
+          }
+          if ((event.key === 'Backspace' || event.key === 'Delete') && !field.value) {
+            event.preventDefault();
+            removePromptTemplateSlot(field, event.key === 'Backspace');
+          }
+        });
+        return field;
+      }
+
+      function removePromptTemplateSlot(field, placeBefore) {
+        if (!field || !field.parentNode) return;
+        var parent = field.parentNode;
+        var range = document.createRange();
+        if (placeBefore) range.setStartBefore(field);
+        else range.setStartAfter(field);
+        range.collapse(true);
+        field.remove();
+        var selection = window.getSelection();
+        if (selection) {
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        promptTemplateEditor.focus({ preventScroll: true });
+        refreshPromptTemplateDraft();
+        exitEmptyPromptTemplate();
+      }
+
+      function convertEmptyPromptSlots() {
+        if (!promptTemplateEditor) return;
+        var walker = document.createTreeWalker(promptTemplateEditor, NodeFilter.SHOW_TEXT);
+        var textNodes = [];
+        while (walker.nextNode()) {
+          if (walker.currentNode.nodeValue.indexOf('[]') !== -1) textNodes.push(walker.currentNode);
+        }
+        var lastSlot = null;
+        textNodes.forEach(function (textNode) {
+          if (!textNode.parentNode) return;
+          var parts = textNode.nodeValue.split('[]');
+          var fragment = document.createDocumentFragment();
+          parts.forEach(function (part, index) {
+            if (part) fragment.appendChild(document.createTextNode(part));
+            if (index < parts.length - 1) {
+              lastSlot = createPromptTemplateSlot('', null, '');
+              fragment.appendChild(lastSlot);
+            }
+          });
+          textNode.parentNode.replaceChild(fragment, textNode);
+        });
+        if (lastSlot) {
+          lastSlot.focus({ preventScroll: true });
+          lastSlot.setSelectionRange(0, 0);
+        }
+      }
+
+      function renderPromptTemplateEditor(shouldFocus) {
+        if (!promptTemplateState || !promptTemplateEditor || !input) return;
+        // Generated prompt builders use named markers. Typing [] in the
+        // ordinary composer creates a custom marker with no command binding.
+        var draft = input.value.replace(/\s*\n+\s*/g, ' ').replace(/[\t ]{2,}/g, ' ').trim();
+        input.value = draft;
+        var placeholderPattern = /\[([^\]]*)\]/g;
+        var cursor = 0;
+        var firstInput = null;
+        promptTemplateEditor.textContent = '';
+        while (true) {
+          var match = placeholderPattern.exec(draft);
+          if (!match) break;
+          if (match.index > cursor) promptTemplateEditor.appendChild(document.createTextNode(draft.slice(cursor, match.index)));
+          var paramKey = match[1];
+          var param = promptTemplateState.command && paramKey
+            ? (promptTemplateState.command.params || []).find(function (entry) { return entry.key === paramKey; })
+            : null;
+          var isCommandSlot = Boolean(param);
+          var isCustomSlot = !paramKey && !promptTemplateState.command;
+          if (isCommandSlot || isCustomSlot) {
+            var field = createPromptTemplateSlot(isCommandSlot ? paramKey : '', param, '');
+            promptTemplateEditor.appendChild(field);
+            if (!firstInput) firstInput = field;
+          } else {
+            promptTemplateEditor.appendChild(document.createTextNode(match[0]));
+          }
+          cursor = match.index + match[0].length;
+        }
+        if (cursor < draft.length) promptTemplateEditor.appendChild(document.createTextNode(draft.slice(cursor)));
+        promptTemplateEditor.hidden = false;
+        form.classList.add('has-prompt-template');
+        if (!promptTemplateEditor.dataset.handlersBound) {
+          promptTemplateEditor.addEventListener('input', onPromptTemplateEditorInput);
+          promptTemplateEditor.addEventListener('keydown', onPromptTemplateEditorKeydown);
+          promptTemplateEditor.dataset.handlersBound = 'true';
+        }
+        refreshPromptTemplateDraft();
+        if (shouldFocus && firstInput) {
+          firstInput.focus({ preventScroll: true });
+          firstInput.setSelectionRange(firstInput.value.length, firstInput.value.length);
+        } else if (shouldFocus) {
+          promptTemplateEditor.focus({ preventScroll: true });
+        }
+      }
+
+      function onPromptTemplateEditorInput() {
+        convertEmptyPromptSlots();
+        refreshPromptTemplateDraft();
+        exitEmptyPromptTemplate();
+      }
+
+      function onPromptTemplateEditorKeydown(event) {
+        if (event.defaultPrevented) return;
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          form.requestSubmit();
           return;
         }
-        var prompt = command.build ? command.build(values) : '';
+        if (event.key !== 'Backspace' && event.key !== 'Delete') return;
+        var selection = window.getSelection();
+        if (!selection || !selection.isCollapsed || !promptTemplateEditor.contains(selection.anchorNode)) return;
+        var anchor = selection.anchorNode;
+        var offset = selection.anchorOffset;
+        var candidate = null;
+        if (anchor.nodeType === Node.TEXT_NODE) {
+          if (event.key === 'Backspace' && offset === 0) candidate = anchor.previousSibling;
+          if (event.key === 'Delete' && offset === anchor.nodeValue.length) candidate = anchor.nextSibling;
+        } else if (anchor.nodeType === Node.ELEMENT_NODE) {
+          candidate = event.key === 'Backspace' ? anchor.childNodes[offset - 1] : anchor.childNodes[offset];
+        }
+        if (candidate && candidate.matches && candidate.matches('input.prompt-template-slot')) {
+          event.preventDefault();
+          removePromptTemplateSlot(candidate, event.key === 'Backspace');
+        }
+      }
+
+      function clearPromptTemplateInput() {
+        promptTemplateState = null;
+        if (promptTemplateEditor) {
+          promptTemplateEditor.hidden = true;
+          promptTemplateEditor.textContent = '';
+        }
+        if (form) form.classList.remove('has-prompt-template');
+      }
+
+      function exitEmptyPromptTemplate() {
+        if (!promptTemplateState || !input || !promptTemplateEditor) return;
+        if (promptTemplateEditor.querySelector('.prompt-template-slot')) return;
+        if (input.value.trim()) return;
+        clearPromptTemplateInput();
+        input.value = '';
+        autosizeInput();
+        input.focus({ preventScroll: true });
+      }
+
+      function runSuggestionCommand(command, inlineRest) {
+        if (!command) return false;
         if (command.runWithParams) {
-          var titleValue = values.title || '';
+          var param = command.params && command.params[0];
+          var value = String(inlineRest || '').trim();
+          if (!param || !value) {
+            input.value = '/' + command.name + ' ';
+            restoreDraftHeight();
+            input.focus({ preventScroll: true });
+            input.setSelectionRange(input.value.length, input.value.length);
+            syncComposerSuggestions();
+            return false;
+          }
+          var values = {};
+          values[param.key] = value;
           closeComposerSuggestions({ clearInput: true, focusInput: true });
-          command.runWithParams(values, titleValue);
-          return;
+          command.runWithParams(values, value);
+          return true;
         }
         closeComposerSuggestions({ clearInput: true, focusInput: true });
-        if (prompt) {
-          var images = takePendingImages();
-          handleUserMessage(prompt, images.length ? { images: images } : undefined);
-        }
+        if (command.run) command.run();
+        return true;
       }
 
       function selectSuggestionCommand(index) {
         var command = suggestionState.items[index];
         if (!command) return;
         suggestionState.activeIndex = index;
-        if (command.params && command.params.length) {
-          openSuggestionForm(command);
-          return;
-        }
-        closeComposerSuggestions({ clearInput: true, focusInput: true });
-        if (command.run) command.run();
+        runSuggestionCommand(command, suggestionState.inlineRest);
       }
 
       function closeComposerSuggestions(options) {
         options = options || {};
         suggestionState.open = false;
-        suggestionState.mode = 'list';
-        suggestionState.source = 'slash';
-        suggestionState.command = null;
-        suggestionState.values = {};
         if (composerSuggestions) composerSuggestions.hidden = true;
         if (suggestionsList) suggestionsList.hidden = false;
         if (suggestionsEmpty) suggestionsEmpty.hidden = true;
-        if (suggestionFormEl) suggestionFormEl.hidden = true;
         if (chatInputArea) chatInputArea.classList.remove('is-suggestions-open');
         if (options.clearInput && input) input.value = '';
         if (options.clearInput) restoreDraftHeight();
@@ -5806,7 +5867,6 @@
 
       function syncComposerSuggestions() {
         if (!input || !composerSuggestions) return;
-        if (suggestionState.open && suggestionState.mode === 'form') return;
         var parsed = parseSlashSuggestion(input.value);
         if (!parsed) {
           if (suggestionState.open) closeComposerSuggestions({ focusInput: false });
@@ -5817,7 +5877,7 @@
       }
 
       function suggestionKeydown(event) {
-        if (!suggestionState.open || suggestionState.mode !== 'list') return false;
+        if (!suggestionState.open) return false;
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
@@ -5847,10 +5907,13 @@
         return false;
       }
 
-      // Welcome prompts are the non-AI starting suggestions in the empty
-      // state. They reuse the prompt templates (not slash commands): clicking
-      // one opens the compact parameter form above the composer.
+      // Welcome prompts reuse the same templates as slash actions. Choosing
+      // one fills the composer with an editable draft and selects its first
+      // placeholder.
       var welcomePromptsEl = document.getElementById('welcome-prompts');
+      var welcomePromptsMoreEl = document.getElementById('welcome-prompts-more');
+      var welcomePromptsExpanded = false;
+      var visibleWelcomePromptCount = 5;
       function shuffledPrompts(list) {
         var copy = list.slice();
         for (var i = copy.length - 1; i > 0; i--) {
@@ -5861,16 +5924,15 @@
         }
         return copy;
       }
-      function updateWelcomePromptFade() {
-        if (!welcomePromptsEl) return;
-        var moreBelow = welcomePromptsEl.scrollHeight - welcomePromptsEl.clientHeight - welcomePromptsEl.scrollTop > 2;
-        welcomePromptsEl.classList.toggle('has-fade', moreBelow);
-      }
+      // Keep the ordering stable while expanding/collapsing so the button
+      // reveals the same additional prompts every time.
+      var welcomePromptOrder = shuffledPrompts(PROMPT_TEMPLATES);
       function renderWelcomePrompts() {
         if (!welcomePromptsEl) return;
         welcomePromptsEl.textContent = '';
-        welcomePromptsEl.scrollTop = 0;
-        shuffledPrompts(PROMPT_TEMPLATES).forEach(function (prompt) {
+        welcomePromptsEl.classList.toggle('is-expanded', welcomePromptsExpanded);
+        var prompts = welcomePromptOrder;
+        prompts.forEach(function (prompt, index) {
           var button = document.createElement('button');
           button.type = 'button';
           button.className = 'welcome-prompt';
@@ -5881,64 +5943,39 @@
           var label = button.querySelector('span');
           if (label) label.textContent = prompt.title;
           button.addEventListener('click', function () {
-            if (prompt.params && prompt.params.length) {
-              openSuggestionForm(prompt, 'welcome');
-              return;
-            }
-            input.value = prompt.title;
-            autosizeInput();
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
+            insertPromptTemplate(prompt);
           });
           welcomePromptsEl.appendChild(button);
+          button.hidden = !welcomePromptsExpanded && index >= visibleWelcomePromptCount;
         });
-        updateWelcomePromptFade();
+        if (welcomePromptsMoreEl) {
+          var hasMore = prompts.length > visibleWelcomePromptCount;
+          welcomePromptsMoreEl.hidden = !hasMore;
+          welcomePromptsMoreEl.textContent = welcomePromptsExpanded ? 'Show fewer ideas' : 'Show more ideas';
+          welcomePromptsMoreEl.setAttribute('aria-expanded', String(welcomePromptsExpanded));
+        }
+        welcomePromptsEl.scrollLeft = welcomePromptsExpanded ? welcomePromptsEl.scrollWidth : 0;
       }
       renderWelcomePrompts();
+      if (welcomePromptsMoreEl) welcomePromptsMoreEl.addEventListener('click', function () {
+        welcomePromptsExpanded = !welcomePromptsExpanded;
+        renderWelcomePrompts();
+      });
       if (welcomePromptsEl) {
-        welcomePromptsEl.addEventListener('scroll', updateWelcomePromptFade, { passive: true });
-        if (window.ResizeObserver) new ResizeObserver(updateWelcomePromptFade).observe(welcomePromptsEl);
-        window.addEventListener('resize', updateWelcomePromptFade);
-        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!reduceMotion) {
-          welcomePromptsEl.classList.add('is-defading');
-          welcomePromptsEl.addEventListener('animationend', function onIntroFade(event) {
-            if (event.target !== welcomePromptsEl) return;
-            welcomePromptsEl.classList.remove('is-defading');
-            welcomePromptsEl.removeEventListener('animationend', onIntroFade);
-          });
-        }
-      }
-
-      // The list is a vertical scroller: the wheel, a drag of the scrollbar,
-      // a trackpad and a touch swipe are all native, so there is nothing to
-      // wire up here. Its order is reshuffled on every new chat below.
-
-      if (suggestionFormBack) {
-        suggestionFormBack.addEventListener('click', function () {
-          suggestionBackToList();
-        });
-      }
-      if (suggestionFormSubmit) {
-        suggestionFormSubmit.addEventListener('click', function () {
-          submitSuggestionForm();
-        });
-        suggestionFormSubmit.addEventListener('keydown', function (event) {
-          if (event.key === 'Tab' && event.shiftKey) {
-            var inputs = suggestionFieldsEl ? suggestionFieldsEl.querySelectorAll('input') : [];
-            if (inputs.length) {
-              event.preventDefault();
-              inputs[inputs.length - 1].focus();
-            }
-          }
-        });
-      }
-      if (composerSuggestions) {
-        composerSuggestions.addEventListener('keydown', function (event) {
-          if (event.key === 'Escape' && suggestionState.mode === 'form') {
+        welcomePromptsEl.addEventListener('wheel', function (event) {
+          if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || welcomePromptsEl.scrollWidth <= welcomePromptsEl.clientWidth) return;
+          event.preventDefault();
+          welcomePromptsEl.scrollLeft += event.deltaY;
+        }, { passive: false });
+        welcomePromptsEl.addEventListener('keydown', function (event) {
+          if (event.target !== welcomePromptsEl) return;
+          var step = Math.max(160, Math.round(welcomePromptsEl.clientWidth * 0.65));
+          if (event.key === 'ArrowRight') {
             event.preventDefault();
-            event.stopPropagation();
-            suggestionBackToList();
+            welcomePromptsEl.scrollLeft += step;
+          } else if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            welcomePromptsEl.scrollLeft -= step;
           }
         });
       }
@@ -5948,10 +5985,6 @@
         if (composerSuggestions && composerSuggestions.contains(target)) return;
         if (input && target === input) return;
         if (target && target.closest && target.closest('#model-picker')) return;
-        // Welcome prompts open the same mini form above the composer; their
-        // click bubbles to document after the form is already open, so it
-        // must not be treated as an outside click that closes it again.
-        if (target && target.closest && target.closest('#welcome-prompts')) return;
         closeComposerSuggestions({ focusInput: false });
       });
 
@@ -8807,13 +8840,9 @@
 
       form.addEventListener('submit', function (e) {
         e.preventDefault();
-        // A live suggestion command takes the send: the Send button runs the
-        // highlighted command or submits the open parameter form.
+        // A live suggestion command takes the send so command names typed
+        // into the composer are resolved before ordinary chat submission.
         if (suggestionState.open) {
-          if (suggestionState.mode === 'form') {
-            submitSuggestionForm();
-            return;
-          }
           if (suggestionState.items.length) {
             selectSuggestionCommand(suggestionState.activeIndex);
             return;
@@ -8823,6 +8852,7 @@
         var value = input.value.trim();
         var images = pendingImages.slice();
         if (!value && !images.length) return;
+        clearPromptTemplateInput();
         if (images.length) takePendingImages();
         closeComposerSuggestions({ focusInput: false });
         handleUserMessage(value, images.length ? { images: images } : undefined);
@@ -10316,12 +10346,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'effort.smarter': 'Smarter',
           'effort.modesLabel': 'Effort modes',
           'suggestions.title': 'Commands',
-          'suggestions.hint': '↑↓ navigate · Enter select · Esc close',
           'suggestions.empty': 'No matching commands.',
-          'suggestions.back': 'Back to commands',
-          'suggestions.run': 'Send',
-          'suggestions.formHint': 'Tab to move · Enter to send',
-          'suggestions.optional': 'optional',
           'suggestions.renameError': 'Could not rename chat.',
           'chat.thought': 'Thought',
           'chat.copyCode': 'Copy code',
@@ -10771,8 +10796,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           if (typeof refreshChatActionAvailability === 'function') refreshChatActionAvailability();
           if (typeof refreshModelSettingsLabels === 'function') refreshModelSettingsLabels();
           if (typeof suggestionState !== 'undefined' && suggestionState.open) {
-            if (suggestionState.mode === 'form' && suggestionState.command) openSuggestionForm(suggestionState.command);
-            else renderSuggestionList(suggestionState.query, suggestionState.inlineRest);
+            renderSuggestionList(suggestionState.query, suggestionState.inlineRest);
           }
           if (typeof refreshServiceStatus === 'function' && activeSettingsCategory === 'status') {
             refreshServiceStatus();
