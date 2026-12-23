@@ -38,8 +38,13 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
     --accent-text: #85491F;
     --accent-text-hover: #63320F;
     /* F1: colour that sits ON an accent fill. Picked from that fill's
-       luminance, so it does not flip with --fg. */
-    --on-accent: #FFFFFF;
+       luminance, so it does not flip with --fg. Ink, not white: white on
+       #FF5A1F is only 3.0:1, while #17130F on the same fill is 5.9:1. */
+    --on-accent: #17130F;
+    /* Keyboard focus ring. The vivid accent is a fill; directly on the light
+       page it is only 2.6:1, so light uses the darker accent-text and dark
+       keeps the orange (5.9:1 against #141414). */
+    --focus-ring: var(--accent-text);
     /* How heavy a --accent-text mark is allowed to be. The hue never changes
        with the theme; only the weight does, because --bg is ~15x brighter in
        light than in dark and one alpha cannot read as "present" on both.
@@ -70,7 +75,8 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
     --accent-hover: #FF7440;
     --accent-text: #D99061;
     --accent-text-hover: #F1B47F;
-    --on-accent: #FFFFFF;
+    --on-accent: #17130F;
+    --focus-ring: var(--accent);
     --mark-alpha: 0.52;
     --wordmark-lift: #E27F08;
     --wordmark-rest: #6E6A60;
@@ -177,13 +183,15 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   }
 
   .btn-primary {
-    background: var(--accent-text);
-    color: var(--bg);
+    /* The brand orange itself, with ink on top: a filled call to action that
+       still clears 4.5:1 in both themes. */
+    background: var(--accent);
+    color: var(--on-accent);
     padding-left: 20px;
   }
 
   .btn-primary:hover {
-    background: var(--accent-text-hover);
+    background: var(--accent-hover);
     transform: none;
   }
 
@@ -202,7 +210,7 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   }
 
   :where(a, button, input, textarea, select, [tabindex]):focus-visible {
-    outline: 3px solid var(--accent);
+    outline: 3px solid var(--focus-ring);
     outline-offset: 3px;
   }
 
@@ -327,8 +335,7 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   .page-ui .auth-field input,
   .page-ui .auth-terms,
   .page-ui .auth-error,
-  .page-ui .auth-footer,
-  .page-ui .auth-visual-copy p {
+  .page-ui .auth-footer {
     font-size: var(--ui-size);
     font-weight: var(--ui-weight);
     line-height: var(--ui-leading);
@@ -340,47 +347,6 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   .page-ui .btn,
   .page-ui .auth-field input {
     line-height: 1.2;
-  }
-
-  .auth-password-control {
-    position: relative;
-    width: 100%;
-  }
-
-  .auth-password-control input {
-    width: 100%;
-    padding-right: 68px;
-  }
-
-  .auth-password-toggle {
-    position: absolute;
-    top: 50%;
-    right: 14px;
-    transform: translateY(-50%);
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 28px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--fg-muted);
-    font-size: 0.85rem;
-    cursor: pointer;
-  }
-
-  .auth-password-toggle:hover {
-    color: var(--fg);
-  }
-
-  .auth-password-toggle svg { display: block; width: 20px; height: 20px; }
-
-  .auth-submit { min-height: 46px; }
-
-  .auth-password-toggle:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
-    border-radius: 2px;
   }
 
   /* ---------- headings: size kept, weight lightened ----------
@@ -403,11 +369,7 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   .page-ui .section-head h2,
   .page-ui .color-band-label,
   .page-ui .legal-section-body h2,
-  .page-ui .guidelines-card h3,
-  .page-ui .auth-card h1,
-  /* Sits on a photo, so it stays one step darker than the other
-     display-scale headings rather than thinning out over the image. */
-  .page-ui .auth-visual-copy h2 {
+  .page-ui .guidelines-card h3 {
     font-weight: 400;
   }
 
@@ -420,7 +382,6 @@ html[data-theme="dark"] { background: var(--bg); color: var(--fg); }
   .page-ui .faq-heading,
   .page-ui .brand-hero h1,
   .page-ui .legal-hero h1,
-  .page-ui .auth-card h1,
   .page-ui .harness-word {
     font-family: 'Bricolage Grotesque', 'Mona Sans', sans-serif;
   }

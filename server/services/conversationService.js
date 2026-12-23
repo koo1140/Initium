@@ -303,9 +303,103 @@ async function saveMessage(conversationId, role, content, toolCalls, generationT
 // the authoritative session total: retries and edits delete the assistant
 // messages they replace, so their cost drops out automatically instead of
 // being counted a second time.
+//
+// Older replies predate the `usage` column. Their activity row still knows
+// the provider's prompt/completion counts and their trace still holds any
+// reasoning text, so reconstruct a best-effort categorized row from those
+// instead of dropping the turn from the cumulative session total.
+function estimateStoredTokens(value) {
+  if (value == null || value === '') return 0;
+  if (typeof value === 'string') return value ? Math.max(1, Math.ceil(value.length / 4)) : 0;
+  if (typeof value === 'object') {
+    try {
+      const text = JSON.stringify(value);
+      return text && text !== '{}' ? Math.max(1, Math.ceil(text.length / 4)) : 0;
+    } catch {
+      return 0;
+    }
+  }
+  return estimateStoredTokens(String(value));
+}
+
+function traceReasoningText(trace) {
+  if (!Array.isArray(trace)) return '';
+  return trace
+    .filter((entry) => entry && entry.type === 'reasoning' && typeof entry.content === 'string')
+    .map((entry) => entry.content)
+    .join('\n');
+}
+
+function traceToolEstimate(trace) {
+  if (!Array.isArray(trace)) return 0;
+  return trace.reduce((total, entry) => {
+    if (!entry || entry.type !== 'tool' || !entry.call) return total;
+    return total + estimateStoredTokens({
+      args: entry.call.args,
+      result: entry.call.result,
+    });
+  }, 0);
+}
+
+function reconstructLegacyUsage(row) {
+  let trace = null;
+  if (row.trace) {
+    try {
+      trace = JSON.parse(row.trace);
+    } catch {
+      trace = null;
+    }
+  }
+  const reasoningText = traceReasoningText(trace);
+  const reasoningEstimate = reasoningText.trim()
+    ? Math.max(1, Math.ceil(reasoningText.length / 4))
+    : 0;
+  const toolEstimate = traceToolEstimate(trace);
+  const inputTotal = Math.max(0, Number(row.activity_input) || 0);
+  const outputTotal = Math.max(0, Number(row.activity_output) || 0);
+  const hasActivity = inputTotal > 0 || outputTotal > 0;
+  if (hasActivity) {
+    const toolTokens = Math.min(inputTotal, toolEstimate);
+    const thinkingTokens = Math.min(outputTotal, reasoningEstimate);
+    return {
+      inputTokens: inputTotal - toolTokens,
+      toolTokens,
+      outputTokens: outputTotal - thinkingTokens,
+      thinkingTokens,
+    };
+  }
+  let toolCalls = null;
+  if (row.tool_calls) {
+    try {
+      toolCalls = JSON.parse(row.tool_calls);
+    } catch {
+      toolCalls = null;
+    }
+  }
+  const visibleEstimate = estimateStoredTokens(row.content)
+    + (Array.isArray(toolCalls) && toolCalls.length ? estimateStoredTokens(toolCalls) : 0);
+  if (!visibleEstimate && !reasoningEstimate) return null;
+  return {
+    inputTokens: 0,
+    toolTokens: 0,
+    outputTokens: visibleEstimate,
+    thinkingTokens: reasoningEstimate,
+  };
+}
+
 async function getConversationUsage(conversationId) {
   const result = await db.execute({
-    sql: "SELECT usage, trace FROM messages WHERE conversation_id = ? AND role = 'assistant' AND usage IS NOT NULL",
+    sql: `SELECT m.usage, m.trace, m.content, m.tool_calls,
+                 a.input_tokens AS activity_input, a.output_tokens AS activity_output
+          FROM messages m
+          LEFT JOIN activity a ON a.id = (
+            SELECT a2.id FROM activity a2
+             WHERE a2.message_id = m.id AND a2.kind = 'answer'
+             ORDER BY a2.started_at DESC, a2.rowid DESC
+             LIMIT 1
+          )
+          WHERE m.conversation_id = ? AND m.role = 'assistant'
+          ORDER BY m.created_at ASC, m.rowid ASC`,
     args: [conversationId],
   });
   const total = { inputTokens: 0, toolTokens: 0, outputTokens: 0, thinkingTokens: 0 };
@@ -316,6 +410,9 @@ async function getConversationUsage(conversationId) {
     } catch {
       parsed = null;
     }
+    if (!parsed || typeof parsed !== 'object') {
+      parsed = reconstructLegacyUsage(row);
+    }
     if (!parsed || typeof parsed !== 'object') continue;
     // Replies saved before providers without a reasoning-token breakdown were
     // handled have thinkingTokens at 0 even though their trace holds the
@@ -323,24 +420,19 @@ async function getConversationUsage(conversationId) {
     // of making the session total stay at zero forever.
     const thinking = Math.max(0, Number(parsed.thinkingTokens) || 0);
     const output = Math.max(0, Number(parsed.outputTokens) || 0);
-    if (!thinking && row.trace) {
+    if (!thinking && output > 0 && row.trace) {
       let trace = null;
       try {
         trace = JSON.parse(row.trace);
       } catch {
         trace = null;
       }
-      if (Array.isArray(trace)) {
-        const reasoningText = trace
-          .filter((entry) => entry && entry.type === 'reasoning' && typeof entry.content === 'string')
-          .map((entry) => entry.content)
-          .join('\n');
-        if (reasoningText.trim()) {
-          const estimate = Math.max(1, Math.ceil(reasoningText.length / 4));
-          const moved = Math.min(output, estimate);
-          parsed.thinkingTokens = moved;
-          parsed.outputTokens = output - moved;
-        }
+      const reasoningText = traceReasoningText(trace);
+      if (reasoningText.trim()) {
+        const estimate = Math.max(1, Math.ceil(reasoningText.length / 4));
+        const moved = Math.min(output, estimate);
+        parsed.thinkingTokens = moved;
+        parsed.outputTokens = output - moved;
       }
     }
     ['inputTokens', 'toolTokens', 'outputTokens', 'thinkingTokens'].forEach((key) => {

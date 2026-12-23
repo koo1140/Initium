@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/styles/chat.css?v=20261220-3">
+<link rel="stylesheet" href="/styles/chat.css?v=20261223-6">
 <link rel="stylesheet" href="/styles/usage-charts.css?v=20261214-1">
 </head>
 <body class="page-ui page-chat" data-no-nav data-require-auth>
@@ -167,7 +167,7 @@
               <span class="context-segment is-thinking" data-context-kind="thinking" hidden></span>
             </div>
             <div class="context-legend is-session" id="context-session-legend"></div>
-            <p class="context-note" data-i18n="context.sessionNote">Cumulative tokens processed in this chat, grouped by where they came from.</p>
+            <p class="context-note" id="context-session-note" data-i18n="context.sessionNote">Cumulative tokens processed in this chat, grouped by where they came from. Thinking is added to the session total even though it is never resent in the context window.</p>
           </section>
         </div>
       </header>
@@ -195,7 +195,7 @@
     <div class="chat-messages" id="chat-messages">
       <div class="chat-empty" id="chat-empty">
       <strong class="welcome-headline">What can we make happen?</strong>
-      <span class="welcome-subtitle">Advanced AI Agent</span>
+      <span class="welcome-subtitle" data-effort="agent">Advanced AI Agent</span>
       </div>
     </div>
 
@@ -233,33 +233,27 @@
               </button>
             </div>
             <div class="effort-picker" id="effort-picker">
-              <button type="button" class="effort-trigger" id="effort-picker-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="effort-picker-panel" aria-label="Effort level" title="Effort level" data-i18n-aria-label="composer.effort" data-i18n-title="composer.effort">
+              <button type="button" class="effort-trigger" id="effort-picker-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="effort-picker-panel" aria-label="Effort level" title="Effort level" data-i18n-aria-label="composer.effort" data-i18n-title="composer.effort">
                 <svg class="effort-trigger-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v3M12 18v3M4.2 7.5l2.6 1.5M17.2 15l2.6 1.5M4.2 16.5l2.6-1.5M17.2 9l2.6-1.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="3.4" stroke="currentColor" stroke-width="1.8"/></svg>
                 <span class="effort-trigger-label" id="effort-picker-label">Agent</span>
                 <svg class="effort-trigger-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
-              <div class="effort-panel" id="effort-picker-panel" role="listbox" aria-label="Effort level" hidden>
-                <button type="button" class="effort-option" data-effort="chat" role="option" aria-selected="false">
-                  <span class="effort-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span>
-                  <span class="effort-option-copy">
-                    <span class="effort-option-title" data-i18n="effort.chat">Chat</span>
-                    <span class="effort-option-desc" data-i18n="effort.chatDesc">No tools — direct answers only</span>
-                  </span>
-                </button>
-                <button type="button" class="effort-option" data-effort="mini" role="option" aria-selected="false">
-                  <span class="effort-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M13 2 4.5 13H11l-1 9 9-12h-6.5Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                  <span class="effort-option-copy">
-                    <span class="effort-option-title" data-i18n="effort.mini">Mini agent</span>
-                    <span class="effort-option-desc" data-i18n="effort.miniDesc">All tools, fast and minimal</span>
-                  </span>
-                </button>
-                <button type="button" class="effort-option is-selected" data-effort="agent" role="option" aria-selected="true">
-                  <span class="effort-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v6c0 4.4 3 7.4 8 9 5-1.6 8-4.6 8-9V7l-8-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                  <span class="effort-option-copy">
-                    <span class="effort-option-title" data-i18n="effort.agent">Agent</span>
-                    <span class="effort-option-desc" data-i18n="effort.agentDesc">Full tools and full capability</span>
-                  </span>
-                </button>
+              <div class="effort-panel" id="effort-picker-panel" role="dialog" aria-label="Effort level" data-i18n-aria-label="composer.effort" hidden>
+                <div class="effort-panel-head">
+                  <span class="effort-panel-kicker" data-i18n="composer.effortLabel">Effort</span>
+                </div>
+                <div class="effort-slider">
+                  <div class="effort-slider-rail" aria-hidden="true">
+                    <span class="effort-slider-fill"></span>
+                  </div>
+                  <div class="effort-slider-stops" aria-hidden="true">
+                    <span></span><span></span><span></span>
+                  </div>
+                  <input type="range" class="effort-slider-input" id="effort-slider" min="0" max="2" step="1" value="2" aria-label="Effort level" data-i18n-aria-label="composer.effort">
+                </div>
+                <div class="effort-panel-modes">
+                  <button type="button" class="effort-mode-tooltip" id="effort-mode-tooltip">Agent</button>
+                </div>
               </div>
             </div>
             <div class="chat-form-actions">
@@ -482,13 +476,13 @@
                 <p data-i18n="settings.themeDesc">Choose light or dark.</p>
               </div>
               <div class="theme-picker theme-picker--cards" id="theme-picker" role="group" aria-label="Theme">
-                <button class="theme-choice theme-choice--card" type="button" data-theme-option="light" aria-pressed="true">
+                <button class="theme-choice theme-choice--card" type="button" data-theme-option="light" aria-pressed="true" aria-label="Light (Default)" data-i18n-aria-label="settings.light" title="Light (Default)" data-i18n-title="settings.light">
                   <span class="theme-preview theme-preview--light" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span data-i18n="settings.light">Light (Default)</span>
+                  <span class="theme-choice-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg></span>
                 </button>
-                <button class="theme-choice theme-choice--card" type="button" data-theme-option="dark" aria-pressed="false">
+                <button class="theme-choice theme-choice--card" type="button" data-theme-option="dark" aria-pressed="false" aria-label="Dark" data-i18n-aria-label="settings.dark" title="Dark" data-i18n-title="settings.dark">
                   <span class="theme-preview theme-preview--dark" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span data-i18n="settings.dark">Dark</span>
+                  <span class="theme-choice-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg></span>
                 </button>
               </div>
             </div>
@@ -613,7 +607,37 @@
 
           <section class="settings-page-section" data-settings-section="usage" hidden>
             <h3 class="settings-section-title" data-i18n="usage.title">Model usage</h3>
-            <p class="settings-section-copy" data-i18n="usage.desc">Estimated token totals from your conversations.</p>
+            <p class="settings-section-copy" data-i18n="usage.desc">Model-reported tokens across your conversations, split the same way as the context popover: Input, Tools, Output and cumulative Thinking tokens.</p>
+            <div class="settings-filter-bar" id="usage-filters" role="group" aria-label="Usage filters" data-i18n-aria-label="usage.filtersLabel">
+              <label class="settings-filter-field">
+                <span data-i18n="usage.filterRange">Time range</span>
+                <select id="usage-filter-range" class="settings-select">
+                  <option value="7" data-i18n="usage.range7">Last 7 days</option>
+                  <option value="14" selected data-i18n="usage.range14">Last 14 days</option>
+                  <option value="30" data-i18n="usage.range30">Last 30 days</option>
+                  <option value="90" data-i18n="usage.range90">Last 90 days</option>
+                  <option value="365" data-i18n="usage.range365">Last year</option>
+                </select>
+              </label>
+              <label class="settings-filter-field">
+                <span data-i18n="usage.filterCategory">Category</span>
+                <select id="usage-filter-category" class="settings-select">
+                  <option value="all" data-i18n="usage.filterAllCategories">All categories</option>
+                  <option value="input" data-i18n="usage.inputTokensShort">Input</option>
+                  <option value="tool" data-i18n="usage.toolTokensShort">Tools</option>
+                  <option value="output" data-i18n="usage.outputTokensShort">Output</option>
+                  <option value="thinking" data-i18n="usage.thinkingTokensShort">Thinking</option>
+                </select>
+              </label>
+              <label class="settings-filter-field">
+                <span data-i18n="usage.filterModel">Model</span>
+                <select id="usage-filter-model" class="settings-select"></select>
+              </label>
+              <label class="settings-filter-field">
+                <span data-i18n="usage.filterTask">Task</span>
+                <select id="usage-filter-task" class="settings-select"></select>
+              </label>
+            </div>
             <div class="settings-usage-stats" id="settings-usage-stats" aria-live="polite"></div>
             <div class="settings-usage-charts">
               <article class="settings-usage-card settings-usage-card--wide">
@@ -624,17 +648,20 @@
               </article>
               <article class="settings-usage-card settings-usage-card--wide">
                 <div class="settings-usage-card-head">
-                  <h4 data-i18n="usage.last14Days">Tokens over the last 14 days</h4>
-                  <span class="settings-usage-legend">
-                    <span><i class="is-input" aria-hidden="true"></i><span data-i18n="usage.inputTokensShort">Input</span></span>
-                    <span><i class="is-output" aria-hidden="true"></i><span data-i18n="usage.outputTokensShort">Output</span></span>
+                  <h4 id="usage-daily-title" data-i18n="usage.last14Days">Tokens over the last 14 days</h4>
+                  <span class="settings-usage-legend" id="usage-daily-legend">
+                    <span data-category="input"><i class="is-input" aria-hidden="true"></i><span data-i18n="usage.inputTokensShort">Input</span></span>
+                    <span data-category="tool"><i class="is-tool" aria-hidden="true"></i><span data-i18n="usage.toolTokensShort">Tools</span></span>
+                    <span data-category="output"><i class="is-output" aria-hidden="true"></i><span data-i18n="usage.outputTokensShort">Output</span></span>
+                    <span data-category="thinking"><i class="is-thinking" aria-hidden="true"></i><span data-i18n="usage.thinkingTokensShort">Thinking</span></span>
                   </span>
                 </div>
                 <div class="settings-usage-chart" id="usage-daily-chart"></div>
               </article>
               <article class="settings-usage-card">
                 <div class="settings-usage-card-head">
-                  <h4 data-i18n="usage.splitTitle">Input vs output</h4>
+                  <h4 data-i18n="usage.breakdownTitle">Token breakdown</h4>
+                  <span class="settings-usage-card-meta" id="usage-split-meta"></span>
                 </div>
                 <div class="settings-usage-chart" id="usage-split-chart"></div>
               </article>
@@ -650,6 +677,25 @@
                 </div>
                 <div class="settings-usage-chart" id="usage-model-chart"></div>
               </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.dailyDetailTitle">Daily breakdown</h4>
+                  <span class="settings-usage-card-meta" id="usage-daily-meta"></span>
+                </div>
+                <div class="settings-usage-wrap settings-usage-wrap--scroll" id="usage-daily-table"></div>
+              </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.taskDetailTitle">Task breakdown</h4>
+                </div>
+                <div class="settings-usage-wrap" id="usage-task-table"></div>
+              </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="usage.modelDetailTitle">Model breakdown</h4>
+                </div>
+                <div class="settings-usage-wrap" id="usage-model-table"></div>
+              </article>
             </div>
             <p class="settings-usage-updated" id="settings-usage-updated" aria-live="polite"></p>
           </section>
@@ -664,7 +710,52 @@
 
           <section class="settings-page-section" data-settings-section="storage" hidden>
             <h3 class="settings-section-title" data-i18n="storage.title">Storage</h3>
-            <p class="settings-section-copy" data-i18n="storage.desc">Estimated space used by the data saved to your account.</p>
+            <p class="settings-section-copy" data-i18n="storage.desc">Estimated space used by the data saved to your account, with breakdowns by data type, chat and day.</p>
+            <div class="settings-filter-bar" id="storage-filters" role="group" aria-label="Storage filters" data-i18n-aria-label="storage.filtersLabel">
+              <label class="settings-filter-field">
+                <span data-i18n="storage.filterRange">Time range</span>
+                <select id="storage-filter-range" class="settings-select">
+                  <option value="7" data-i18n="usage.range7">Last 7 days</option>
+                  <option value="14" selected data-i18n="usage.range14">Last 14 days</option>
+                  <option value="30" data-i18n="usage.range30">Last 30 days</option>
+                  <option value="90" data-i18n="usage.range90">Last 90 days</option>
+                  <option value="365" data-i18n="usage.range365">Last year</option>
+                </select>
+              </label>
+              <label class="settings-filter-field">
+                <span data-i18n="storage.filterType">Data type</span>
+                <select id="storage-filter-type" class="settings-select">
+                  <option value="all" data-i18n="storage.filterAllTypes">All types</option>
+                  <option value="messages" data-i18n="storage.messages">Messages</option>
+                  <option value="activity" data-i18n="storage.activity">Activity log</option>
+                  <option value="conversations" data-i18n="storage.conversations">Chat titles</option>
+                  <option value="profile" data-i18n="storage.profile">Profile photo</option>
+                  <option value="other" data-i18n="storage.other">Account &amp; settings</option>
+                </select>
+              </label>
+              <label class="settings-filter-field">
+                <span data-i18n="storage.filterChatSort">Sort chats</span>
+                <select id="storage-filter-chat-sort" class="settings-select">
+                  <option value="size" data-i18n="storage.sortSize">Largest first</option>
+                  <option value="messages" data-i18n="storage.sortMessages">Most messages</option>
+                  <option value="activity" data-i18n="storage.sortActivity">Most activity</option>
+                  <option value="recent" data-i18n="storage.sortRecent">Recently updated</option>
+                </select>
+              </label>
+              <label class="settings-filter-field">
+                <span data-i18n="storage.filterChatLimit">Show chats</span>
+                <select id="storage-filter-chat-limit" class="settings-select">
+                  <option value="8">Top 8</option>
+                  <option value="15">Top 15</option>
+                  <option value="30">Top 30</option>
+                  <option value="50">Top 50</option>
+                </select>
+              </label>
+              <label class="settings-filter-field settings-filter-field--search">
+                <span data-i18n="storage.filterChatSearch">Search chats</span>
+                <input id="storage-filter-chat-search" type="search" class="settings-input" autocomplete="off" placeholder="Search chats…" data-i18n-placeholder="storage.filterChatSearchPlaceholder">
+              </label>
+            </div>
             <div class="settings-usage-stats" id="settings-storage-stats" aria-live="polite"></div>
             <div class="settings-usage-charts">
               <article class="settings-usage-card">
@@ -681,13 +772,27 @@
               </article>
               <article class="settings-usage-card settings-usage-card--wide">
                 <div class="settings-usage-card-head">
-                  <h4 data-i18n="storage.dailyTitle">Data added over the last 14 days</h4>
+                  <h4 id="storage-daily-title" data-i18n="storage.dailyTitle">Data added over the last 14 days</h4>
                   <span class="settings-usage-legend">
                     <span><i class="is-input" aria-hidden="true"></i><span data-i18n="storage.messages">Messages</span></span>
-                    <span><i class="is-output" aria-hidden="true"></i><span data-i18n="storage.activity">Activity log</span></span>
+                    <span><i class="is-tool" aria-hidden="true"></i><span data-i18n="storage.activity">Activity log</span></span>
+                    <span><i class="is-output" aria-hidden="true"></i><span data-i18n="storage.conversations">Chat titles</span></span>
                   </span>
                 </div>
                 <div class="settings-usage-chart" id="storage-daily-chart"></div>
+              </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="storage.componentsTitle">Storage breakdown</h4>
+                </div>
+                <div class="settings-usage-wrap" id="storage-components-table"></div>
+              </article>
+              <article class="settings-usage-card settings-usage-card--wide">
+                <div class="settings-usage-card-head">
+                  <h4 data-i18n="storage.dailyDetailTitle">Daily additions</h4>
+                  <span class="settings-usage-card-meta" id="storage-daily-meta"></span>
+                </div>
+                <div class="settings-usage-wrap settings-usage-wrap--scroll" id="storage-daily-table"></div>
               </article>
             </div>
             <p class="settings-usage-updated" id="settings-storage-updated" aria-live="polite"></p>
@@ -835,11 +940,15 @@
       <p class="profile-crop-hint" id="profile-crop-hint" data-i18n="identity.cropDesc">Drag to move the image. The circle shows what will be saved.</p>
       <div class="profile-crop-controls">
         <label for="profile-crop-zoom" data-i18n="identity.zoom">Zoom</label>
-        <input id="profile-crop-zoom" type="range" min="1" max="3" step="0.01" value="1">
+        <input id="profile-crop-zoom" type="range" min="0.2" max="3" step="0.01" value="1">
         <div class="profile-crop-rotate">
           <button class="btn btn-outline" id="profile-crop-rotate-left" type="button" aria-label="Rotate left" data-i18n-aria-label="identity.rotateLeft" title="Rotate left" data-i18n-title="identity.rotateLeft">↶</button>
           <button class="btn btn-outline" id="profile-crop-rotate-right" type="button" aria-label="Rotate right" data-i18n-aria-label="identity.rotateRight" title="Rotate right" data-i18n-title="identity.rotateRight">↷</button>
         </div>
+      </div>
+      <div class="profile-crop-history" id="profile-crop-history" hidden>
+        <p class="profile-crop-history-label" data-i18n="identity.photoHistory">Previous photos</p>
+        <div class="profile-crop-history-list" id="profile-crop-history-list"></div>
       </div>
       <p class="profile-crop-status" id="profile-crop-status" aria-live="polite"></p>
       <div class="profile-crop-actions">
@@ -852,10 +961,10 @@
   </div>
 
   <script src="/scripts/syntax-highlight.js"></script>
-  <script src="/scripts/cosmos-mark.js?v=20261213-2"></script>
+  <script src="/scripts/cosmos-mark.js?v=20261222-1"></script>
   <script src="/scripts/languages.js?v=20261205-2"></script>
   <script src="/scripts/languages-extra.js?v=20261220-1"></script>
   <script src="/scripts/usage-charts.js?v=20261205-3"></script>
-  <script src="/scripts/chat-app.js?v=20261220-3"></script>
+  <script src="/scripts/chat-app.js?v=20261223-2"></script>
 </body>
 </html>

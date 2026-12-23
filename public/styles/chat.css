@@ -78,6 +78,15 @@
     --cmd-learn: #1F7A4D;
     --cmd-ideas: #B3216B;
     --cmd-plan: #0F6E74;
+    /* Welcome prompts get a softer, wider-spread set of their own: less
+       saturated than the palette above, one distinct hue per family, and
+       still at least 4.5:1 on the light field. */
+    --welcome-actions: #5D6B7A;
+    --welcome-writing: #4E6F8F;
+    --welcome-code: #705A8E;
+    --welcome-learn: #52775F;
+    --welcome-ideas: #96566C;
+    --welcome-plan: #8A6A3D;
     --chat-danger-surface: color-mix(in srgb, var(--chat-danger) 16%, transparent);
     /* Subtle row/column hover marks with a stronger mark at their crossing. */
     --table-band-hover: color-mix(in srgb, var(--fg) 4%, transparent);
@@ -86,7 +95,7 @@
     /* F1: explicit per theme. Never var(--fg): --fg flips with the theme but
        a label ON an accent fill must not. Value is chosen from the
        luminance of --accent / --accent-hover. */
-    --chat-on-accent: #FFFFFF;
+    --chat-on-accent: #17130F;
     /* The user bubble keeps its own theme-aware frame. The accent-derived
        ring this replaced was a fixed colour, so it had to be re-declared for
        each theme to stay put. One declaration here now covers both themes.
@@ -132,6 +141,12 @@
     --settings-inset-surface: var(--bg);
     --settings-field-surface: var(--surface-raised);
     --settings-border: var(--outline-subtle);
+    /* Softer accent for the photo action and the active settings-nav row:
+       a lighter, less saturated orange than --accent, with a muted ink so
+       these small controls sit calmly on the settings surfaces. */
+    --settings-accent-soft: #EEAB8D;
+    --settings-accent-soft-hover: #E49A79;
+    --settings-accent-soft-ink: #BE7D5C;
   }
 
   html[data-theme="dark"] {
@@ -184,7 +199,15 @@
     --cmd-learn: #5FC98C;
     --cmd-ideas: #F477B5;
     --cmd-plan: #63CBC9;
-    --chat-on-accent: #FFFFFF;
+    /* Muted dark counterparts of the welcome-prompt hues, in the same
+       category order, lifted just enough to stay legible on the dark field. */
+    --welcome-actions: #A2B0BF;
+    --welcome-writing: #93ACC8;
+    --welcome-code: #B4A1D0;
+    --welcome-learn: #93BBA1;
+    --welcome-ideas: #D4A0B3;
+    --welcome-plan: #D2B582;
+    --chat-on-accent: #17130F;
     --chat-backdrop: rgba(0, 0, 0, .66);
     --chat-shadow-menu: 0 10px 28px rgba(0, 0, 0, .42);
     --chat-shadow-dialog: 0 24px 64px rgba(0, 0, 0, .58);
@@ -195,10 +218,13 @@
     --settings-card-surface: var(--chat-popover-surface);
     --settings-inset-surface: var(--chat-main-surface);
     --settings-field-surface: var(--chat-dialog-field-surface);
+    --settings-accent-soft: #E7AD90;
+    --settings-accent-soft-hover: #F0BA9F;
+    --settings-accent-soft-ink: #E6B097;
   }
   /* The shared outline token follows the foreground color in each theme. */
   html[data-theme="light"] {
-    --chat-on-accent: #FFFFFF;
+    --chat-on-accent: #17130F;
     --assistant-text-color: var(--fg);
   }
 
@@ -1403,6 +1429,18 @@
     filter: brightness(40%);
   }
 
+  /* The white theme's field is graphite dust on paper. The script's gray
+     palette would crush to near-black under the dark theme's brightness(40%),
+     so light turns the brightness up and softens the field, then thins it
+     behind the welcome copy and composer with a radial mask: the centre stays
+     a calm reading surface while the dust keeps orbiting around it. */
+  html[data-theme="light"] .chat-cosmos-canvas {
+    filter: brightness(105%);
+    opacity: 0.58;
+    -webkit-mask-image: radial-gradient(ellipse 46% 44% at 50% 50%, transparent 0%, rgba(0, 0, 0, 0.2) 40%, #000 85%);
+    mask-image: radial-gradient(ellipse 46% 44% at 50% 50%, transparent 0%, rgba(0, 0, 0, 0.2) 40%, #000 85%);
+  }
+
   /* A loaded conversation owns the pane; leave the scene faded out behind
      the messages instead of tearing the canvas down. */
   .chat-main:has(.chat-wrap.has-messages) > .chat-cosmos {
@@ -1453,7 +1491,9 @@
   }
 
   .chat-empty .welcome-headline {
-    color: color-mix(in srgb, var(--fg-muted) 78%, #fff);
+    /* Ink on the light field: the old 78%-white mix sat at mid-gray and the
+       dust ate what little contrast was left. Dark keeps its own value. */
+    color: #1D1A16;
     font-size: clamp(2rem, 4vw, 3.25rem);
     font-weight: 500;
     letter-spacing: -0.045em;
@@ -1467,10 +1507,13 @@
 
   .welcome-subtitle {
     margin-bottom: 24px;
+    color: var(--accent-text);
+    font-weight: 500;
+    letter-spacing: 0.01em;
   }
 
   html[data-theme="dark"] .welcome-subtitle {
-    color: color-mix(in srgb, var(--fg-muted) 40%, #fff 60%);
+    color: color-mix(in srgb, var(--accent-text) 70%, #fff 30%);
   }
 
   /* The list hangs out of flow below the composer so the empty-state
@@ -1555,7 +1598,7 @@
     border: 0;
     border-radius: 12px;
     background: transparent;
-    color: var(--fg-muted);
+    color: var(--welcome-hue);
     display: flex;
     align-items: center;
     gap: 13px;
@@ -1568,38 +1611,35 @@
     transition: background 160ms ease, color 160ms ease;
   }
 
-  /* The welcome prompts are the same command families as the palette, so they
-     carry the same hues: the icon is the family's colour, the label stays on
-     --fg-muted until hover. */
-  .welcome-prompt { --cmd-hue: var(--cmd-actions); }
-  .welcome-prompt[data-category="writing"] { --cmd-hue: var(--cmd-writing); }
-  .welcome-prompt[data-category="code"] { --cmd-hue: var(--cmd-code); }
-  .welcome-prompt[data-category="learn"] { --cmd-hue: var(--cmd-learn); }
-  .welcome-prompt[data-category="ideas"] { --cmd-hue: var(--cmd-ideas); }
-  .welcome-prompt[data-category="plan"] { --cmd-hue: var(--cmd-plan); }
+  /* Each starting prompt wears its family hue - the same colour language the
+     command palette uses, so a prompt reads as Writing, Code, Learn, Ideas or
+     Plan before the label is even read. */
+  .welcome-prompt span {
+    font-weight: 500;
+  }
 
   .welcome-prompt svg {
-    width: 19px;
-    height: 19px;
+    width: 18px;
+    height: 18px;
     flex: 0 0 auto;
-    color: var(--cmd-hue);
+    color: var(--welcome-hue);
     transition: color 160ms ease;
   }
 
   .welcome-prompt:hover,
   .welcome-prompt:focus-visible {
-    background: var(--btn-outline-hover);
-    color: var(--fg);
+    background: color-mix(in srgb, var(--welcome-hue) 12%, transparent);
+    color: var(--welcome-hue);
   }
 
   .welcome-prompt:hover svg,
   .welcome-prompt:focus-visible svg {
-    color: var(--cmd-hue);
+    color: var(--welcome-hue);
   }
 
   .welcome-prompt:focus-visible {
-    outline: none;
-    box-shadow: inset 0 0 0 1px var(--outline-subtle);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
   }
 
   .chat-wrap:not(.has-messages) ~ .chat-input-area .chat-form:not(.has-draft) ~ .welcome-prompts {
@@ -1888,7 +1928,7 @@
   }
 
   .chat-bubble.bot .md-copy:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
   }
 
@@ -2633,7 +2673,7 @@
   }
 
   .meta-btn:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
   }
 
@@ -2799,7 +2839,7 @@
   }
 
   .msg-edit-btn:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
   }
 
@@ -3413,7 +3453,7 @@
   }
 
   .model-picker-trigger:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 3px;
   }
 
@@ -3539,7 +3579,7 @@
   }
 
   .chat-action-card:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: -3px;
   }
 
@@ -4513,13 +4553,15 @@
     margin: 0;
     /* The 18px on top is the gap between the Utilities section above and
        this one; the Utilities label overrides it, since it has nothing
-       above it but the head. */
+       above it but the head. Set in sentence case at reading size: the old
+       11px uppercase/letterspaced treatment read as an eyebrow, not a name
+       for the list under it. */
     padding: 18px 10px 4px;
     color: var(--fg-muted);
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    text-transform: none;
   }
 
   /* Date separators in the history list reuse the section label's voice.
@@ -4736,10 +4778,11 @@
   }
   /* Track shares the search bar's surface so the two read as one field. Its
      top corners are square because that edge is fused to the search bar.
-     It keeps its natural (content) size and scales uniformly instead of
-     stretching: .93 at rest (compound with the panel's own .97, so almost
-     the same rendered size), 1 when expanded, growing down from the docked
-     top edge. The panel's scale bounce carries it past 1 on both axes too. */
+     When the search bar is inactive it folds flat into the bar's bottom edge
+     (scaleY 0 around the docked top edge, plus transparent and non-interactive
+     so it cannot be tabbed to or clicked while retracted). Focusing the bar
+     or holding a query unfolds it down from that edge, the spring easing
+     carrying it past its resting size. */
   .history-nav-modes {
     display: inline-flex;
     gap: 3px;
@@ -4748,14 +4791,20 @@
     border-top: 0;
     border-radius: 0 0 11px 11px;
     background: var(--chat-dialog-field-surface);
-    transform: scale(.93);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: scale(.93) scaleY(0);
     transform-origin: top center;
-    transition: transform 0.38s cubic-bezier(.22, 1, .36, 1);
+    transition: transform 0.38s cubic-bezier(.22, 1, .36, 1), opacity 0.22s ease, visibility 0s linear 0.38s;
   }
   .history-nav-search-panel:focus-within .history-nav-modes,
   .history-nav-search-panel:has(input:not(:placeholder-shown)) .history-nav-modes {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
     transform: scale(1);
-    transition: transform 0.55s cubic-bezier(.34, 1.42, .64, 1);
+    transition: transform 0.55s cubic-bezier(.34, 1.42, .64, 1), opacity 0.18s ease, visibility 0s;
   }
   .history-nav-mode {
     min-height: 28px;
@@ -4775,14 +4824,33 @@
   /* Warm yellow, deliberately short of white so the selected chip still
      separates from the dialog surface in both themes. */
   .history-nav-mode.is-active { background: #F2CD5C; color: #2A230D; }
-  .history-nav-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .history-nav-mode:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
   @media (prefers-reduced-motion: reduce) {
     .history-nav-modes { transition: none; }
     .history-nav-search-panel:focus-within .history-nav-modes,
     .history-nav-search-panel:has(input:not(:placeholder-shown)) .history-nav-modes { transition: none; }
   }
-  /* The top margin clears the switch hanging under the search bar. */
-  .history-nav-list { display: flex; flex-direction: column; gap: 6px; margin: 50px -6px 0; padding: 0 6px; overflow-y: auto; }
+  /* The top margin clears the switch while it is unfolded under the search
+     bar; with the switch folded away the list closes up under the bar. */
+  .history-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 18px -6px 0;
+    padding: 0 6px;
+    overflow-y: auto;
+    transition: margin-top 0.38s cubic-bezier(.22, 1, .36, 1);
+  }
+  .history-nav-search-panel:focus-within + .history-nav-list,
+  .history-nav-search-panel:has(input:not(:placeholder-shown)) + .history-nav-list {
+    margin-top: 50px;
+    transition: margin-top 0.55s cubic-bezier(.22, 1, .36, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .history-nav-list { transition: none; }
+    .history-nav-search-panel:focus-within + .history-nav-list,
+    .history-nav-search-panel:has(input:not(:placeholder-shown)) + .history-nav-list { transition: none; }
+  }
 
   /* The result list is the search surface's only scrollbar; theme it so it
      belongs to the popup instead of the operating system. */
@@ -4853,7 +4921,7 @@
   }
   .history-nav-item:hover,
   .history-nav-row:hover .history-nav-item { background: var(--chat-surface-hover); }
-  .history-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .history-nav-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
   .history-nav-item.is-current { background: var(--chat-accent-soft); border-color: color-mix(in srgb, var(--accent) 24%, transparent); }
   .history-nav-item-actions {
     position: absolute;
@@ -5828,7 +5896,8 @@
     text-align: left;
   }
 
-  .settings-photo-btn {
+  .settings-photo-btn,
+  .settings-remove-photo {
     min-height: 32px;
     padding: 6px 12px;
     font-size: 12px;
@@ -5836,18 +5905,14 @@
     border-radius: 8px;
   }
 
-  .settings-photo-btn svg { width: 13px; height: 13px; }
-
-  .settings-remove-photo {
-    min-height: 26px;
-    padding: 3px 8px;
-    border: 0;
-    background: transparent;
-    color: var(--fg-muted);
-    font-size: 11px;
+  .settings-photo-btn {
+    background: var(--settings-accent-soft);
+    color: var(--on-accent);
   }
 
-  .settings-remove-photo:hover { background: var(--chat-surface-hover); color: var(--chat-danger); }
+  .settings-photo-btn:hover { background: var(--settings-accent-soft-hover); }
+
+  .settings-photo-btn svg { width: 13px; height: 13px; }
 
   .settings-profile-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
   .settings-profile-status { min-height: 14px; max-width: 220px; color: var(--fg-muted); font-size: 11.5px; line-height: 1.35; text-align: right; }
@@ -5948,7 +6013,7 @@
   }
   .model-picker-option:hover { background: var(--chat-surface-hover); }
   .chat-send svg { fill: currentColor; }
-  .btn-primary { color: var(--bg); }
+  .btn-primary { color: var(--on-accent); }
   .menu-surface, .model-picker-panel, .history-item-menu { background-color: var(--chat-popover-surface); }
   .model-picker-option, .history-item-menu button { min-height: 36px; padding: 7px 10px; border-radius: 8px; color: var(--fg); font-size: 13px; }
   .settings-identity-avatar { background-color: var(--fg); color: var(--bg); }
@@ -6460,7 +6525,7 @@
   }
 
   .settings-related-link:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 
@@ -6626,7 +6691,7 @@
   .settings-model-field select { padding-right: 30px; }
   .settings-model-field input::placeholder { color: var(--fg-muted); }
   .settings-model-field select:focus-visible,
-  .settings-model-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .settings-model-field input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
   .settings-model-current {
     min-height: 16px;
@@ -6653,6 +6718,67 @@
     color: var(--fg-muted);
     font-size: 12px;
   }
+
+  #model-settings-save {
+    background: var(--settings-accent-soft);
+    color: var(--on-accent);
+  }
+
+  #model-settings-save:hover {
+    background: var(--settings-accent-soft-hover);
+  }
+
+  /* Filter bars above the Usage and Storage dashboards. They reuse the
+     settings field surface so the controls sit on the same inset card as the
+     charts and tables below them. */
+  .settings-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+    margin: 4px 0 18px;
+    padding: 12px;
+    border: 1px solid var(--settings-border);
+    border-radius: 14px;
+    background: var(--settings-inset-surface);
+  }
+
+  .settings-filter-field {
+    display: flex;
+    flex: 1 1 130px;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 120px;
+  }
+
+  .settings-filter-field--search { flex: 1.5 1 180px; }
+
+  .settings-filter-field > span {
+    color: var(--fg-muted);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .settings-filter-field select,
+  .settings-filter-field input {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    padding: 7px 10px;
+    border: 1px solid var(--settings-border);
+    border-radius: 9px;
+    color: var(--fg);
+    background: var(--settings-field-surface);
+    font: inherit;
+    font-size: 12.5px;
+  }
+
+  .settings-filter-field select { padding-right: 28px; }
+  .settings-filter-field input::placeholder { color: var(--fg-muted); }
+  .settings-filter-field select:focus-visible,
+  .settings-filter-field input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
   .settings-usage-stats {
     display: grid;
@@ -6742,27 +6868,73 @@
     gap: 5px;
   }
 
+  .settings-usage-legend [hidden] { display: none; }
+
   .settings-usage-legend i {
     width: 8px;
     height: 8px;
     border-radius: 3px;
-    background: var(--accent);
+    background: var(--context-input, var(--accent));
   }
 
-  .settings-usage-legend i.is-output { background: var(--accent-text); }
+  .settings-usage-legend i.is-input { background: var(--context-input, var(--accent)); }
+  .settings-usage-legend i.is-tool { background: var(--context-tool, var(--accent-text)); }
+  .settings-usage-legend i.is-output { background: var(--context-output, var(--accent-text)); }
+  .settings-usage-legend i.is-thinking { background: var(--context-thinking, var(--fg-muted)); }
+
+  .settings-usage-card-meta {
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
 
   .settings-usage-chart { min-height: 120px; }
   .settings-usage-chart .uc-empty { min-height: 72px; padding: 14px 16px; }
   .settings-usage-card--wide .settings-usage-chart { min-height: 150px; }
 
   .settings-usage-wrap { overflow-x: auto; }
+  .settings-usage-wrap--scroll { max-height: 340px; overflow-y: auto; }
   .settings-usage-table { width: 100%; min-width: 500px; border-collapse: collapse; font-size: 13px; }
+  .settings-usage-table--wide { min-width: 680px; }
   .settings-usage-table th,
   .settings-usage-table td { padding: 11px 14px 11px 0; border-bottom: 1px solid var(--settings-border); text-align: left; vertical-align: top; color: var(--fg-muted); line-height: 1.5; }
   .settings-usage-table th { color: var(--fg); font-weight: 600; white-space: nowrap; }
   .settings-usage-table thead th { color: var(--fg-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
   .settings-usage-table tbody tr:last-child th,
   .settings-usage-table tbody tr:last-child td { border-bottom: 0; }
+  .settings-usage-table td.is-primary { color: var(--fg); font-weight: 550; overflow-wrap: anywhere; }
+  .settings-usage-table .is-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .settings-usage-table tr.is-part th,
+  .settings-usage-table tr.is-part td:first-child { padding-left: 18px; color: var(--fg-muted); font-weight: 500; }
+  .settings-usage-table tr.is-part td { color: var(--fg-muted); }
+  .settings-usage-swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 3px;
+    vertical-align: middle;
+    background: var(--accent);
+  }
+  .settings-usage-swatch[data-kind="messages"],
+  .settings-usage-swatch[data-kind="input"] { background: var(--context-input, var(--accent)); }
+  .settings-usage-swatch[data-kind="activity"],
+  .settings-usage-swatch[data-kind="tool"] { background: var(--context-tool, var(--accent-text)); }
+  .settings-usage-swatch[data-kind="conversations"],
+  .settings-usage-swatch[data-kind="output"] { background: var(--context-output, var(--accent-text)); }
+  .settings-usage-swatch[data-kind="profile"],
+  .settings-usage-swatch[data-kind="thinking"] { background: var(--context-thinking, var(--fg-muted)); }
+  .settings-usage-swatch[data-kind="other"] { background: var(--fg-muted); }
+  .settings-usage-detail-empty {
+    margin: 0;
+    padding: 20px 16px;
+    border: 1px dashed var(--settings-border);
+    border-radius: 12px;
+    color: var(--fg-muted);
+    font-size: 12.5px;
+    text-align: center;
+  }
   .settings-usage-updated { min-height: 18px; margin-top: 10px; color: var(--fg-muted); font-size: 11px; }
 
   /* Service status, adapted from the Simplicity status page. The words
@@ -6843,6 +7015,9 @@
     .settings-usage-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .settings-model-controls { grid-template-columns: 1fr; }
     .settings-model-badge { font-size: 9.5px; }
+    .settings-filter-bar { align-items: stretch; }
+    .settings-filter-field,
+    .settings-filter-field--search { flex: 1 1 calc(50% - 5px); min-width: 0; }
   }
 
   .profile-crop-overlay {
@@ -6915,6 +7090,30 @@
   .profile-crop-controls input { width: 100%; accent-color: var(--accent); }
   .profile-crop-rotate { display: flex; gap: 6px; }
   .profile-crop-rotate .btn { min-width: 38px; padding: 7px 10px; font-size: 20px; line-height: 1; }
+  .profile-crop-history { margin-top: 14px; }
+  .profile-crop-history[hidden] { display: none; }
+  .profile-crop-history-label { margin-bottom: 8px; color: var(--fg-muted); font-size: 10.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; }
+  .profile-crop-history-list { display: flex; flex-wrap: wrap; gap: 8px; }
+  .profile-crop-history-item {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: 1px solid var(--settings-border);
+    border-radius: 50%;
+    background-color: var(--btn-outline-hover);
+    background-position: center;
+    background-size: cover;
+    cursor: pointer;
+    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .profile-crop-history-item:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--settings-border));
+  }
+  .profile-crop-history-item.is-selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--chat-accent-soft);
+  }
   .profile-crop-status { min-height: 16px; margin-top: 14px; color: var(--fg-muted); font-size: 11.5px; text-align: right; }
   .profile-crop-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
   .profile-crop-actions-spacer { flex: 1; }
@@ -7338,7 +7537,7 @@
   .chat-attachment img { display: block; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; transition: transform 0.16s ease; }
   .chat-attachment:hover img { transform: scale(1.05); }
   .msg-images img { cursor: zoom-in; }
-  .msg-images img:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .msg-images img:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
   /* Fullscreen image lightbox for upload previews and chat images. */
   .image-viewer-overlay {
@@ -7403,7 +7602,16 @@
   .chat-attachment-remove svg { width: 10px; height: 10px; }
 
   /* ---------- Effort picker and command palette ---------- */
-  .effort-picker { position: relative; flex-shrink: 0; }
+  .effort-picker {
+    position: relative;
+    flex-shrink: 0;
+    --effort-fill: 100%;
+    --effort-t: 1;
+    --effort-accent: var(--accent);
+  }
+  .effort-picker[data-effort="chat"] { --effort-fill: 0%; --effort-t: 0; --effort-accent: #2f8fff; }
+  .effort-picker[data-effort="mini"] { --effort-fill: 50%; --effort-t: 0.5; --effort-accent: #8b5cf6; }
+  .effort-picker[data-effort="agent"] { --effort-fill: 100%; --effort-t: 1; --effort-accent: var(--accent); }
   .effort-trigger {
     display: inline-flex;
     align-items: center;
@@ -7423,55 +7631,207 @@
   }
   .effort-trigger:hover,
   .effort-picker.is-open .effort-trigger { background: var(--btn-outline-hover); color: var(--fg); }
-  .effort-trigger-icon { flex: none; width: 14px; height: 14px; }
-  .effort-trigger-chevron { flex: none; width: 12px; height: 12px; opacity: 0.7; }
+  .effort-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+  .effort-trigger-icon { flex: none; width: 14px; height: 14px; transition: color 0.2s ease; }
+  .effort-trigger[data-effort="chat"] .effort-trigger-icon { color: #2f8fff; }
+  .effort-trigger[data-effort="mini"] .effort-trigger-icon { color: #8b5cf6; }
+  .effort-trigger-chevron { flex: none; width: 12px; height: 12px; opacity: 0.7; transition: transform 0.18s ease; }
+  .effort-picker.is-open .effort-trigger-chevron { transform: rotate(180deg); }
   .effort-panel {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 10px);
+    /* The mode chip floats outside the panel, in this gap above the trigger. */
+    bottom: calc(100% + 28px);
     z-index: 80;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    width: 260px;
-    padding: 6px;
+    width: 272px;
+    padding: 10px 16px 4px;
     border: 1px solid var(--outline-subtle);
-    border-radius: 14px;
+    border-radius: 16px;
     background: var(--chat-popover-surface);
     box-shadow: var(--chat-shadow-menu);
+    overflow: visible;
+    transform-origin: bottom left;
+    animation: effort-panel-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .effort-panel[hidden] { display: none; }
-  .effort-option {
+  @keyframes effort-panel-in {
+    from { opacity: 0; transform: translateY(6px) scale(0.97); }
+    to { opacity: 1; transform: none; }
+  }
+  .effort-panel-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
+    justify-content: space-between;
     gap: 10px;
+  }
+  .effort-panel-kicker {
+    color: var(--fg-muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .effort-slider {
+    position: relative;
+    height: 34px;
+    margin-top: 8px;
+    direction: ltr;
+  }
+  .effort-slider-rail {
+    position: absolute;
+    top: 50%;
+    /* The rail is a hair wider than the slider hit area so the end stops
+       (which sit at the thumb centres) stay padded inside the rounded pill. */
+    left: -4px;
+    right: -4px;
+    height: 22px;
+    overflow: hidden;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--fg) 12%, transparent);
+  }
+  .effort-slider-fill {
+    position: absolute;
+    inset: 0 auto 0 4px;
+    /* Follows the thumb centre from the left stop to the right stop. */
+    width: calc(10px + (100% - 28px) * var(--effort-t, 1));
+    border-radius: 999px;
+    background: var(--effort-accent);
+    transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .effort-slider-stops {
+    position: absolute;
+    top: 50%;
+    /* Exactly the thumb-centre range, so the three stops line up with the
+       slider values while staying inside the overhanging rail. */
+    left: 10px;
+    right: 10px;
+    height: 0;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .effort-slider-stops span {
+    position: absolute;
+    top: 0;
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--fg) 45%, transparent);
+    transition: background 0.15s ease;
+  }
+  .effort-slider-stops span:nth-child(1) { left: 0; }
+  .effort-slider-stops span:nth-child(2) { left: 50%; }
+  .effort-slider-stops span:nth-child(3) { left: 100%; }
+  .effort-slider-input {
+    -webkit-appearance: none;
+    appearance: none;
+    position: relative;
+    z-index: 2;
+    display: block;
     width: 100%;
-    padding: 9px 10px;
+    height: 34px;
+    margin: 0;
     border: 0;
-    border-radius: 10px;
     background: transparent;
-    color: var(--fg);
-    text-align: left;
-    font: inherit;
     cursor: pointer;
   }
-  .effort-option:hover { background: var(--chat-surface-hover); }
-  .effort-option.is-selected { background: var(--chat-accent-soft); }
-  .effort-option-icon {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--fg) 6%, transparent);
-    color: var(--fg-muted);
+  .effort-slider-input:focus { outline: none; }
+  .effort-slider-input::-webkit-slider-runnable-track {
+    height: 34px;
+    border: 0;
+    background: transparent;
   }
-  .effort-option.is-selected .effort-option-icon { color: var(--accent-text); }
-  .effort-option-icon svg { width: 15px; height: 15px; }
-  .effort-option-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-  .effort-option-title { font-size: 13px; font-weight: 650; color: var(--fg); }
-  .effort-option-desc { font-size: 11px; line-height: 1.4; color: var(--fg-muted); white-space: normal; }
+  .effort-slider-input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    margin-top: 7px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: none;
+    transition: transform 0.15s ease, background 0.2s ease;
+  }
+  .effort-slider-input:hover::-webkit-slider-thumb,
+  .effort-slider-input:active::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+  .effort-slider-input:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .effort-slider-input::-moz-range-track {
+    height: 34px;
+    border: 0;
+    background: transparent;
+  }
+  .effort-slider-input::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    margin-top: 7px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: none;
+    transition: transform 0.15s ease, background 0.2s ease;
+  }
+  .effort-slider-input:hover::-moz-range-thumb,
+  .effort-slider-input:active::-moz-range-thumb {
+    transform: scale(1.15);
+  }
+  .effort-slider-input:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  /* Collapsed to zero height: the panel only reserves room for the header
+     and slider, while the mode chip hangs below the panel's bottom edge. */
+  .effort-panel-modes {
+    position: relative;
+    height: 0;
+    margin-top: 0;
+    direction: ltr;
+  }
+  .effort-mode-tooltip {
+    position: absolute;
+    top: 6px;
+    left: clamp(44px, calc(10px + (100% - 20px) * var(--effort-t, 1)), calc(100% - 44px));
+    padding: 4px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 6px;
+    background: #1c1c1e;
+    color: #f5f5f7;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    cursor: pointer;
+    transform: translateX(-50%);
+    transition: left 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
+  }
+  html[data-theme="dark"] .effort-mode-tooltip {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: #111113;
+    color: #f5f5f7;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
+  }
+  .effort-mode-tooltip:hover { opacity: 0.88; }
+  .effort-mode-tooltip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    .effort-panel { animation: none; }
+    .effort-trigger-chevron,
+    .effort-mode-tooltip,
+    .effort-slider-fill,
+    .effort-slider-stops span,
+    .effort-slider-input::-webkit-slider-thumb,
+    .effort-slider-input::-moz-range-thumb { transition: none; }
+  }
 
   .composer-suggestions {
     position: absolute;
@@ -7540,6 +7900,13 @@
   .suggestion-item[data-category="learn"] { --cmd-hue: var(--cmd-learn); }
   .suggestion-item[data-category="ideas"] { --cmd-hue: var(--cmd-ideas); }
   .suggestion-item[data-category="plan"] { --cmd-hue: var(--cmd-plan); }
+  /* Welcome prompts read the softer, wider-spread welcome palette instead. */
+  .welcome-prompt { --welcome-hue: var(--welcome-actions); }
+  .welcome-prompt[data-category="writing"] { --welcome-hue: var(--welcome-writing); }
+  .welcome-prompt[data-category="code"] { --welcome-hue: var(--welcome-code); }
+  .welcome-prompt[data-category="learn"] { --welcome-hue: var(--welcome-learn); }
+  .welcome-prompt[data-category="ideas"] { --welcome-hue: var(--welcome-ideas); }
+  .welcome-prompt[data-category="plan"] { --welcome-hue: var(--welcome-plan); }
   .suggestion-item-icon {
     flex: none;
     display: grid;
@@ -7728,11 +8095,10 @@
     margin: 0;
     padding: 12px 10px 4px;
     color: var(--fg-muted);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
+    font-size: 12px;
+    font-weight: 550;
+    letter-spacing: 0.01em;
     text-transform: none;
-    opacity: 0.82;
   }
   .history-list .history-group-label::after,
   .history-nav-group-label::after {
@@ -7823,11 +8189,11 @@
   }
   .settings-nav-item.is-active {
     background: var(--settings-card-surface);
-    box-shadow: inset 3px 0 0 var(--accent);
+    box-shadow: inset 3px 0 0 var(--settings-accent-soft-ink);
     font-weight: 600;
   }
-  html[dir="rtl"] .settings-nav-item.is-active { box-shadow: inset -3px 0 0 var(--accent); }
-  .settings-nav-item.is-active svg { color: var(--accent-text); opacity: 1; }
+  html[dir="rtl"] .settings-nav-item.is-active { box-shadow: inset -3px 0 0 var(--settings-accent-soft-ink); }
+  .settings-nav-item.is-active svg { color: var(--settings-accent-soft-ink); opacity: 1; }
   .settings-page-section {
     padding: 24px 26px;
     border-radius: 18px;
@@ -7906,8 +8272,17 @@
   .theme-preview--light i:first-child { background: #ff5a1f; }
   .theme-preview--dark i { background: rgba(243, 241, 236, 0.18); }
   .theme-preview--dark i:first-child { background: #ff5a1f; }
+  .theme-choice-glyph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    color: var(--fg-muted);
+  }
+  .theme-choice-glyph svg { display: block; width: 18px; height: 18px; }
+  .theme-choice--card[aria-pressed="true"] .theme-choice-glyph { color: var(--fg); }
   .theme-picker--segmented { flex-wrap: wrap; }
-  .theme-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .theme-choice:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .settings-switch {
     position: relative;
     flex: 0 0 auto;
@@ -7938,7 +8313,7 @@
     background: var(--bg);
     transform: translateX(19px);
   }
-  .settings-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .settings-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
   /* ---------- Layout / density / motion preferences ---------- */
   html[data-chat-width="wide"] .chat-wrap { max-width: 1360px; }
@@ -7968,7 +8343,7 @@
     .theme-picker--cards { grid-template-columns: 1fr; }
     .composer-suggestions { width: 100%; border-radius: 14px; }
     .composer-suggestions-hint { display: none; }
-    .effort-panel { left: -40px; width: min(260px, calc(100vw - 32px)); }
+    .effort-panel { left: -40px; width: min(272px, calc(100vw - 32px)); }
   }
   @media (max-width: 520px) {
     .context-menu { width: min(310px, calc(100vw - 24px)); }

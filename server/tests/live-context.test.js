@@ -135,6 +135,8 @@ test('the meter takes each reading from the prompt the API actually billed', asy
         'the previous tool call is carved out of Input/Tools',
       );
       assert.equal(events.find((event) => event.type === 'reply').activity.outputTokens, 42);
+      assert.equal(events.find((event) => event.type === 'reply').activity.thinkingTokens, 10);
+      assert.ok(events.find((event) => event.type === 'reply').activity.toolTokens > 0);
 
       const contextIndexes = events
         .map((event, index) => (event.type === 'context' ? index : -1))

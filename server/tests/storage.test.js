@@ -169,3 +169,37 @@ test('storage stats handle an account with no data yet', async () => {
   assert.deepEqual(stats.topConversations, []);
   assert.equal(stats.daily.length, 14);
 });
+
+test('storage details report component parts and honour range and chat filters', async () => {
+  await withServer(async (base) => {
+    const response = await fetch(base + '/api/chat/storage?days=30&limit=1', {
+      headers: { Cookie: `initium-session=${SESSION_ID}` },
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+
+    assert.equal(body.rangeDays, 30);
+    assert.equal(body.daily.length, 30);
+    assert.equal(body.topConversations.length, 1);
+    assert.equal(body.topConversations[0].assistantMessageCount, 1);
+    assert.equal(body.topConversations[0].userMessageCount, 1);
+    assert.ok(body.topConversations[0].titleBytes > 0);
+
+    const components = body.details.components;
+    const messages = components.find((entry) => entry.key === 'messages');
+    assert.equal(messages.parts.reduce((total, part) => total + part.bytes, 0), messages.bytes);
+    assert.ok(messages.parts.some((part) => part.key === 'content' && part.bytes > 0));
+    assert.ok(messages.parts.some((part) => part.key === 'toolCalls' && part.bytes > 0));
+    const activity = components.find((entry) => entry.key === 'activity');
+    assert.ok(activity.parts.some((part) => part.key === 'labels' && part.bytes > 0));
+    assert.ok(activity.parts.some((part) => part.key === 'details' && part.bytes > 0));
+    const profile = components.find((entry) => entry.key === 'profile');
+    assert.equal(profile.bytes, PROFILE_IMAGE.length);
+    const dailyToday = body.daily[body.daily.length - 1];
+    assert.ok(dailyToday.conversationBytes > 0);
+    assert.equal(
+      dailyToday.totalBytes,
+      dailyToday.messageBytes + dailyToday.activityBytes + dailyToday.conversationBytes,
+    );
+  });
+});

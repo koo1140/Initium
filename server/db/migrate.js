@@ -26,6 +26,9 @@ async function migrate() {
 
   await addColumn("ALTER TABLE users ADD COLUMN account_type TEXT NOT NULL DEFAULT 'Standard basic'");
   await addColumn('ALTER TABLE users ADD COLUMN profile_image TEXT');
+  // The five most recent previous profile photos as a JSON array of data URLs,
+  // so the crop dialog can offer a short history to switch back to.
+  await addColumn('ALTER TABLE users ADD COLUMN profile_image_history TEXT');
 
   await db.execute(`
     CREATE TABLE IF NOT EXISTS model_usage (
@@ -33,10 +36,17 @@ async function migrate() {
       model TEXT NOT NULL,
       input_tokens INTEGER NOT NULL DEFAULT 0,
       output_tokens INTEGER NOT NULL DEFAULT 0,
+      tool_tokens INTEGER NOT NULL DEFAULT 0,
+      thinking_tokens INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (user_id, model)
     )
   `);
+
+  // Categorized subsets of the prompt/completion totals. Older rows keep
+  // their provider totals and read as Input + Output with these at zero.
+  await addColumn('ALTER TABLE model_usage ADD COLUMN tool_tokens INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE model_usage ADD COLUMN thinking_tokens INTEGER NOT NULL DEFAULT 0');
 
   // One row per account, created the first time the user saves Settings.
   // An empty model means "use the provider's server default".
@@ -131,11 +141,18 @@ async function migrate() {
       label TEXT,
       input_tokens INTEGER NOT NULL DEFAULT 0,
       output_tokens INTEGER NOT NULL DEFAULT 0,
+      tool_tokens INTEGER NOT NULL DEFAULT 0,
+      thinking_tokens INTEGER NOT NULL DEFAULT 0,
+      model TEXT,
       details TEXT,
       started_at TEXT NOT NULL,
       finished_at TEXT NOT NULL
     )
   `);
+
+  await addColumn('ALTER TABLE activity ADD COLUMN tool_tokens INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE activity ADD COLUMN thinking_tokens INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE activity ADD COLUMN model TEXT');
 
   // The context window snapshot is tiny but important: the header meter reads
   // it to show how full the model's window is. It used to live only inside

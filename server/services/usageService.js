@@ -12,20 +12,65 @@ function normalizeModelKey(model) {
   return value || 'cloud';
 }
 
-async function addUsage(userId, model, inputTokens, outputTokens) {
+function positive(value) {
+  return Math.max(0, Math.round(Number(value) || 0));
+}
+
+// Both model_usage and activity store the provider's gross prompt/completion
+// counts plus the categorized subsets (tools are part of the prompt, thinking
+// is part of the completion). The dashboard shows the same four slices as the
+// context popover: Input, Tools, Output and Thinking. Rows written before the
+// subsets existed simply read as Input + Output with the other two at zero.
+function splitTokenCounts(row) {
+  const inputTotal = positive(row && (row.input_tokens != null ? row.input_tokens : row.inputTokens));
+  const outputTotal = positive(row && (row.output_tokens != null ? row.output_tokens : row.outputTokens));
+  const tool = Math.min(inputTotal, positive(row && (row.tool_tokens != null ? row.tool_tokens : row.toolTokens)));
+  const thinking = Math.min(outputTotal, positive(row && (row.thinking_tokens != null ? row.thinking_tokens : row.thinkingTokens)));
+  return {
+    inputTokens: inputTotal - tool,
+    toolTokens: tool,
+    outputTokens: outputTotal - thinking,
+    thinkingTokens: thinking,
+    totalTokens: inputTotal + outputTotal,
+  };
+}
+
+async function addUsage(userId, model, inputTokens, outputTokens, extra) {
   const modelKey = normalizeModelKey(model);
-  const input = Math.max(0, Math.round(Number(inputTokens) || 0));
-  const output = Math.max(0, Math.round(Number(outputTokens) || 0));
+  let input;
+  let output;
+  let toolTokens = 0;
+  let thinkingTokens = 0;
+
+  if (inputTokens && typeof inputTokens === 'object') {
+    // Object form: addUsage(userId, model, { inputTokens, outputTokens, ... }).
+    input = positive(inputTokens.inputTokens);
+    output = positive(inputTokens.outputTokens);
+    toolTokens = positive(inputTokens.toolTokens);
+    thinkingTokens = positive(inputTokens.thinkingTokens);
+  } else {
+    input = positive(inputTokens);
+    output = positive(outputTokens);
+    const options = extra && typeof extra === 'object' ? extra : {};
+    toolTokens = positive(options.toolTokens);
+    thinkingTokens = positive(options.thinkingTokens);
+  }
+
+  toolTokens = Math.min(input, toolTokens);
+  thinkingTokens = Math.min(output, thinkingTokens);
   if (!input && !output) return;
 
   await db.execute({
-    sql: `INSERT INTO model_usage (user_id, model, input_tokens, output_tokens, updated_at)
-          VALUES (?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))
+    sql: `INSERT INTO model_usage
+            (user_id, model, input_tokens, output_tokens, tool_tokens, thinking_tokens, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))
           ON CONFLICT(user_id, model) DO UPDATE SET
             input_tokens = model_usage.input_tokens + excluded.input_tokens,
             output_tokens = model_usage.output_tokens + excluded.output_tokens,
+            tool_tokens = model_usage.tool_tokens + excluded.tool_tokens,
+            thinking_tokens = model_usage.thinking_tokens + excluded.thinking_tokens,
             updated_at = excluded.updated_at`,
-    args: [userId, modelKey, input, output],
+    args: [userId, modelKey, input, output, toolTokens, thinkingTokens],
   });
 }
 
@@ -57,35 +102,38 @@ function describeModel(model) {
 
 async function getModelUsage(userId) {
   const result = await db.execute({
-    sql: 'SELECT model, input_tokens, output_tokens, updated_at FROM model_usage WHERE user_id = ?',
+    sql: `SELECT model, input_tokens, output_tokens, tool_tokens, thinking_tokens, updated_at
+          FROM model_usage WHERE user_id = ?`,
     args: [userId],
   });
 
-  let inputTokens = 0;
-  let outputTokens = 0;
+  const totals = {
+    inputTokens: 0,
+    toolTokens: 0,
+    outputTokens: 0,
+    thinkingTokens: 0,
+    totalTokens: 0,
+  };
   let updatedAt = null;
   const byModel = result.rows.map((row) => {
-    const input = Math.max(0, Number(row.input_tokens) || 0);
-    const output = Math.max(0, Number(row.output_tokens) || 0);
-    inputTokens += input;
-    outputTokens += output;
+    const counts = splitTokenCounts(row);
+    totals.inputTokens += counts.inputTokens;
+    totals.toolTokens += counts.toolTokens;
+    totals.outputTokens += counts.outputTokens;
+    totals.thinkingTokens += counts.thinkingTokens;
+    totals.totalTokens += counts.totalTokens;
     if (!updatedAt || row.updated_at > updatedAt) updatedAt = row.updated_at;
     return {
       ...describeModel(row.model),
-      inputTokens: input,
-      outputTokens: output,
-      totalTokens: input + output,
+      ...counts,
+      updatedAt: row.updated_at || null,
     };
   });
 
   byModel.sort((a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model));
   return {
     byModel,
-    totals: {
-      inputTokens,
-      outputTokens,
-      totalTokens: inputTokens + outputTokens,
-    },
+    totals,
     updatedAt,
   };
 }
@@ -95,7 +143,9 @@ async function getTaskUsage(userId) {
     sql: `SELECT a.kind AS kind,
                  COUNT(*) AS count,
                  COALESCE(SUM(a.input_tokens), 0) AS input_tokens,
-                 COALESCE(SUM(a.output_tokens), 0) AS output_tokens
+                 COALESCE(SUM(a.output_tokens), 0) AS output_tokens,
+                 COALESCE(SUM(a.tool_tokens), 0) AS tool_tokens,
+                 COALESCE(SUM(a.thinking_tokens), 0) AS thinking_tokens
           FROM activity a
           JOIN conversations c ON c.id = a.conversation_id
           WHERE c.user_id = ?
@@ -105,14 +155,17 @@ async function getTaskUsage(userId) {
   });
 
   return result.rows.map((row) => {
-    const input = Math.max(0, Number(row.input_tokens) || 0);
-    const output = Math.max(0, Number(row.output_tokens) || 0);
+    const input = positive(row.input_tokens);
+    const output = positive(row.output_tokens);
+    const categories = splitTokenCounts(row);
     return {
       kind: row.kind,
-      count: Math.max(0, Number(row.count) || 0),
+      count: positive(row.count),
+      // Legacy prompt/completion totals stay available for older clients.
       inputTokens: input,
       outputTokens: output,
       totalTokens: input + output,
+      categories,
     };
   });
 }
@@ -126,7 +179,9 @@ async function getDailyUsage(userId, days = 30) {
     sql: `SELECT date(a.started_at) AS day,
                  COUNT(*) AS count,
                  COALESCE(SUM(a.input_tokens), 0) AS input_tokens,
-                 COALESCE(SUM(a.output_tokens), 0) AS output_tokens
+                 COALESCE(SUM(a.output_tokens), 0) AS output_tokens,
+                 COALESCE(SUM(a.tool_tokens), 0) AS tool_tokens,
+                 COALESCE(SUM(a.thinking_tokens), 0) AS thinking_tokens
           FROM activity a
           JOIN conversations c ON c.id = a.conversation_id
           WHERE c.user_id = ? AND date(a.started_at) >= date('now', ?)
@@ -148,14 +203,11 @@ async function getDailyUsage(userId, days = 30) {
       .toISOString()
       .slice(0, 10);
     const row = byDate.get(date);
-    const input = Math.max(0, Number(row && row.input_tokens) || 0);
-    const output = Math.max(0, Number(row && row.output_tokens) || 0);
+    const counts = splitTokenCounts(row || {});
     daily.push({
       date,
-      inputTokens: input,
-      outputTokens: output,
-      totalTokens: input + output,
-      count: Math.max(0, Number(row && row.count) || 0),
+      ...counts,
+      count: positive(row && row.count),
     });
   }
   return daily;
@@ -166,8 +218,9 @@ async function getUsage(userId) {
   return {
     usage: {
       cloud: {
-        inputTokens: modelUsage.totals.inputTokens,
-        outputTokens: modelUsage.totals.outputTokens,
+        // The legacy endpoint keeps its prompt/completion shape.
+        inputTokens: modelUsage.totals.inputTokens + modelUsage.totals.toolTokens,
+        outputTokens: modelUsage.totals.outputTokens + modelUsage.totals.thinkingTokens,
         totalTokens: modelUsage.totals.totalTokens,
       },
       byModel: modelUsage.byModel,
@@ -176,21 +229,37 @@ async function getUsage(userId) {
   };
 }
 
-async function getUsageStats(userId) {
+async function getUsageStats(userId, options = {}) {
+  const requestedDays = Math.max(1, Math.min(CALENDAR_DAYS, Math.round(Number(options.days) || 30)));
   const modelUsage = await getModelUsage(userId);
-  const byTask = await getTaskUsage(userId);
+  const taskUsage = await getTaskUsage(userId);
   const activity = await getDailyUsage(userId, CALENDAR_DAYS);
-  // The dashboard only needs the latest 30 days for its summary; reuse the
+  // The dashboard only needs the latest window for its summary; reuse the
   // year-wide query instead of asking the database twice.
-  const daily = activity.slice(-30);
+  const daily = activity.slice(-requestedDays);
+  const byTask = taskUsage.map((entry) => ({
+    kind: entry.kind,
+    count: entry.count,
+    inputTokens: entry.inputTokens,
+    outputTokens: entry.outputTokens,
+    totalTokens: entry.totalTokens,
+  }));
+  const byTaskDetailed = taskUsage.map((entry) => ({
+    kind: entry.kind,
+    count: entry.count,
+    ...entry.categories,
+  }));
 
   return {
     inputTokens: modelUsage.totals.inputTokens,
+    toolTokens: modelUsage.totals.toolTokens,
     outputTokens: modelUsage.totals.outputTokens,
+    thinkingTokens: modelUsage.totals.thinkingTokens,
     totalTokens: modelUsage.totals.totalTokens,
     updatedAt: modelUsage.updatedAt,
     byModel: modelUsage.byModel,
     byTask,
+    byTaskDetailed,
     daily,
     activity,
   };

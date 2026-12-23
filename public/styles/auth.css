@@ -1,0 +1,450 @@
+/* ---------- Auth pages (login + register) ----------
+   One composition for both pages: a dark cover panel carries the product's
+   own welcome line and dotted mark, and the form sits on the plain page
+   surface beside it. The cover is static artwork, so nothing here scripts a
+   layout: it recomposes into a short header band on phones. */
+
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('/fonts/bricolage-grotesque/latin.woff2') format('woff2');
+}
+
+.page-auth {
+  --auth-ink: #17130F;
+  --auth-danger: #9E2B20;
+  --auth-danger-surface: color-mix(in srgb, var(--auth-danger) 8%, transparent);
+  --auth-field-bg: color-mix(in srgb, var(--fg) 2.5%, var(--bg));
+  --auth-field-border: color-mix(in srgb, var(--fg) 17%, transparent);
+  --auth-field-border-hover: color-mix(in srgb, var(--fg) 32%, transparent);
+  --auth-cover-text: #F5F0E6;
+  --auth-cover-muted: #F0B48C;
+  --auth-cover-core: #FF7A3D;
+}
+
+html[data-theme="dark"] .page-auth {
+  --auth-danger: #F0938B;
+}
+
+body.page-auth {
+  min-height: 100dvh;
+  background: var(--bg);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.auth-shell {
+  display: grid;
+  grid-template-columns: minmax(340px, 43%) minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+/* ---------- Cover panel ---------- */
+
+.auth-cover {
+  --focus-ring: #F5F0E6;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(24px, 3.4vw, 48px);
+  color: var(--auth-cover-text);
+  background:
+    radial-gradient(90% 58% at 8% 100%, rgba(255, 104, 31, 0.34) 0%, rgba(255, 104, 31, 0.08) 44%, transparent 72%),
+    radial-gradient(64% 44% at 100% 0%, rgba(255, 196, 136, 0.13) 0%, transparent 70%),
+    linear-gradient(180deg, #14110D 0%, #0C0A08 100%);
+}
+
+.auth-cover a.brand-mark {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+}
+
+.auth-cover a.brand-mark .brand-mark-word {
+  color: var(--auth-cover-text) !important;
+  font-size: 16px !important;
+}
+
+.auth-cover a.brand-mark .brand-mark-dot {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+.auth-cover a.brand-mark .brand-mark-dot circle {
+  fill: var(--auth-cover-text) !important;
+}
+
+/* The dotted mark as a large, quiet constellation bleeding off the top-right
+   corner. Only the core dot carries the accent. */
+.auth-cover-orbit {
+  position: absolute;
+  top: clamp(20px, 4vh, 40px);
+  right: clamp(-104px, -5.4vw, -56px);
+  width: clamp(300px, 29.2vw, 420px);
+  height: auto;
+  pointer-events: none;
+}
+
+.auth-cover-orbit circle {
+  fill: var(--auth-cover-text);
+  fill-opacity: 0.2;
+}
+
+.auth-cover-orbit .orbit-core {
+  fill: var(--auth-cover-core);
+  fill-opacity: 1;
+}
+
+.auth-cover-copy {
+  position: relative;
+  z-index: 1;
+  margin-top: auto;
+  padding-top: 48px;
+}
+
+.auth-cover-headline {
+  font-family: 'Bricolage Grotesque', 'Mona Sans', sans-serif;
+  font-size: clamp(2.5rem, 4.5vw, 4.4rem);
+  font-weight: 560;
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  color: var(--auth-cover-text);
+}
+
+.auth-cover-label {
+  margin-top: clamp(14px, 2.2vh, 22px);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.4;
+  color: var(--auth-cover-muted);
+}
+
+/* ---------- Form panel ---------- */
+
+.auth-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(32px, 6vh, 72px) clamp(24px, 6vw, 96px);
+  background: var(--bg);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+}
+
+.page-auth .auth-card h1 {
+  font-family: 'Bricolage Grotesque', 'Mona Sans', sans-serif;
+  font-size: clamp(2.1rem, 3.1vw, 2.7rem);
+  font-weight: 600;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  text-align: left;
+  color: var(--fg);
+}
+
+.page-auth .auth-sub {
+  margin-top: 10px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-align: left;
+  color: var(--fg-muted);
+}
+
+.auth-form {
+  margin-top: 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.page-auth .auth-field label {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.3;
+  letter-spacing: normal;
+  color: var(--fg);
+}
+
+.page-auth .auth-field input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: normal;
+  color: var(--fg);
+  background: var(--auth-field-bg);
+  border: 1px solid var(--auth-field-border);
+  border-radius: 12px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.page-auth .auth-field input:hover {
+  border-color: var(--auth-field-border-hover);
+}
+
+.page-auth .auth-field input:focus {
+  border-color: var(--accent-text);
+  background: var(--bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-text) 22%, transparent);
+}
+
+/* Keyboard focus keeps the shared outline, so it is never confused with the
+   softer pointer halo above. */
+.page-auth .auth-field input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.page-auth .auth-field input:-webkit-autofill,
+.page-auth .auth-field input:-webkit-autofill:hover,
+.page-auth .auth-field input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px var(--bg) inset !important;
+  box-shadow: 0 0 0 1000px var(--bg) inset !important;
+}
+
+.auth-password-control {
+  position: relative;
+  width: 100%;
+}
+
+.auth-password-control input {
+  padding-right: 52px;
+}
+
+.auth-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.auth-password-toggle:hover {
+  color: var(--fg);
+  background: var(--btn-outline-hover);
+}
+
+.auth-password-toggle svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.page-auth .auth-hint {
+  margin-top: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: normal;
+  color: var(--fg-muted);
+}
+
+.page-auth .auth-caps-hint {
+  color: var(--accent-text);
+}
+
+.page-auth .auth-terms {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-align: left;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.auth-terms input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  border: 1.5px solid var(--auth-field-border-hover);
+  border-radius: 5px;
+  background: var(--auth-field-bg);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.auth-terms input:hover {
+  border-color: var(--accent-text);
+}
+
+.auth-terms input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.6 8.2 2.8 2.8L12.4 5' fill='none' stroke='%2317130F' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.page-auth .auth-error {
+  margin-top: 20px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--auth-danger) 28%, transparent);
+  background: var(--auth-danger-surface);
+  color: var(--auth-danger);
+  font-size: 14px;
+  font-weight: 450;
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-align: left;
+}
+
+.auth-error[hidden] {
+  display: none;
+}
+
+.page-auth .auth-submit {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 4px;
+  padding: 12px 24px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--auth-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.005em;
+}
+
+.page-auth .auth-submit:hover {
+  background: var(--accent-hover);
+}
+
+.page-auth .auth-submit:disabled,
+.page-auth .auth-submit[aria-busy="true"] {
+  opacity: 0.7;
+}
+
+.page-auth .auth-footer {
+  margin-top: 26px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-align: left;
+  color: var(--fg-muted);
+}
+
+.auth-footer a {
+  font-weight: 550;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
+}
+
+.auth-footer a:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ---------- Phone: cover folds into a header band ---------- */
+
+@media (max-width: 900px) {
+  .auth-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+
+  .auth-cover {
+    position: relative;
+    top: auto;
+    height: auto;
+    flex: 0 0 auto;
+    padding: 20px 20px 26px;
+  }
+
+  .auth-cover-orbit {
+    top: -70px;
+    right: -72px;
+    width: 232px;
+  }
+
+  .auth-cover-copy {
+    margin-top: 26px;
+    padding-top: 0;
+  }
+
+  .auth-cover-headline {
+    font-size: clamp(1.9rem, 8.4vw, 2.6rem);
+  }
+
+  .auth-cover-label {
+    margin-top: 10px;
+    font-size: 13px;
+  }
+
+  .auth-panel {
+    flex: 1 0 auto;
+    align-items: center;
+    padding: 30px 20px 44px;
+  }
+
+  .auth-card {
+    max-width: 420px;
+    margin: 0 auto;
+  }
+
+  .page-auth .auth-card h1 {
+    font-size: clamp(1.7rem, 7.2vw, 2.3rem);
+  }
+
+  .auth-form {
+    margin-top: 24px;
+    gap: 16px;
+  }
+}
+
+@media (max-width: 380px) {
+  .auth-cover {
+    padding: 18px 16px 22px;
+  }
+
+  .auth-panel {
+    padding: 26px 16px 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-auth .auth-field input,
+  .auth-password-toggle,
+  .auth-terms input {
+    transition: none;
+  }
+}

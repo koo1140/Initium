@@ -139,6 +139,10 @@ function normalizeRecord(activity) {
   const details = { ...(activity.details && typeof activity.details === 'object' ? activity.details : {}) };
   const context = normalizeContext(activity.context || details.context);
   if (context) details.context = context;
+  const inputTokens = clampNumber(activity.inputTokens);
+  const outputTokens = clampNumber(activity.outputTokens);
+  const toolTokens = Math.min(inputTokens, clampNumber(activity.toolTokens));
+  const thinkingTokens = Math.min(outputTokens, clampNumber(activity.thinkingTokens));
   return {
     id: activity.id || crypto.randomUUID(),
     conversationId: activity.conversationId,
@@ -146,9 +150,14 @@ function normalizeRecord(activity) {
     kind,
     label: clipString(activity.label || KIND_LABELS[kind], 120),
     status,
-    inputTokens: clampNumber(activity.inputTokens),
-    outputTokens: clampNumber(activity.outputTokens),
-    totalTokens: clampNumber(activity.inputTokens) + clampNumber(activity.outputTokens),
+    inputTokens,
+    outputTokens,
+    toolTokens,
+    thinkingTokens,
+    totalTokens: inputTokens + outputTokens,
+    model: typeof activity.model === 'string' && activity.model.trim()
+      ? clipString(activity.model.trim(), 180)
+      : null,
     startedAt,
     finishedAt,
     durationMs,
@@ -172,8 +181,9 @@ async function recordActivity(userId, conversationId, activity) {
   await db.execute({
     sql: `INSERT INTO activity
             (id, conversation_id, message_id, kind, status, label,
-             input_tokens, output_tokens, details, context, started_at, finished_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             input_tokens, output_tokens, tool_tokens, thinking_tokens, model,
+             details, context, started_at, finished_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       record.id,
       conversationId,
@@ -183,6 +193,9 @@ async function recordActivity(userId, conversationId, activity) {
       record.label,
       record.inputTokens,
       record.outputTokens,
+      record.toolTokens,
+      record.thinkingTokens,
+      record.model,
       serializeDetails(record.details),
       record.context ? JSON.stringify(record.context) : null,
       record.startedAt,
@@ -224,6 +237,10 @@ function rowToRecord(row) {
   // The activity menu still reads details.context; put the preserved snapshot
   // back when details truncation dropped it.
   if (context && !details.context) details.context = context;
+  const inputTokens = clampNumber(row.input_tokens);
+  const outputTokens = clampNumber(row.output_tokens);
+  const toolTokens = Math.min(inputTokens, clampNumber(row.tool_tokens));
+  const thinkingTokens = Math.min(outputTokens, clampNumber(row.thinking_tokens));
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -231,9 +248,12 @@ function rowToRecord(row) {
     kind: row.kind,
     label: row.label || KIND_LABELS[row.kind] || row.kind,
     status: row.status || 'success',
-    inputTokens: clampNumber(row.input_tokens),
-    outputTokens: clampNumber(row.output_tokens),
-    totalTokens: clampNumber(row.input_tokens) + clampNumber(row.output_tokens),
+    inputTokens,
+    outputTokens,
+    toolTokens,
+    thinkingTokens,
+    totalTokens: inputTokens + outputTokens,
+    model: row.model || null,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
     durationMs: clampNumber(row.duration_ms),
@@ -246,7 +266,8 @@ async function listActivity(userId, conversationId, limit = DEFAULT_LIMIT) {
   const count = Math.min(MAX_LIMIT, Math.max(1, Number(limit) || DEFAULT_LIMIT));
   const result = await db.execute({
     sql: `SELECT a.id, a.conversation_id, a.message_id, a.kind, a.status, a.label,
-                 a.input_tokens, a.output_tokens, a.details, a.context, a.started_at,
+                 a.input_tokens, a.output_tokens, a.tool_tokens, a.thinking_tokens,
+                 a.model, a.details, a.context, a.started_at,
                  a.finished_at,
                  (julianday(a.finished_at) - julianday(a.started_at)) * 86400000 AS duration_ms
           FROM activity a

@@ -138,8 +138,12 @@ test('stats report account counts and a usage breakdown', async () => {
 
     assert.equal(body.usage.inputTokens, 110);
     assert.equal(body.usage.outputTokens, 55);
+    assert.equal(body.usage.toolTokens, 0);
+    assert.equal(body.usage.thinkingTokens, 0);
     assert.equal(body.usage.totalTokens, 165);
     assert.equal(body.usage.byModel.length, 2);
+    assert.equal(body.usage.byModel[0].toolTokens, 0);
+    assert.equal(body.usage.byModel[0].thinkingTokens, 0);
     const current = body.usage.byModel.find((entry) => entry.model === 'opencode:deepseek-v4.1-flash');
     assert.equal(current.provider, 'opencode');
     assert.equal(current.label, 'OpenCode Go · deepseek-v4.1-flash');
@@ -151,6 +155,15 @@ test('stats report account counts and a usage breakdown', async () => {
       count: 1,
       inputTokens: 100,
       outputTokens: 50,
+      totalTokens: 150,
+    }]);
+    assert.deepEqual(body.usage.byTaskDetailed, [{
+      kind: 'answer',
+      count: 1,
+      inputTokens: 100,
+      toolTokens: 0,
+      outputTokens: 50,
+      thinkingTokens: 0,
       totalTokens: 150,
     }]);
     assert.equal(body.usage.daily.length, 30);

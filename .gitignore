@@ -27,3 +27,7 @@
 # context, not something to publish or overwrite on a pull. The shipped default
 # lives in archive/INITIUM.md and is restored from there on first run/reset.
 /INITIUM.md
+
+# Local tooling and skill artifacts
+/.opencode/
+/.taste-skill/

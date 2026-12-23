@@ -4831,33 +4831,55 @@
       var effortTrigger = document.getElementById('effort-picker-trigger');
       var effortPanel = document.getElementById('effort-picker-panel');
       var effortLabel = document.getElementById('effort-picker-label');
+      var effortModeTooltip = document.getElementById('effort-mode-tooltip');
+      var effortSlider = document.getElementById('effort-slider');
+      var welcomeSubtitleEl = document.querySelector('.welcome-subtitle');
       var EFFORT_STORAGE_KEY = 'initium-effort-level';
+      var EFFORT_MODES = ['chat', 'mini', 'agent'];
       var effortLevel = 'agent';
       try {
         var savedEffort = localStorage.getItem(EFFORT_STORAGE_KEY);
-        if (savedEffort === 'chat' || savedEffort === 'mini' || savedEffort === 'agent') effortLevel = savedEffort;
+        if (EFFORT_MODES.indexOf(savedEffort) !== -1) effortLevel = savedEffort;
       } catch (error) {
         // Storage is optional; agent remains the default.
       }
 
+      function effortKey(base, id) {
+        return base + (id === 'chat' ? 'Chat' : (id === 'mini' ? 'Mini' : 'Agent'));
+      }
       function effortLabelKey(id) {
         return id === 'chat' ? 'effort.chat' : (id === 'mini' ? 'effort.mini' : 'effort.agent');
       }
 
       function refreshEffortPicker() {
-        if (effortLabel) effortLabel.textContent = translate(effortLabelKey(effortLevel));
+        var labelText = translate(effortLabelKey(effortLevel));
+        if (effortLabel) effortLabel.textContent = labelText;
         if (effortTrigger) {
           effortTrigger.setAttribute('data-effort', effortLevel);
-          effortTrigger.setAttribute('aria-label', translate('composer.effortCurrent', { level: translate(effortLabelKey(effortLevel)) }));
-          effortTrigger.setAttribute('title', translate('composer.effortCurrent', { level: translate(effortLabelKey(effortLevel)) }));
+          effortTrigger.setAttribute('aria-label', translate('composer.effortCurrent', { level: labelText }));
+          effortTrigger.setAttribute('title', translate('composer.effortCurrent', { level: labelText }));
         }
-        if (effortPanel) {
-          effortPanel.querySelectorAll('[data-effort]').forEach(function (option) {
-            var selected = option.getAttribute('data-effort') === effortLevel;
-            option.classList.toggle('is-selected', selected);
-            option.setAttribute('aria-selected', String(selected));
-          });
+        if (effortPicker) effortPicker.setAttribute('data-effort', effortLevel);
+        if (effortModeTooltip) {
+          effortModeTooltip.textContent = labelText;
+          effortModeTooltip.setAttribute('aria-label', translate('composer.effortCurrent', { level: labelText }));
         }
+        if (effortSlider) {
+          var effortIndex = EFFORT_MODES.indexOf(effortLevel);
+          effortSlider.value = String(effortIndex < 0 ? 2 : effortIndex);
+          effortSlider.setAttribute('aria-valuetext', labelText);
+        }
+        if (welcomeSubtitleEl) {
+          welcomeSubtitleEl.textContent = translate(effortKey('welcome.subtitle', effortLevel));
+          welcomeSubtitleEl.setAttribute('data-effort', effortLevel);
+        }
+      }
+
+      function setEffortLevel(value) {
+        if (EFFORT_MODES.indexOf(value) === -1) return;
+        effortLevel = value;
+        try { localStorage.setItem(EFFORT_STORAGE_KEY, effortLevel); } catch (error) { /* best effort */ }
+        refreshEffortPicker();
       }
 
       function setEffortPickerOpen(open) {
@@ -4872,17 +4894,18 @@
           event.stopPropagation();
           setEffortPickerOpen(effortPanel.hidden);
         });
-        effortPanel.querySelectorAll('[data-effort]').forEach(function (option) {
-          option.addEventListener('click', function () {
-            var value = option.getAttribute('data-effort');
-            if (value !== 'chat' && value !== 'mini' && value !== 'agent') return;
-            effortLevel = value;
-            try { localStorage.setItem(EFFORT_STORAGE_KEY, effortLevel); } catch (error) { /* best effort */ }
-            refreshEffortPicker();
-            setEffortPickerOpen(false);
-            if (input) input.focus({ preventScroll: true });
+        if (effortModeTooltip) {
+          effortModeTooltip.addEventListener('click', function () {
+            var nextIndex = (EFFORT_MODES.indexOf(effortLevel) + 1) % EFFORT_MODES.length;
+            setEffortLevel(EFFORT_MODES[nextIndex]);
           });
-        });
+        }
+        if (effortSlider) {
+          effortSlider.addEventListener('input', function () {
+            var index = Number(effortSlider.value);
+            if (index >= 0 && index < EFFORT_MODES.length) setEffortLevel(EFFORT_MODES[index]);
+          });
+        }
         document.addEventListener('click', function (event) {
           if (!effortPicker.contains(event.target)) setEffortPickerOpen(false);
         });
@@ -8982,6 +9005,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
       var profileImageStatus = document.getElementById('profile-image-status');
       var accountName = '';
       var accountProfileImage = null;
+      var accountProfileImageHistory = [];
 
       function setAvatarImage(element, image, fallback) {
         if (!element) return;
@@ -9060,8 +9084,12 @@ var accountToggleBtn = document.getElementById('account-toggle');
       var cropDesc = document.getElementById('profile-crop-desc');
       var cropHint = document.getElementById('profile-crop-hint');
       var cropStatus = document.getElementById('profile-crop-status');
+      var cropHistory = document.getElementById('profile-crop-history');
+      var cropHistoryList = document.getElementById('profile-crop-history-list');
       var cropImage = null;
       var cropObjectUrl = null;
+      var cropSourceDataUrl = null;
+      var cropSourceHistoryItem = null;
       var cropZoomValue = 1;
       var cropRotation = 0;
       var cropOffsetX = 0;
@@ -9086,8 +9114,13 @@ var accountToggleBtn = document.getElementById('account-toggle');
         var drawHeight = cropImage.naturalHeight * scale;
         var boundWidth = quarterTurn ? drawHeight : drawWidth;
         var boundHeight = quarterTurn ? drawWidth : drawHeight;
-        cropOffsetX = Math.max(-(boundWidth - canvasSize) / 2, Math.min((boundWidth - canvasSize) / 2, cropOffsetX));
-        cropOffsetY = Math.max(-(boundHeight - canvasSize) / 2, Math.min((boundHeight - canvasSize) / 2, cropOffsetY));
+        // When zoomed out below the circle, one or both bounds can be smaller
+        // than the canvas; keep the image centred on that axis instead of
+        // clamping it to a positive edge.
+        var maxOffsetX = Math.max(0, (boundWidth - canvasSize) / 2);
+        var maxOffsetY = Math.max(0, (boundHeight - canvasSize) / 2);
+        cropOffsetX = Math.max(-maxOffsetX, Math.min(maxOffsetX, cropOffsetX));
+        cropOffsetY = Math.max(-maxOffsetY, Math.min(maxOffsetY, cropOffsetY));
 
         cropContext.clearRect(0, 0, canvasSize, canvasSize);
         cropContext.save();
@@ -9123,6 +9156,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
           cropObjectUrl = null;
         }
         if (options.objectUrl) cropObjectUrl = options.objectUrl;
+        cropSourceDataUrl = /^data:image\/(?:png|jpeg|webp);base64,/.test(source) ? source : null;
+        cropSourceHistoryItem = options.historyItem || null;
         cropImage = null;
         if (cropEmpty) cropEmpty.hidden = true;
         if (cropSaveBtn) cropSaveBtn.disabled = true;
@@ -9154,6 +9189,52 @@ var accountToggleBtn = document.getElementById('account-toggle');
         image.src = source;
       }
 
+      function clearCropHistorySelection() {
+        if (!cropHistoryList) return;
+        cropHistoryList.querySelectorAll('.profile-crop-history-item.is-selected').forEach(function (item) {
+          item.classList.remove('is-selected');
+        });
+      }
+
+      function renderProfileImageHistory() {
+        if (!cropHistory || !cropHistoryList) return;
+        cropHistoryList.innerHTML = '';
+        var items = Array.isArray(accountProfileImageHistory)
+          ? accountProfileImageHistory.filter(Boolean).slice(0, 5)
+          : [];
+        cropHistory.hidden = items.length === 0;
+        items.forEach(function (image) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'profile-crop-history-item';
+          button.style.backgroundImage = 'url("' + image + '")';
+          var label = translate('identity.photoHistoryUse');
+          button.setAttribute('aria-label', label);
+          button.title = label;
+          button.addEventListener('click', function () {
+            clearCropHistorySelection();
+            button.classList.add('is-selected');
+            loadCropSource(image, { isCurrent: false, historyItem: image });
+          });
+          cropHistoryList.appendChild(button);
+        });
+      }
+
+      function loadProfileImageHistory() {
+        return fetch('/api/auth/profile-image/history', { cache: 'no-store' })
+          .then(function (response) { return response.ok ? response.json() : null; })
+          .then(function (data) {
+            accountProfileImageHistory = data && Array.isArray(data.profileImageHistory)
+              ? data.profileImageHistory.slice(0, 5)
+              : [];
+            renderProfileImageHistory();
+          })
+          .catch(function () {
+            accountProfileImageHistory = [];
+            renderProfileImageHistory();
+          });
+      }
+
       function hideProfileCrop() {
         cropOpen = false;
         if (cropOverlay) {
@@ -9162,9 +9243,12 @@ var accountToggleBtn = document.getElementById('account-toggle');
         }
         cropImage = null;
         cropPointer = null;
+        cropSourceDataUrl = null;
+        cropSourceHistoryItem = null;
         if (cropObjectUrl) URL.revokeObjectURL(cropObjectUrl);
         cropObjectUrl = null;
         if (cropSaveBtn) cropSaveBtn.disabled = true;
+        clearCropHistorySelection();
         setCropStatus('');
       }
 
@@ -9181,6 +9265,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
           cropOpen = true;
           openOverlayLayer({ id: 'profile-crop', z: 720, close: hideProfileCrop });
         }
+        clearCropHistorySelection();
+        renderProfileImageHistory();
+        loadProfileImageHistory();
         if (accountProfileImage) {
           loadCropSource(accountProfileImage, { isCurrent: true });
         } else {
@@ -9199,6 +9286,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           return;
         }
         openProfileCropEditor();
+        clearCropHistorySelection();
         var objectUrl = URL.createObjectURL(file);
         loadCropSource(objectUrl, { isCurrent: false, objectUrl: objectUrl });
       }
@@ -9240,23 +9328,35 @@ var accountToggleBtn = document.getElementById('account-toggle');
       document.getElementById('profile-crop-save').addEventListener('click', function () {
         if (!cropCanvas || !cropImage) return;
         cropSaveBtn.disabled = true;
-        saveProfileImage(cropCanvas.toDataURL('image/jpeg', 0.88))
+        var pristine = cropZoomValue === 1 && cropRotation === 0 && cropOffsetX === 0 && cropOffsetY === 0;
+        var image = pristine && cropSourceDataUrl ? cropSourceDataUrl : cropCanvas.toDataURL('image/jpeg', 0.88);
+        saveProfileImage(image, cropSourceHistoryItem)
           .then(function () {
             closeProfileCrop();
             if (profileImageStatus) profileImageStatus.textContent = translate('identity.photoSaved');
           })
           .catch(function () { cropSaveBtn.disabled = false; });
       });
-      function saveProfileImage(image) {
+      function saveProfileImage(image, sourceHistoryItem) {
         setCropStatus(translate('identity.saving'));
+        var payload = { profileImage: image };
+        if (sourceHistoryItem) payload.historyItem = sourceHistoryItem;
         return fetch('/api/auth/profile-image', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ profileImage: image }),
+          body: JSON.stringify(payload),
         }).then(function (response) {
           if (!response.ok) return response.json().then(function (data) { throw new Error(data.error || translate('identity.photoSaveError')); });
           return response.json();
         }).then(function (data) {
+          var previousImage = accountProfileImage;
+          if (data.profileImage !== previousImage) {
+            var nextHistory = accountProfileImageHistory.filter(function (item) {
+              return item && item !== data.profileImage && item !== previousImage && item !== sourceHistoryItem;
+            });
+            if (previousImage) nextHistory.unshift(previousImage);
+            accountProfileImageHistory = nextHistory.slice(0, 5);
+          }
           applyProfileImage(data.profileImage);
           setCropStatus(data.profileImage ? translate('identity.photoSaved') : translate('identity.photoRemoved'));
         }).catch(function (error) {
@@ -9794,6 +9894,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'activity.context.chartLabel': 'Context usage breakdown. Input {input}, output {output}, tools {tool} tokens.',
           'empty.title': 'Initium',
           'empty.subtitle': 'Artificial General Intelligence',
+          'welcome.subtitleChat': 'Direct answers, no tools',
+          'welcome.subtitleMini': 'Fast tools, minimal effort',
+          'welcome.subtitleAgent': 'Advanced AI Agent',
           'pull.newChat': 'New chat',
           'loading.title': 'Loading your chat',
           'loading.subtitle': 'Getting things ready',
@@ -9818,7 +9921,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'queue.edit': 'Edit',
           'queue.forget': 'Forget',
           'usage.title': 'Model usage',
-          'usage.desc': 'Model-reported tokens across your conversations. Prompt includes conversation context; completion includes model reasoning.',
+          'usage.desc': 'Model-reported tokens across your conversations, split the same way as the context popover: Input, Tools, Output and cumulative Thinking tokens.',
           'usage.model': 'Model',
           'usage.input': 'Prompt tokens',
           'usage.output': 'Completion tokens',
@@ -9963,6 +10066,8 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'identity.photoTooLarge': 'Choose an image smaller than 8 MB.',
           'identity.photoOpenError': 'That image could not be opened.',
           'identity.photoSaveError': 'Could not save photo.',
+          'identity.photoHistory': 'Previous photos',
+          'identity.photoHistoryUse': 'Use this photo',
           'identity.currentPhoto': 'Current photo',
           'identity.noPhoto': 'No photo yet',
           'identity.photoAlt': 'Profile photo of {name}',
@@ -9973,11 +10078,45 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'usage.messages': 'Messages',
           'usage.aiTasks': 'AI tasks',
           'usage.totalTokens': 'Total tokens',
-          'usage.inputTokensShort': 'Prompt',
-          'usage.outputTokensShort': 'Completion',
+          'usage.inputTokensShort': 'Input',
+          'usage.toolTokensShort': 'Tools',
+          'usage.outputTokensShort': 'Output',
+          'usage.thinkingTokensShort': 'Thinking',
           'usage.averagePerAnswer': 'Avg. per answer',
           'usage.last14Days': 'Tokens over the last 14 days',
-          'usage.splitTitle': 'Prompt vs completion',
+          'usage.lastNDays': 'Last {n} days',
+          'usage.tokensOverRange': 'Tokens over the last {n} days',
+          'usage.tokensOverYear': 'Tokens over the last year',
+          'usage.rangeSummary': '{range} · {active} active days · {tasks} tasks',
+          'usage.breakdownTitle': 'Token breakdown',
+          'usage.splitTitle': 'Input, tools, output & thinking',
+          'usage.breakdownAria': 'Token breakdown for the selected range. Input {input}, tools {tool}, output {output}, thinking {thinking} tokens.',
+          'usage.rangeEmpty': 'No usage in this range.',
+          'usage.filtersLabel': 'Usage filters',
+          'usage.filterRange': 'Time range',
+          'usage.range7': 'Last 7 days',
+          'usage.range14': 'Last 14 days',
+          'usage.range30': 'Last 30 days',
+          'usage.range90': 'Last 90 days',
+          'usage.range365': 'Last year',
+          'usage.filterCategory': 'Category',
+          'usage.filterAllCategories': 'All categories',
+          'usage.filterModel': 'Model',
+          'usage.filterAllModels': 'All models',
+          'usage.filterTask': 'Task',
+          'usage.filterAllTasks': 'All tasks',
+          'usage.dailyDetailTitle': 'Daily breakdown',
+          'usage.taskDetailTitle': 'Task breakdown',
+          'usage.modelDetailTitle': 'Model breakdown',
+          'usage.tableDate': 'Date',
+          'usage.tableTasks': 'Tasks',
+          'usage.tableTask': 'Task',
+          'usage.tableModel': 'Model',
+          'usage.tableCount': 'Runs',
+          'usage.tableTotal': 'Total',
+          'usage.noDailyRows': 'No usage in this range.',
+          'usage.noTaskRows': 'No task usage for this filter.',
+          'usage.noModelRows': 'No model usage for this filter.',
           'usage.byModelTitle': 'Usage by model',
           'usage.byTaskTitle': 'Usage by task',
           'usage.activityTitle': 'Activity over the last year',
@@ -9995,22 +10134,77 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'usage.today': 'Today',
           'usage.unknownModel': 'Unknown model',
           'storage.title': 'Storage',
-          'storage.desc': 'Estimated space used by the data saved to your account.',
+          'storage.desc': 'Estimated space used by the data saved to your account, with breakdowns by data type, chat and day.',
           'storage.totalStored': 'Total stored',
           'storage.chats': 'Chats',
           'storage.messages': 'Messages',
           'storage.activityLog': 'Activity log',
           'storage.messageBytes': 'Message data',
+          'storage.activityBytes': 'Activity data',
+          'storage.conversationBytes': 'Chat title data',
           'storage.profilePhoto': 'Profile photo',
+          'storage.accountSettings': 'Account & settings',
           'storage.byTypeTitle': 'Storage by type',
           'storage.activity': 'Activity log',
           'storage.conversations': 'Chat titles',
           'storage.profile': 'Profile photo',
           'storage.other': 'Account & settings',
+          'storage.accountRow': 'Account profile',
+          'storage.sessions': 'Active sessions',
+          'storage.usageRows': 'Model usage rows',
+          'storage.settings': 'Model settings',
           'storage.dailyTitle': 'Data added over the last 14 days',
+          'storage.dataAddedRange': 'Data added over the last {n} days',
+          'storage.dataAddedYear': 'Data added over the last year',
           'storage.chatsTitle': 'Largest chats',
           'storage.chatDetail': '{n} messages',
           'storage.chatUpdated': 'Last updated {time}',
+          'storage.chatBytes': 'Messages {messages} · Activity {activity} · Titles {titles}',
+          'storage.componentsTitle': 'Storage breakdown',
+          'storage.componentsTableType': 'Component',
+          'storage.componentsTableSize': 'Size',
+          'storage.componentsTableShare': 'Share',
+          'storage.componentsTableItems': 'Count',
+          'storage.dailyDetailTitle': 'Daily additions',
+          'storage.dailyTableDate': 'Date',
+          'storage.dailyTableMessages': 'Messages',
+          'storage.dailyTableActivity': 'Activity log',
+          'storage.dailyTableChats': 'Chats',
+          'storage.tableTotal': 'Total',
+          'storage.sizeAndCount': '{size} · {n}',
+          'storage.rangeSummary': '{days} days with data · {bytes} added',
+          'storage.noChatMatches': 'No chats match this search.',
+          'storage.noDailyEntries': 'No data added in this range.',
+          'storage.filtersLabel': 'Storage filters',
+          'storage.filterRange': 'Time range',
+          'storage.filterType': 'Data type',
+          'storage.filterAllTypes': 'All types',
+          'storage.filterChatSort': 'Sort chats',
+          'storage.sortSize': 'Largest first',
+          'storage.sortMessages': 'Most messages',
+          'storage.sortActivity': 'Most activity',
+          'storage.sortRecent': 'Recently updated',
+          'storage.filterChatLimit': 'Show chats',
+          'storage.filterChatSearch': 'Search chats',
+          'storage.filterChatSearchPlaceholder': 'Search chats…',
+          'storage.part.content': 'Message text',
+          'storage.part.images': 'Attached images',
+          'storage.part.toolCalls': 'Tool calls',
+          'storage.part.generationTimes': 'Timing data',
+          'storage.part.trace': 'Reply trace',
+          'storage.part.question': 'Question data',
+          'storage.part.labels': 'Activity labels',
+          'storage.part.details': 'Activity details',
+          'storage.part.title': 'Chat titles',
+          'storage.part.titleSource': 'Title source',
+          'storage.part.profileImage': 'Profile photo',
+          'storage.part.username': 'Username',
+          'storage.part.passwordHash': 'Password hash',
+          'storage.part.accountType': 'Account type',
+          'storage.part.sessionId': 'Session ids',
+          'storage.part.sessionExpiry': 'Session expiry',
+          'storage.part.modelUsage': 'Model usage rows',
+          'storage.part.settings': 'Model settings',
           'storage.updated': 'Estimated from your saved data. Updated {time}.',
           'storage.empty': 'No storage used yet.',
           'storage.noRecent': 'No data added in the last 14 days.',
@@ -10093,17 +10287,18 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'context.output': 'Output',
           'context.thinking': 'Thinking',
           'context.sessionHeading': 'Session usage',
-          'context.sessionNote': 'Cumulative tokens processed across this chat, grouped by where they came from.',
+          'context.sessionNote': 'Cumulative tokens processed in this chat, grouped by where they came from. Thinking is added to the session total even though it is never resent in the context window.',
           'context.working': 'Working',
           'context.paused': 'Paused',
           'context.usageLabel': 'Context usage: {used} of {max} tokens, {percent}. Open context details.',
           'context.usageLabelStatic': 'Context window',
           'context.chartLabel': 'Context window breakdown. Input {input}, tools {tool}, output {output} tokens.',
           'context.sessionChartLabel': 'Session token usage. Input {input}, tools {tool}, output {output}, thinking {thinking} tokens.',
-          'context.noteReal': 'Current context window reported by the model for the latest request.',
+          'context.noteReal': 'Current context window reported by the model for the latest request. Thinking tokens are excluded from the window and counted in Session usage.',
           'context.noteEstimated': 'Estimated from the conversation until the next reply.',
           'composer.openSuggestions': 'Add files and more',
           'composer.effort': 'Effort level',
+          'composer.effortLabel': 'Effort',
           'composer.effortCurrent': 'Effort level: {level}',
           'composer.attachTitle': 'Images',
           'composer.removeImage': 'Remove image',
@@ -10117,6 +10312,9 @@ var accountToggleBtn = document.getElementById('account-toggle');
           'effort.miniDesc': 'All tools, fast and minimal',
           'effort.agent': 'Agent',
           'effort.agentDesc': 'Full tools and full capability',
+          'effort.faster': 'Faster',
+          'effort.smarter': 'Smarter',
+          'effort.modesLabel': 'Effort modes',
           'suggestions.title': 'Commands',
           'suggestions.hint': '↑↓ navigate · Enter select · Esc close',
           'suggestions.empty': 'No matching commands.',
@@ -10595,9 +10793,27 @@ var accountToggleBtn = document.getElementById('account-toggle');
       var usageTaskChart = document.getElementById('usage-task-chart');
       var usageModelChart = document.getElementById('usage-model-chart');
       var usageActivityChart = document.getElementById('usage-activity-chart');
+      var usageDailyTitle = document.getElementById('usage-daily-title');
+      var usageDailyLegend = document.getElementById('usage-daily-legend');
+      var usageSplitMeta = document.getElementById('usage-split-meta');
+      var usageDailyMeta = document.getElementById('usage-daily-meta');
+      var usageDailyTable = document.getElementById('usage-daily-table');
+      var usageTaskTable = document.getElementById('usage-task-table');
+      var usageModelTable = document.getElementById('usage-model-table');
+      var usageFilterRange = document.getElementById('usage-filter-range');
+      var usageFilterCategory = document.getElementById('usage-filter-category');
+      var usageFilterModel = document.getElementById('usage-filter-model');
+      var usageFilterTask = document.getElementById('usage-filter-task');
       var usageRequestedAt = 0;
       var usageInFlight = null;
       var lastUsageStats = null;
+
+      var USAGE_CATEGORY_DEFS = [
+        { key: 'input', labelKey: 'usage.inputTokensShort', color: 'var(--context-input)' },
+        { key: 'tool', labelKey: 'usage.toolTokensShort', color: 'var(--context-tool)' },
+        { key: 'output', labelKey: 'usage.outputTokensShort', color: 'var(--context-output)' },
+        { key: 'thinking', labelKey: 'usage.thinkingTokensShort', color: 'var(--context-thinking)' }
+      ];
 
       function formatTokenCount(value) {
         return Math.max(0, Math.round(Number(value) || 0)).toLocaleString();
@@ -10637,9 +10853,76 @@ var accountToggleBtn = document.getElementById('account-toggle');
         return date.toLocaleDateString([], { dateStyle: 'medium' });
       }
 
+      function formatSharePercent(value, total) {
+        if (!(total > 0) || !(value > 0)) return '0%';
+        var percent = (value / total) * 100;
+        if (percent >= 99.95) return '100%';
+        if (percent >= 10) return Math.round(percent) + '%';
+        if (percent >= 1) return Math.round(percent * 10) / 10 + '%';
+        return Math.round(percent * 100) / 100 + '%';
+      }
+
+      function usageCategoryValue(entry, key) {
+        if (!entry) return 0;
+        return Math.max(0, Math.round(Number(entry[key + 'Tokens']) || 0));
+      }
+
+      function usageCategories(entry) {
+        var input = usageCategoryValue(entry, 'input');
+        var tool = usageCategoryValue(entry, 'tool');
+        var output = usageCategoryValue(entry, 'output');
+        var thinking = usageCategoryValue(entry, 'thinking');
+        var total = Math.max(0, Math.round(Number(entry && entry.totalTokens) || 0));
+        if (!total) total = input + tool + output + thinking;
+        return { input: input, tool: tool, output: output, thinking: thinking, total: total };
+      }
+
       function usageTotal(entry) {
         if (!entry) return 0;
-        return Math.max(0, Number(entry.totalTokens != null ? entry.totalTokens : (Number(entry.inputTokens) || 0) + (Number(entry.outputTokens) || 0)) || 0);
+        return usageCategories(entry).total;
+      }
+
+      // A small table builder shared by the Usage and Storage detail panels.
+      // Cell values may be strings or DOM nodes already built by the caller.
+      function renderSettingsTable(container, headers, rows, emptyText, wide) {
+        if (!container) return;
+        container.textContent = '';
+        if (!rows || !rows.length) {
+          var empty = document.createElement('p');
+          empty.className = 'settings-usage-detail-empty';
+          empty.textContent = emptyText;
+          container.appendChild(empty);
+          return;
+        }
+        var table = document.createElement('table');
+        table.className = 'settings-usage-table' + (wide ? ' settings-usage-table--wide' : '');
+        var thead = document.createElement('thead');
+        var headRow = document.createElement('tr');
+        headers.forEach(function (header) {
+          var th = document.createElement('th');
+          th.textContent = header.label;
+          if (header.num) th.className = 'is-num';
+          headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+        var tbody = document.createElement('tbody');
+        rows.forEach(function (row) {
+          var tr = document.createElement('tr');
+          if (row && row.className) tr.className = row.className;
+          var cells = (row && row.cells) || [];
+          cells.forEach(function (cell, index) {
+            var td = document.createElement('td');
+            if (headers[index] && headers[index].num) td.className = 'is-num';
+            else if (index === 0) td.className = 'is-primary';
+            if (cell && typeof cell === 'object' && cell.nodeType) td.appendChild(cell);
+            else td.textContent = cell == null ? '' : String(cell);
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        container.appendChild(table);
       }
 
       function appendUsageStat(label, value, titleValue) {
@@ -10683,20 +10966,163 @@ var accountToggleBtn = document.getElementById('account-toggle');
         }
       }
 
+      function usageTaskLabel(kind) {
+        if (kind === 'answer') return translate('usage.answers');
+        if (kind === 'title') return translate('usage.titles');
+        return translate('usage.otherTasks');
+      }
+
+      function usageTaskGroup(kind) {
+        return kind === 'answer' || kind === 'title' ? kind : 'other';
+      }
+
+      function groupedUsageTasks(byTaskDetailed, byTask) {
+        var source = byTaskDetailed.length ? byTaskDetailed : byTask;
+        var groups = {};
+        source.forEach(function (entry) {
+          if (!entry) return;
+          var kind = usageTaskGroup(entry.kind);
+          if (!groups[kind]) {
+            groups[kind] = {
+              kind: kind,
+              label: usageTaskLabel(kind),
+              count: 0,
+              inputTokens: 0,
+              toolTokens: 0,
+              outputTokens: 0,
+              thinkingTokens: 0,
+              totalTokens: 0
+            };
+          }
+          var counts = usageCategories(entry);
+          groups[kind].count += Math.max(0, Number(entry.count) || 0);
+          groups[kind].inputTokens += counts.input;
+          groups[kind].toolTokens += counts.tool;
+          groups[kind].outputTokens += counts.output;
+          groups[kind].thinkingTokens += counts.thinking;
+          groups[kind].totalTokens += counts.total;
+        });
+        var ordered = [];
+        ['answer', 'title'].forEach(function (key) {
+          if (groups[key]) ordered.push(groups[key]);
+        });
+        if (groups.other) ordered.push(groups.other);
+        return ordered;
+      }
+
+      function usageModelLabel(entry) {
+        if (!entry) return translate('usage.unknownModel');
+        var providerLabel = entry.providerLabel || entry.provider || '';
+        var modelName = entry.model || translate('usage.unknownModel');
+        return entry.label || (providerLabel && providerLabel !== 'Legacy cloud'
+          ? providerLabel + ' · ' + modelName
+          : modelName);
+      }
+
+      function syncUsageFilters(byModel, taskGroups) {
+        if (usageFilterModel) {
+          var currentModel = usageFilterModel.value || 'all';
+          usageFilterModel.textContent = '';
+          var allModels = document.createElement('option');
+          allModels.value = 'all';
+          allModels.textContent = translate('usage.filterAllModels');
+          usageFilterModel.appendChild(allModels);
+          var seenModels = {};
+          byModel.forEach(function (entry) {
+            if (!entry || !entry.model || seenModels[entry.model]) return;
+            seenModels[entry.model] = true;
+            var option = document.createElement('option');
+            option.value = entry.model;
+            option.textContent = usageModelLabel(entry);
+            usageFilterModel.appendChild(option);
+          });
+          usageFilterModel.value = seenModels[currentModel] ? currentModel : 'all';
+        }
+        if (usageFilterTask) {
+          var currentTask = usageFilterTask.value || 'all';
+          var available = {};
+          taskGroups.forEach(function (group) { available[group.kind] = true; });
+          usageFilterTask.textContent = '';
+          var allTasks = document.createElement('option');
+          allTasks.value = 'all';
+          allTasks.textContent = translate('usage.filterAllTasks');
+          usageFilterTask.appendChild(allTasks);
+          ['answer', 'title', 'other'].forEach(function (kind) {
+            if (!available[kind]) return;
+            var option = document.createElement('option');
+            option.value = kind;
+            option.textContent = usageTaskLabel(kind);
+            usageFilterTask.appendChild(option);
+          });
+          usageFilterTask.value = available[currentTask] ? currentTask : 'all';
+        }
+      }
+
+      function usageRangeRows(activity, daily, rangeDays) {
+        var source = activity.length ? activity : daily;
+        var byDate = {};
+        source.forEach(function (entry) {
+          if (entry && entry.date) byDate[entry.date] = entry;
+        });
+        var rows = [];
+        var now = new Date();
+        for (var offset = rangeDays - 1; offset >= 0; offset--) {
+          var day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset));
+          var key = day.toISOString().slice(0, 10);
+          var counts = usageCategories(byDate[key] || {});
+          rows.push({
+            date: key,
+            label: offset === 0
+              ? translate('usage.today')
+              : day.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+            count: Math.max(0, Number(byDate[key] && byDate[key].count) || 0),
+            input: counts.input,
+            tool: counts.tool,
+            output: counts.output,
+            thinking: counts.thinking,
+            total: counts.total
+          });
+        }
+        return rows;
+      }
+
+      function sumUsageRows(rows) {
+        var totals = { input: 0, tool: 0, output: 0, thinking: 0, total: 0, tasks: 0, activeDays: 0 };
+        rows.forEach(function (row) {
+          totals.input += row.input;
+          totals.tool += row.tool;
+          totals.output += row.output;
+          totals.thinking += row.thinking;
+          totals.total += row.total;
+          totals.tasks += row.count;
+          if (row.count > 0 || row.total > 0) totals.activeDays += 1;
+        });
+        return totals;
+      }
+
+      function usageDetailTooltip(counts) {
+        return translate('usage.inputTokensShort') + ': ' + formatCompactNumber(counts.inputTokens) +
+          ' · ' + translate('usage.toolTokensShort') + ': ' + formatCompactNumber(counts.toolTokens) +
+          ' · ' + translate('usage.outputTokensShort') + ': ' + formatCompactNumber(counts.outputTokens) +
+          ' · ' + translate('usage.thinkingTokensShort') + ': ' + formatCompactNumber(counts.thinkingTokens);
+      }
+
       function renderUsageStats(data) {
         lastUsageStats = data || null;
         var account = (data && data.account) || null;
         var usage = (data && data.usage) || {};
         var byModel = Array.isArray(usage.byModel) ? usage.byModel : [];
         var byTask = Array.isArray(usage.byTask) ? usage.byTask : [];
+        var byTaskDetailed = Array.isArray(usage.byTaskDetailed) ? usage.byTaskDetailed : [];
         var daily = Array.isArray(usage.daily) ? usage.daily : [];
         var activity = Array.isArray(usage.activity) ? usage.activity : [];
-        var inputTokens = Math.max(0, Number(usage.inputTokens) || 0);
-        var outputTokens = Math.max(0, Number(usage.outputTokens) || 0);
-        var totalTokens = Math.max(0, Number(usage.totalTokens) || (inputTokens + outputTokens));
+        var totalTokens = usageTotal(usage);
+        var allCategories = usageCategories(usage);
+        var taskGroups = groupedUsageTasks(byTaskDetailed, byTask);
         var answerTask = byTask.find(function (entry) { return entry.kind === 'answer'; }) || null;
         var answerCount = answerTask ? Math.max(0, Number(answerTask.count) || 0) : 0;
 
+        syncUsageFilters(byModel, taskGroups);
         updateIdentityStats(account, usage);
 
         if (usageStatsContainer) {
@@ -10728,6 +11154,26 @@ var accountToggleBtn = document.getElementById('account-toggle');
             formatCompactNumber(averageTokens),
             formatTokenCount(averageTokens)
           );
+          appendUsageStat(
+            translate('usage.inputTokensShort'),
+            formatCompactNumber(allCategories.input),
+            formatTokenCount(allCategories.input)
+          );
+          appendUsageStat(
+            translate('usage.toolTokensShort'),
+            formatCompactNumber(allCategories.tool),
+            formatTokenCount(allCategories.tool)
+          );
+          appendUsageStat(
+            translate('usage.outputTokensShort'),
+            formatCompactNumber(allCategories.output),
+            formatTokenCount(allCategories.output)
+          );
+          appendUsageStat(
+            translate('usage.thinkingTokensShort'),
+            formatCompactNumber(allCategories.thinking),
+            formatTokenCount(allCategories.thinking)
+          );
         }
 
         if (usageUpdated) {
@@ -10735,6 +11181,106 @@ var accountToggleBtn = document.getElementById('account-toggle');
             ? translate('usage.updated', { time: (parseServerDate(usage.updatedAt) || new Date()).toLocaleString() })
             : translate('usage.noActivity');
         }
+
+        var rangeDays = usageFilterRange ? Math.max(1, Math.min(371, parseInt(usageFilterRange.value, 10) || 14)) : 14;
+        var selectedCategory = usageFilterCategory ? usageFilterCategory.value : 'all';
+        var selectedModel = usageFilterModel ? usageFilterModel.value : 'all';
+        var selectedTask = usageFilterTask ? usageFilterTask.value : 'all';
+        var rangeRows = usageRangeRows(activity, daily, rangeDays);
+        var rangeTotals = sumUsageRows(rangeRows);
+        var rangeLabel = rangeDays === 365
+          ? translate('usage.range365')
+          : translate('usage.lastNDays', { n: formatTokenCount(rangeDays) });
+        var rangeMeta = translate('usage.rangeSummary', {
+          range: rangeLabel,
+          active: formatTokenCount(rangeTotals.activeDays),
+          tasks: formatTokenCount(rangeTotals.tasks)
+        });
+
+        // --- Task details. Named kinds keep the server's count ordering;
+        // every other kind is folded into one "Other" row.
+        var visibleTasks = selectedTask === 'all'
+          ? taskGroups
+          : taskGroups.filter(function (group) { return group.kind === selectedTask; });
+        var taskTableRows = visibleTasks.map(function (group) {
+          return {
+            cells: [
+              group.label,
+              formatTokenCount(group.count),
+              formatTokenCount(group.inputTokens),
+              formatTokenCount(group.toolTokens),
+              formatTokenCount(group.outputTokens),
+              formatTokenCount(group.thinkingTokens),
+              formatTokenCount(group.totalTokens)
+            ]
+          };
+        });
+        renderSettingsTable(usageTaskTable, [
+          { label: translate('usage.tableTask') },
+          { label: translate('usage.tableCount'), num: true },
+          { label: translate('usage.inputTokensShort'), num: true },
+          { label: translate('usage.toolTokensShort'), num: true },
+          { label: translate('usage.outputTokensShort'), num: true },
+          { label: translate('usage.thinkingTokensShort'), num: true },
+          { label: translate('usage.tableTotal'), num: true }
+        ], taskTableRows, translate('usage.noTaskRows'), true);
+
+        // --- Model details.
+        var visibleModels = byModel.filter(function (entry) {
+          return entry && (selectedModel === 'all' || entry.model === selectedModel);
+        });
+        var modelTableRows = visibleModels.map(function (entry) {
+          var counts = usageCategories(entry);
+          return {
+            cells: [
+              usageModelLabel(entry),
+              formatTokenCount(counts.input),
+              formatTokenCount(counts.tool),
+              formatTokenCount(counts.output),
+              formatTokenCount(counts.thinking),
+              formatTokenCount(counts.total)
+            ]
+          };
+        });
+        renderSettingsTable(usageModelTable, [
+          { label: translate('usage.tableModel') },
+          { label: translate('usage.inputTokensShort'), num: true },
+          { label: translate('usage.toolTokensShort'), num: true },
+          { label: translate('usage.outputTokensShort'), num: true },
+          { label: translate('usage.thinkingTokensShort'), num: true },
+          { label: translate('usage.tableTotal'), num: true }
+        ], modelTableRows, translate('usage.noModelRows'), true);
+
+        // --- Daily details within the selected range and category.
+        var detailRows = rangeRows.slice().reverse().filter(function (row) {
+          if (!(row.count > 0 || row.total > 0)) return false;
+          if (selectedCategory !== 'all' && !(row[selectedCategory] > 0)) return false;
+          return true;
+        }).map(function (row) {
+          return {
+            cells: [
+              row.label,
+              formatTokenCount(row.count),
+              formatTokenCount(row.input),
+              formatTokenCount(row.tool),
+              formatTokenCount(row.output),
+              formatTokenCount(row.thinking),
+              formatTokenCount(row.total)
+            ]
+          };
+        });
+        renderSettingsTable(usageDailyTable, [
+          { label: translate('usage.tableDate') },
+          { label: translate('usage.tableTasks'), num: true },
+          { label: translate('usage.inputTokensShort'), num: true },
+          { label: translate('usage.toolTokensShort'), num: true },
+          { label: translate('usage.outputTokensShort'), num: true },
+          { label: translate('usage.thinkingTokensShort'), num: true },
+          { label: translate('usage.tableTotal'), num: true }
+        ], detailRows, translate('usage.noDailyRows'), true);
+
+        if (usageSplitMeta) usageSplitMeta.textContent = rangeMeta;
+        if (usageDailyMeta) usageDailyMeta.textContent = rangeMeta;
 
         if (!window.InitiumCharts) {
           [usageDailyChart, usageSplitChart, usageTaskChart, usageModelChart, usageActivityChart].forEach(function (el) {
@@ -10766,88 +11312,73 @@ var accountToggleBtn = document.getElementById('account-toggle');
           emptyText: translate('usage.empty')
         });
 
-        // --- Last 14 days: stack input and output. The server may return an
-        // empty series, so the window is padded with zeroes and today is
-        // always the last bar.
-        var dayMap = {};
-        daily.forEach(function (entry) {
-          if (entry && entry.date) dayMap[entry.date] = entry;
-        });
-        var labels = [];
-        var inputValues = [];
-        var outputValues = [];
-        for (var i = 13; i >= 0; i--) {
-          var day = new Date();
-          day.setUTCHours(0, 0, 0, 0);
-          day.setUTCDate(day.getUTCDate() - i);
-          var key = day.toISOString().slice(0, 10);
-          var dayEntry = dayMap[key] || null;
-          labels.push(i === 0 ? translate('usage.today') : day.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' }));
-          inputValues.push(dayEntry ? Math.max(0, Number(dayEntry.inputTokens) || 0) : 0);
-          outputValues.push(dayEntry ? Math.max(0, Number(dayEntry.outputTokens) || 0) : 0);
+        // --- Tokens over the selected range. When one category is selected
+        // the chart shows just that series so it is easy to read on its own.
+        if (usageDailyTitle) {
+          usageDailyTitle.textContent = rangeDays === 365
+            ? translate('usage.tokensOverYear')
+            : translate('usage.tokensOverRange', { n: formatTokenCount(rangeDays) });
         }
+        if (usageDailyLegend) {
+          usageDailyLegend.querySelectorAll('[data-category]').forEach(function (item) {
+            item.hidden = selectedCategory !== 'all'
+              && item.getAttribute('data-category') !== selectedCategory;
+          });
+        }
+        var seriesDefs = selectedCategory === 'all'
+          ? USAGE_CATEGORY_DEFS
+          : USAGE_CATEGORY_DEFS.filter(function (def) { return def.key === selectedCategory; });
+        if (!seriesDefs.length) seriesDefs = USAGE_CATEGORY_DEFS;
+        var dailySeries = seriesDefs.map(function (def) {
+          return {
+            name: translate(def.labelKey),
+            values: rangeRows.map(function (row) { return row[def.key]; }),
+            color: def.color
+          };
+        });
         window.InitiumCharts.stackedBars(usageDailyChart, {
-          labels: labels,
-          series: [
-            { name: translate('usage.inputTokensShort'), values: inputValues, color: 'var(--accent)' },
-            { name: translate('usage.outputTokensShort'), values: outputValues, color: 'var(--accent-text)' }
-          ],
+          labels: rangeRows.map(function (row) { return row.label; }),
+          series: dailySeries,
           formatter: formatCompactNumber,
           totalLabel: translate('usage.total'),
-          ariaLabel: translate('usage.last14Days'),
-          emptyText: translate('usage.empty')
+          ariaLabel: rangeDays === 365 ? translate('usage.tokensOverYear') : translate('usage.tokensOverRange', { n: formatTokenCount(rangeDays) }),
+          emptyText: translate('usage.rangeEmpty')
         });
 
-        // --- Input vs output ring.
+        // --- Cumulative token breakdown for the selected range, matching the
+        // four slices of the context popover.
+        var splitSegments = USAGE_CATEGORY_DEFS.map(function (def) {
+          return {
+            label: translate(def.labelKey),
+            value: rangeTotals[def.key],
+            color: def.color
+          };
+        });
         window.InitiumCharts.donut(usageSplitChart, {
-          segments: [
-            { label: translate('usage.inputTokensShort'), value: inputTokens, color: 'var(--accent)' },
-            { label: translate('usage.outputTokensShort'), value: outputTokens, color: 'var(--accent-text)' }
-          ],
-          centerValue: formatCompactNumber(totalTokens),
+          segments: splitSegments,
+          centerValue: formatCompactNumber(rangeTotals.total),
           centerLabel: translate('usage.totalTokens'),
           formatter: formatCompactNumber,
           percentOfTotal: translate('usage.percentOfTotal'),
-          ariaLabel: translate('usage.splitTitle'),
-          emptyText: translate('usage.empty')
+          ariaLabel: translate('usage.breakdownAria', {
+            input: formatTokenCount(rangeTotals.input),
+            tool: formatTokenCount(rangeTotals.tool),
+            output: formatTokenCount(rangeTotals.output),
+            thinking: formatTokenCount(rangeTotals.thinking)
+          }),
+          emptyText: translate('usage.rangeEmpty')
         });
 
-        // --- Task mix. Only answers and titles get their own row; every
-        // other kind (retries, highlights, suggestions, and any future kinds)
-        // is folded into one "Other" row instead of repeating the label once
-        // per kind.
-        var taskLabels = {
-          answer: translate('usage.answers'),
-          title: translate('usage.titles')
-        };
-        var taskRows = {};
-        byTask.forEach(function (entry) {
-          if (!entry) return;
-          var isNamed = !!taskLabels[entry.kind];
-          var key = isNamed ? entry.kind : 'other';
-          if (!taskRows[key]) {
-            taskRows[key] = {
-              label: isNamed ? taskLabels[entry.kind] : translate('usage.otherTasks'),
-              value: 0,
-              count: 0
-            };
-          }
-          taskRows[key].value += usageTotal(entry);
-          taskRows[key].count += Math.max(0, Number(entry.count) || 0);
-        });
-        // Named kinds keep the server's count ordering; "Other" comes last.
-        var taskItems = Object.keys(taskRows)
-          .filter(function (key) { return key !== 'other'; })
-          .map(function (key) { return taskRows[key]; });
-        if (taskRows.other) taskItems.push(taskRows.other);
-        taskItems = taskItems
-          .filter(function (row) { return row.value > 0; })
+        // --- Task mix chart.
+        var taskItems = visibleTasks
+          .filter(function (row) { return row.totalTokens > 0; })
           .map(function (row, index) {
             return {
               label: row.label,
-              value: row.value,
+              value: row.totalTokens,
               color: index === 0 ? 'var(--accent)' : 'var(--accent-text)',
-              detail: formatCompactNumber(row.count) + ' ' + translate('usage.aiTasks')
+              detail: formatCompactNumber(row.count) + ' ' + translate('usage.aiTasks'),
+              tooltipDetail: usageDetailTooltip(row) + ' · ' + translate('usage.tableCount') + ': ' + formatTokenCount(row.count)
             };
           });
         window.InitiumCharts.horizontalBars(usageTaskChart, {
@@ -10855,26 +11386,20 @@ var accountToggleBtn = document.getElementById('account-toggle');
           formatter: formatCompactNumber,
           percentOfTotal: translate('usage.percentOfTotal'),
           ariaLabel: translate('usage.byTaskTitle'),
-          emptyText: translate('usage.empty')
+          emptyText: selectedTask === 'all' ? translate('usage.empty') : translate('usage.noTaskRows')
         });
 
-        // --- Model mix. model_usage rows can predate per-model keys; those
-        // legacy rows arrive under the provider label "Legacy cloud".
-        var modelItems = byModel
-          .filter(function (entry) { return entry && usageTotal(entry) > 0; })
+        // --- Model mix chart.
+        var modelItems = visibleModels
+          .filter(function (entry) { return usageTotal(entry) > 0; })
           .map(function (entry, index) {
-            var providerLabel = entry.providerLabel || entry.provider || '';
-            var modelName = entry.model || translate('usage.unknownModel');
-            var label = entry.label || (providerLabel && providerLabel !== 'Legacy cloud'
-              ? providerLabel + ' · ' + modelName
-              : modelName);
+            var counts = usageCategories(entry);
             return {
-              label: label,
-              value: usageTotal(entry),
+              label: usageModelLabel(entry),
+              value: counts.total,
               color: index === 0 ? 'var(--accent)' : (index === 1 ? 'var(--accent-text)' : 'var(--fg-muted)'),
-              detail: formatCompactNumber(entry.inputTokens) + ' / ' + formatCompactNumber(entry.outputTokens),
-              tooltipDetail: translate('usage.inputTokensShort') + ': ' + formatCompactNumber(entry.inputTokens) +
-                ' · ' + translate('usage.outputTokensShort') + ': ' + formatCompactNumber(entry.outputTokens)
+              detail: formatCompactNumber(counts.input) + ' / ' + formatCompactNumber(counts.output),
+              tooltipDetail: usageDetailTooltip(entry)
             };
           });
         window.InitiumCharts.horizontalBars(usageModelChart, {
@@ -10882,7 +11407,7 @@ var accountToggleBtn = document.getElementById('account-toggle');
           formatter: formatCompactNumber,
           percentOfTotal: translate('usage.percentOfTotal'),
           ariaLabel: translate('usage.byModelTitle'),
-          emptyText: translate('usage.empty')
+          emptyText: selectedModel === 'all' ? translate('usage.empty') : translate('usage.noModelRows')
         });
       }
 
@@ -10912,11 +11437,14 @@ var accountToggleBtn = document.getElementById('account-toggle');
                   account: null,
                   usage: {
                     inputTokens: cloud.inputTokens || 0,
+                    toolTokens: 0,
                     outputTokens: cloud.outputTokens || 0,
+                    thinkingTokens: 0,
                     totalTokens: cloud.totalTokens || 0,
                     updatedAt: data.updatedAt || null,
                     byModel: (data.usage && data.usage.byModel) || [],
                     byTask: [],
+                    byTaskDetailed: [],
                     daily: [],
                     activity: []
                   }
@@ -10940,6 +11468,14 @@ var accountToggleBtn = document.getElementById('account-toggle');
           });
         return usageInFlight;
       }
+
+      [usageFilterRange, usageFilterCategory, usageFilterModel, usageFilterTask].forEach(function (select) {
+        if (!select) return;
+        select.addEventListener('change', function () {
+          if (lastUsageStats) renderUsageStats(lastUsageStats);
+          else refreshUsageStats();
+        });
+      });
       refreshUsageStats();
 
       // Storage panel: the sizes are estimated from the account's saved text
@@ -10950,7 +11486,17 @@ var accountToggleBtn = document.getElementById('account-toggle');
       var storageTypeChart = document.getElementById('storage-type-chart');
       var storageDailyChart = document.getElementById('storage-daily-chart');
       var storageChatsChart = document.getElementById('storage-chats-chart');
+      var storageDailyTitle = document.getElementById('storage-daily-title');
+      var storageDailyMeta = document.getElementById('storage-daily-meta');
+      var storageComponentsTable = document.getElementById('storage-components-table');
+      var storageDailyTable = document.getElementById('storage-daily-table');
+      var storageFilterRange = document.getElementById('storage-filter-range');
+      var storageFilterType = document.getElementById('storage-filter-type');
+      var storageFilterChatSort = document.getElementById('storage-filter-chat-sort');
+      var storageFilterChatLimit = document.getElementById('storage-filter-chat-limit');
+      var storageFilterChatSearch = document.getElementById('storage-filter-chat-search');
       var storageRequestedAt = 0;
+      var storageRequestedDays = 14;
       var storageInFlight = null;
       var lastStorageStats = null;
 
@@ -11000,6 +11546,91 @@ var accountToggleBtn = document.getElementById('account-toggle');
         return key;
       }
 
+      function storageComponentLabel(key) {
+        if (key === 'account') return translate('storage.accountRow');
+        if (key === 'sessions') return translate('storage.sessions');
+        if (key === 'usage') return translate('storage.usageRows');
+        if (key === 'settings') return translate('storage.settings');
+        return storageBreakdownLabel(key);
+      }
+
+      function storagePartLabel(key) {
+        var labels = {
+          content: 'storage.part.content',
+          images: 'storage.part.images',
+          toolCalls: 'storage.part.toolCalls',
+          generationTimes: 'storage.part.generationTimes',
+          trace: 'storage.part.trace',
+          question: 'storage.part.question',
+          labels: 'storage.part.labels',
+          details: 'storage.part.details',
+          title: 'storage.part.title',
+          titleSource: 'storage.part.titleSource',
+          profileImage: 'storage.part.profileImage',
+          username: 'storage.part.username',
+          passwordHash: 'storage.part.passwordHash',
+          accountType: 'storage.part.accountType',
+          sessionId: 'storage.part.sessionId',
+          sessionExpiry: 'storage.part.sessionExpiry',
+          modelUsage: 'storage.part.modelUsage',
+          settings: 'storage.part.settings'
+        };
+        return labels[key] ? translate(labels[key]) : key;
+      }
+
+      function storageComponents(data) {
+        var details = data && data.details;
+        var components = details && Array.isArray(details.components) ? details.components : [];
+        if (components.length) return components;
+        var breakdown = Array.isArray(data && data.breakdown) ? data.breakdown : [];
+        return breakdown.map(function (entry) {
+          return {
+            key: entry.key,
+            bytes: Math.max(0, Number(entry.bytes) || 0),
+            count: Math.max(0, Number(entry.count) || 0),
+            parts: []
+          };
+        });
+      }
+
+      function storageComponentByKey(components, key) {
+        for (var i = 0; i < components.length; i++) {
+          if (components[i] && components[i].key === key) return components[i];
+        }
+        return null;
+      }
+
+      function storageTypeColor(key) {
+        if (key === 'messages') return 'var(--context-input)';
+        if (key === 'activity') return 'var(--context-tool)';
+        if (key === 'conversations') return 'var(--context-output)';
+        if (key === 'profile') return 'var(--context-thinking)';
+        return 'var(--fg-muted)';
+      }
+
+      function storagePartColor(index) {
+        var colors = [
+          'var(--context-input)',
+          'var(--context-tool)',
+          'var(--context-output)',
+          'var(--context-thinking)',
+          'var(--accent-text)',
+          'var(--fg-muted)'
+        ];
+        return colors[index % colors.length];
+      }
+
+      function storageLabelNode(kind, text) {
+        var wrap = document.createElement('span');
+        var swatch = document.createElement('span');
+        swatch.className = 'settings-usage-swatch';
+        swatch.setAttribute('data-kind', kind || 'other');
+        swatch.setAttribute('aria-hidden', 'true');
+        wrap.appendChild(swatch);
+        wrap.appendChild(document.createTextNode(text));
+        return wrap;
+      }
+
       function storageDayLabel(value) {
         var date = parseServerDate(value + 'T00:00:00Z');
         if (!date || isNaN(date.getTime())) return value;
@@ -11007,13 +11638,97 @@ var accountToggleBtn = document.getElementById('account-toggle');
         return date.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
       }
 
+      function storageCellSizeCount(bytes, count) {
+        return translate('storage.sizeAndCount', {
+          size: formatStorageBytes(bytes),
+          n: formatTokenCount(count)
+        });
+      }
+
+      function storageComponentRows(components, breakdown, filterType, totalBytes) {
+        var rows = [];
+
+        function pushComponent(component, className, shareBase) {
+          if (!component) return;
+          var bytes = Math.max(0, Number(component.bytes) || 0);
+          var kind = component.key === 'profile' ? 'profile' : component.key;
+          rows.push({
+            className: className || '',
+            cells: [
+              storageLabelNode(kind, storageComponentLabel(component.key)),
+              formatStorageBytes(bytes),
+              formatSharePercent(bytes, shareBase),
+              component.count > 0 ? formatTokenCount(component.count) : '—'
+            ]
+          });
+          var parts = Array.isArray(component.parts) ? component.parts : [];
+          if (parts.length === 1 && parts[0] && Math.max(0, Number(parts[0].bytes) || 0) === bytes) return;
+          parts.forEach(function (part) {
+            var partBytes = Math.max(0, Number(part && part.bytes) || 0);
+            if (!partBytes) return;
+            rows.push({
+              className: 'is-part',
+              cells: [
+                storageLabelNode('part', storagePartLabel(part.key)),
+                formatStorageBytes(partBytes),
+                formatSharePercent(partBytes, bytes || totalBytes),
+                '—'
+              ]
+            });
+          });
+        }
+
+        if (filterType === 'all') {
+          breakdown.forEach(function (entry) {
+            if (!entry) return;
+            if (entry.key === 'other') {
+              var otherBytes = Math.max(0, Number(entry.bytes) || 0);
+              rows.push({
+                cells: [
+                  storageLabelNode('other', storageBreakdownLabel('other')),
+                  formatStorageBytes(otherBytes),
+                  formatSharePercent(otherBytes, totalBytes),
+                  '—'
+                ]
+              });
+              ['account', 'sessions', 'usage', 'settings'].forEach(function (key) {
+                pushComponent(storageComponentByKey(components, key), 'is-part', totalBytes);
+              });
+            } else {
+              var component = storageComponentByKey(components, entry.key) || {
+                key: entry.key,
+                bytes: entry.bytes,
+                count: entry.count,
+                parts: []
+              };
+              pushComponent(component, '', totalBytes);
+            }
+          });
+        } else if (filterType === 'other') {
+          ['account', 'sessions', 'usage', 'settings'].forEach(function (key) {
+            pushComponent(storageComponentByKey(components, key), '', totalBytes);
+          });
+        } else {
+          var selected = storageComponentByKey(components, filterType) || {
+            key: filterType,
+            bytes: storageBreakdownBytes(breakdown, filterType),
+            count: 0,
+            parts: []
+          };
+          pushComponent(selected, '', totalBytes);
+        }
+        return rows;
+      }
+
       function renderStorageStats(data) {
         lastStorageStats = data || null;
         var totalBytes = Math.max(0, Number(data && data.totalBytes) || 0);
         var counts = (data && data.counts) || {};
         var breakdown = Array.isArray(data && data.breakdown) ? data.breakdown : [];
+        var components = storageComponents(data || {});
         var topChats = Array.isArray(data && data.topConversations) ? data.topConversations : [];
         var daily = Array.isArray(data && data.daily) ? data.daily : [];
+        var selectedType = storageFilterType ? storageFilterType.value : 'all';
 
         if (storageStatsContainer) {
           storageStatsContainer.innerHTML = '';
@@ -11022,7 +11737,10 @@ var accountToggleBtn = document.getElementById('account-toggle');
           appendStorageStat(translate('storage.messages'), formatTokenCount(counts.messages));
           appendStorageStat(translate('storage.activityLog'), formatTokenCount(counts.activity));
           appendStorageStat(translate('storage.messageBytes'), formatStorageBytes(storageBreakdownBytes(breakdown, 'messages')));
+          appendStorageStat(translate('storage.activityBytes'), formatStorageBytes(storageBreakdownBytes(breakdown, 'activity')));
+          appendStorageStat(translate('storage.conversationBytes'), formatStorageBytes(storageBreakdownBytes(breakdown, 'conversations')));
           appendStorageStat(translate('storage.profilePhoto'), formatStorageBytes(storageBreakdownBytes(breakdown, 'profile')));
+          appendStorageStat(translate('storage.accountSettings'), formatStorageBytes(storageBreakdownBytes(breakdown, 'other')));
         }
 
         if (storageUpdated) {
@@ -11034,6 +11752,93 @@ var accountToggleBtn = document.getElementById('account-toggle');
           }
         }
 
+        // --- Storage breakdown table, filtered by the selected data type.
+        renderSettingsTable(storageComponentsTable, [
+          { label: translate('storage.componentsTableType') },
+          { label: translate('storage.componentsTableSize'), num: true },
+          { label: translate('storage.componentsTableShare'), num: true },
+          { label: translate('storage.componentsTableItems'), num: true }
+        ], storageComponentRows(components, breakdown, selectedType, totalBytes), translate('storage.empty'), true);
+
+        // --- Largest chats: filtered by search, sorted and capped by the chat
+        // filters so the list can show more or fewer conversations.
+        var chatQuery = storageFilterChatSearch ? storageFilterChatSearch.value.trim().toLowerCase() : '';
+        var chatSort = storageFilterChatSort ? storageFilterChatSort.value : 'size';
+        var chatLimit = storageFilterChatLimit ? Math.max(1, parseInt(storageFilterChatLimit.value, 10) || 8) : 8;
+        var visibleChats = topChats.filter(function (entry) {
+          if (!entry) return false;
+          if (!chatQuery) return true;
+          return String(entry.title || '').toLowerCase().indexOf(chatQuery) !== -1;
+        });
+        visibleChats.sort(function (a, b) {
+          if (chatSort === 'messages') {
+            return (Math.max(0, Number(b.messageCount) || 0) - Math.max(0, Number(a.messageCount) || 0))
+              || (Math.max(0, Number(b.totalBytes) || 0) - Math.max(0, Number(a.totalBytes) || 0));
+          }
+          if (chatSort === 'activity') {
+            return (Math.max(0, Number(b.activityCount) || 0) - Math.max(0, Number(a.activityCount) || 0))
+              || (Math.max(0, Number(b.totalBytes) || 0) - Math.max(0, Number(a.totalBytes) || 0));
+          }
+          if (chatSort === 'recent') {
+            return String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''));
+          }
+          return (Math.max(0, Number(b.totalBytes) || 0) - Math.max(0, Number(a.totalBytes) || 0))
+            || (Math.max(0, Number(b.messageCount) || 0) - Math.max(0, Number(a.messageCount) || 0));
+        });
+        visibleChats = visibleChats.slice(0, chatLimit);
+
+        // --- Daily addition feed metadata.
+        var days = Math.max(1, Number(data && data.rangeDays) || daily.length || 14);
+        var dailyActive = daily.filter(function (entry) {
+          return entry && (Number(entry.totalBytes) > 0 || Number(entry.messageCount) > 0 ||
+            Number(entry.activityCount) > 0 || Number(entry.conversationCount) > 0);
+        });
+        var dailyTotalBytes = 0;
+        daily.forEach(function (entry) {
+          if (!entry) return;
+          var total = Number(entry.totalBytes);
+          if (!Number.isFinite(total)) {
+            total = Math.max(0, Number(entry.messageBytes) || 0)
+              + Math.max(0, Number(entry.activityBytes) || 0)
+              + Math.max(0, Number(entry.conversationBytes) || 0);
+          }
+          dailyTotalBytes += Math.max(0, total);
+        });
+        if (storageDailyMeta) {
+          storageDailyMeta.textContent = translate('storage.rangeSummary', {
+            days: formatTokenCount(dailyActive.length),
+            bytes: formatStorageBytes(dailyTotalBytes)
+          });
+        }
+
+        // --- Daily additions table (newest first).
+        var dailyTableRows = daily.filter(function (entry) {
+          return entry && (Number(entry.totalBytes) > 0 || Number(entry.messageCount) > 0 ||
+            Number(entry.activityCount) > 0 || Number(entry.conversationCount) > 0);
+        }).slice().reverse().map(function (entry) {
+          var messageBytes = Math.max(0, Number(entry.messageBytes) || 0);
+          var activityBytes = Math.max(0, Number(entry.activityBytes) || 0);
+          var conversationBytes = Math.max(0, Number(entry.conversationBytes) || 0);
+          var totalEntry = Number(entry.totalBytes);
+          if (!Number.isFinite(totalEntry)) totalEntry = messageBytes + activityBytes + conversationBytes;
+          return {
+            cells: [
+              storageDayLabel(entry.date),
+              storageCellSizeCount(messageBytes, entry.messageCount),
+              storageCellSizeCount(activityBytes, entry.activityCount),
+              storageCellSizeCount(conversationBytes, entry.conversationCount),
+              formatStorageBytes(totalEntry)
+            ]
+          };
+        });
+        renderSettingsTable(storageDailyTable, [
+          { label: translate('storage.dailyTableDate') },
+          { label: translate('storage.dailyTableMessages'), num: true },
+          { label: translate('storage.dailyTableActivity'), num: true },
+          { label: translate('storage.dailyTableChats'), num: true },
+          { label: translate('storage.tableTotal'), num: true }
+        ], dailyTableRows, translate('storage.noDailyEntries'), true);
+
         if (!window.InitiumCharts) {
           [storageTypeChart, storageDailyChart, storageChatsChart].forEach(function (el) {
             if (el) el.textContent = translate('storage.loading');
@@ -11041,37 +11846,103 @@ var accountToggleBtn = document.getElementById('account-toggle');
           return;
         }
 
-        // --- Storage by type: how the saved payload splits between messages,
-        // the activity log, chat titles, the profile photo and account rows.
-        var typeSegments = breakdown
-          .filter(function (entry) { return entry && Number(entry.bytes) > 0; })
-          .map(function (entry) {
-            return {
-              label: storageBreakdownLabel(entry.key),
-              value: Math.max(0, Number(entry.bytes) || 0)
-            };
-          });
+        // --- Storage by type: the full account split, or the sub-components
+        // of the selected data type.
+        var typeSegments = [];
+        var typeCenterValue = formatStorageBytes(totalBytes);
+        var typeCenterLabel = translate('storage.totalStored');
+        var typeAria = translate('storage.byTypeTitle');
+        if (selectedType !== 'all') {
+          if (selectedType === 'other') {
+            ['account', 'sessions', 'usage', 'settings'].forEach(function (key, index) {
+              var component = storageComponentByKey(components, key);
+              var componentBytes = component ? Math.max(0, Number(component.bytes) || 0) : 0;
+              if (!(componentBytes > 0)) return;
+              typeSegments.push({
+                label: storageComponentLabel(key),
+                value: componentBytes,
+                color: storagePartColor(index)
+              });
+            });
+            if (!typeSegments.length) {
+              var otherBytes = storageBreakdownBytes(breakdown, 'other');
+              if (otherBytes > 0) {
+                typeSegments.push({
+                  label: storageBreakdownLabel('other'),
+                  value: otherBytes,
+                  color: storageTypeColor('other')
+                });
+              }
+            }
+            var otherTotal = typeSegments.reduce(function (total, segment) { return total + segment.value; }, 0);
+            typeCenterValue = formatStorageBytes(otherTotal);
+            typeCenterLabel = storageBreakdownLabel('other');
+          } else {
+            var selectedComponent = storageComponentByKey(components, selectedType);
+            var selectedBytes = selectedComponent
+              ? Math.max(0, Number(selectedComponent.bytes) || 0)
+              : storageBreakdownBytes(breakdown, selectedType);
+            var selectedParts = selectedComponent && Array.isArray(selectedComponent.parts)
+              ? selectedComponent.parts.filter(function (part) { return part && Number(part.bytes) > 0; })
+              : [];
+            if (selectedParts.length > 1) {
+              typeSegments = selectedParts.map(function (part, index) {
+                return {
+                  label: storagePartLabel(part.key),
+                  value: Math.max(0, Number(part.bytes) || 0),
+                  color: storagePartColor(index)
+                };
+              });
+            } else if (selectedBytes > 0) {
+              typeSegments.push({
+                label: storageBreakdownLabel(selectedType),
+                value: selectedBytes,
+                color: storageTypeColor(selectedType)
+              });
+            }
+            typeCenterValue = formatStorageBytes(selectedBytes);
+            typeCenterLabel = storageBreakdownLabel(selectedType);
+          }
+          typeAria = typeCenterLabel + ' · ' + translate('storage.byTypeTitle');
+        } else {
+          typeSegments = breakdown
+            .filter(function (entry) { return entry && Number(entry.bytes) > 0; })
+            .map(function (entry) {
+              return {
+                label: storageBreakdownLabel(entry.key),
+                value: Math.max(0, Number(entry.bytes) || 0),
+                color: storageTypeColor(entry.key)
+              };
+            });
+        }
         window.InitiumCharts.donut(storageTypeChart, {
           segments: typeSegments,
-          centerValue: formatStorageBytes(totalBytes),
-          centerLabel: translate('storage.totalStored'),
+          centerValue: typeCenterValue,
+          centerLabel: typeCenterLabel,
           formatter: formatStorageBytes,
           percentOfTotal: translate('usage.percentOfTotal'),
-          ariaLabel: translate('storage.byTypeTitle'),
+          ariaLabel: typeAria,
           emptyText: translate('storage.empty')
         });
 
-        // --- Largest chats: message content plus their activity payload.
-        var chatItems = topChats
+        // --- Largest chats: message content plus activity payload and titles.
+        var chatItems = visibleChats
           .filter(function (entry) { return entry && Number(entry.totalBytes) > 0; })
-          .map(function (entry) {
+          .map(function (entry, index) {
+            var breakdownText = translate('storage.chatBytes', {
+              messages: formatStorageBytes(entry.messageBytes),
+              activity: formatStorageBytes(entry.activityBytes),
+              titles: formatStorageBytes(entry.titleBytes)
+            });
+            var updatedText = entry.updatedAt
+              ? translate('storage.chatUpdated', { time: formatUsageDate(entry.updatedAt) })
+              : '';
             return {
               label: entry.title || translate('storage.unknownChat'),
               value: Math.max(0, Number(entry.totalBytes) || 0),
+              color: storagePartColor(index),
               detail: translate('storage.chatDetail', { n: formatTokenCount(entry.messageCount) }),
-              tooltipDetail: entry.updatedAt
-                ? translate('storage.chatUpdated', { time: formatUsageDate(entry.updatedAt) })
-                : ''
+              tooltipDetail: updatedText ? updatedText + ' · ' + breakdownText : breakdownText
             };
           });
         window.InitiumCharts.horizontalBars(storageChatsChart, {
@@ -11079,42 +11950,62 @@ var accountToggleBtn = document.getElementById('account-toggle');
           formatter: formatStorageBytes,
           percentOfTotal: translate('usage.percentOfTotal'),
           ariaLabel: translate('storage.chatsTitle'),
-          emptyText: translate('storage.empty')
+          emptyText: chatQuery ? translate('storage.noChatMatches') : translate('storage.empty')
         });
 
-        // --- The last two weeks of additions, split into messages and the
-        // activity log. The server pads the window so the bars always line up.
+        // --- Additions over the selected range, split into messages, the
+        // activity log and chat titles. The server pads the window so the
+        // bars always line up.
+        if (storageDailyTitle) {
+          storageDailyTitle.textContent = days === 365
+            ? translate('storage.dataAddedYear')
+            : translate('storage.dataAddedRange', { n: formatTokenCount(days) });
+        }
         var labels = [];
         var messageValues = [];
         var activityValues = [];
+        var conversationValues = [];
         daily.forEach(function (entry) {
           if (!entry) return;
           labels.push(storageDayLabel(entry.date));
           messageValues.push(Math.max(0, Number(entry.messageBytes) || 0));
           activityValues.push(Math.max(0, Number(entry.activityBytes) || 0));
+          conversationValues.push(Math.max(0, Number(entry.conversationBytes) || 0));
         });
         window.InitiumCharts.stackedBars(storageDailyChart, {
           labels: labels,
           series: [
-            { name: translate('storage.messages'), values: messageValues, color: 'var(--accent)' },
-            { name: translate('storage.activity'), values: activityValues, color: 'var(--accent-text)' }
+            { name: translate('storage.messages'), values: messageValues, color: 'var(--context-input)' },
+            { name: translate('storage.activity'), values: activityValues, color: 'var(--context-tool)' },
+            { name: translate('storage.conversations'), values: conversationValues, color: 'var(--context-output)' }
           ],
           formatter: formatStorageBytes,
           totalLabel: translate('storage.totalStored'),
-          ariaLabel: translate('storage.dailyTitle'),
+          ariaLabel: days === 365 ? translate('storage.dataAddedYear') : translate('storage.dataAddedRange', { n: formatTokenCount(days) }),
           emptyText: translate('storage.noRecent')
         });
       }
 
-      function refreshStorageStats() {
+      function refreshStorageStats(force) {
         if (!storageStatsContainer && !storageTypeChart) return Promise.resolve();
-        if (storageInFlight) return storageInFlight;
-        if (Date.now() - storageRequestedAt < 4000 && lastStorageStats) {
+        var days = storageFilterRange
+          ? Math.max(1, Math.min(371, parseInt(storageFilterRange.value, 10) || 14))
+          : 14;
+        if (storageInFlight) {
+          if (!force) return storageInFlight;
+          return storageInFlight.then(function () {
+            return refreshStorageStats(true);
+          }, function () {
+            return refreshStorageStats(true);
+          });
+        }
+        if (!force && days === storageRequestedDays && Date.now() - storageRequestedAt < 4000 && lastStorageStats) {
           renderStorageStats(lastStorageStats);
           return Promise.resolve();
         }
         storageRequestedAt = Date.now();
-        storageInFlight = fetch('/api/chat/storage', { cache: 'no-store' })
+        storageRequestedDays = days;
+        storageInFlight = fetch('/api/chat/storage?days=' + encodeURIComponent(days) + '&limit=50', { cache: 'no-store' })
           .then(function (response) {
             if (response.ok) return response.json();
             throw new Error('storage_unavailable');
@@ -11133,8 +12024,29 @@ var accountToggleBtn = document.getElementById('account-toggle');
             [storageTypeChart, storageDailyChart, storageChatsChart].forEach(function (el) {
               if (el) el.textContent = translate('storage.unavailable');
             });
+            if (storageComponentsTable) storageComponentsTable.textContent = translate('storage.unavailable');
+            if (storageDailyTable) storageDailyTable.textContent = translate('storage.unavailable');
           });
         return storageInFlight;
+      }
+
+      if (storageFilterRange) {
+        storageFilterRange.addEventListener('change', function () {
+          refreshStorageStats(true);
+        });
+      }
+      [storageFilterType, storageFilterChatSort, storageFilterChatLimit].forEach(function (select) {
+        if (!select) return;
+        select.addEventListener('change', function () {
+          if (lastStorageStats) renderStorageStats(lastStorageStats);
+          else refreshStorageStats();
+        });
+      });
+      if (storageFilterChatSearch) {
+        storageFilterChatSearch.addEventListener('input', function () {
+          if (lastStorageStats) renderStorageStats(lastStorageStats);
+          else refreshStorageStats();
+        });
       }
 
       // Service status, adapted from Simplicity's status page. The server

@@ -68,25 +68,28 @@
         [255, 125, 85]
       ]
     },
+    // Light is warm dust on paper. The palette carries real chroma (tan, amber,
+    // umber) so the resting 20% saturation stays a quiet warm gray and the
+    // pointer can warm the dust under it, the same way it does in dark.
     light: {
       composite: 'source-over',
-      backgroundStar: '#777777',
+      backgroundStar: '#8A7C6C',
       backgroundStarAlpha: 0.55,
-      dust: ['96,96,96', '124,124,124', '150,150,150', '78,78,78', '112,112,112'],
+      dust: ['124,108,88', '152,136,114', '174,158,136', '100,88,74', '140,120,98'],
       dustAlpha: 0.85,
       cloudAlpha: 0.8,
       starLineAlpha: 0.8,
-      sphereGlow: '120,120,120',
-      flare: '88,88,88',
-      flareSoft: '130,130,130',
-      starCore: '#2f2f2f',
+      sphereGlow: '156,138,118',
+      flare: '120,106,92',
+      flareSoft: '156,138,118',
+      starCore: '#3B332A',
       sprites: [
-        [175, 175, 175],
-        [195, 195, 195],
-        [160, 160, 160],
-        [205, 205, 205],
-        [85, 85, 85],
-        [170, 170, 170]
+        [186, 168, 146],
+        [200, 184, 162],
+        [176, 160, 140],
+        [208, 196, 178],
+        [118, 102, 86],
+        [184, 166, 144]
       ]
     }
   };

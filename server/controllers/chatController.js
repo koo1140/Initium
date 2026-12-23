@@ -285,12 +285,13 @@ function validateMessage(message) {
 // before passing it on to the account-wide usage counter, so an activity row
 // can say what that title call actually cost.
 function createUsageMeter(onUsage) {
-  const usage = { inputTokens: 0, outputTokens: 0 };
+  const usage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0 };
   return {
     usage,
     onUsage(value) {
       usage.inputTokens += Math.max(0, Number(value && value.inputTokens) || 0);
       usage.outputTokens += Math.max(0, Number(value && value.outputTokens) || 0);
+      usage.reasoningTokens += Math.max(0, Number(value && value.reasoningTokens) || 0);
       if (typeof onUsage === 'function') return onUsage(value);
       return undefined;
     },
@@ -350,14 +351,24 @@ async function generateTitle(userMessage, assistantReply, onUsage, conversationI
   }
 }
 
-function buildActivity({ id, kind, status, startedAt, finishedAt, usage, messageId, details }) {
+function buildActivity({ id, kind, status, startedAt, finishedAt, usage, messageId, details, model }) {
+  const inputTokens = Math.max(0, Number(usage && usage.inputTokens) || 0);
+  const outputTokens = Math.max(0, Number(usage && usage.outputTokens) || 0);
+  const toolTokens = Math.min(inputTokens, Math.max(0, Number(usage && usage.toolTokens) || 0));
+  const reportedThinking = usage && usage.thinkingTokens != null
+    ? usage.thinkingTokens
+    : (usage && usage.reasoningTokens);
+  const thinkingTokens = Math.min(outputTokens, Math.max(0, Number(reportedThinking) || 0));
   return {
     id: id || crypto.randomUUID(),
     kind,
     status: status || 'success',
     label: activityService.KIND_LABELS[kind] || kind,
-    inputTokens: Math.max(0, Number(usage && usage.inputTokens) || 0),
-    outputTokens: Math.max(0, Number(usage && usage.outputTokens) || 0),
+    inputTokens,
+    outputTokens,
+    toolTokens,
+    thinkingTokens,
+    model: typeof model === 'string' && model.trim() ? model.trim() : null,
     messageId: messageId || null,
     startedAt: startedAt instanceof Date ? startedAt.toISOString() : new Date(startedAt).toISOString(),
     finishedAt: finishedAt instanceof Date ? finishedAt.toISOString() : new Date(finishedAt).toISOString(),
@@ -568,11 +579,23 @@ async function sendMessage(req, res, next) {
     };
   }
 
+  function answerActivityUsage() {
+    return {
+      inputTokens: answerUsage.inputTokens,
+      outputTokens: answerUsage.outputTokens,
+      toolTokens: turnUsage.toolTokens,
+      thinkingTokens: turnUsage.thinkingTokens,
+    };
+  }
+
   async function saveCloudUsage() {
     if (usageSaved || (!cloudInputTokens && !cloudOutputTokens)) return;
     usageSaved = true;
     try {
-      await usageService.addUsage(req.user.id, answerUsageKey, cloudInputTokens, cloudOutputTokens);
+      await usageService.addUsage(req.user.id, answerUsageKey, cloudInputTokens, cloudOutputTokens, {
+        toolTokens: turnUsage.toolTokens,
+        thinkingTokens: turnUsage.thinkingTokens,
+      });
     } catch (error) {
       console.error('Failed to save Cloud token usage:', error.message);
     }
@@ -639,7 +662,8 @@ async function sendMessage(req, res, next) {
       status: 'success',
       startedAt: turnStartedDate,
       finishedAt: new Date(),
-      usage: answerUsage,
+      usage: answerActivityUsage(),
+      model: answerUsageKey,
       messageId: assistantMessageId,
       details: answerActivityDetails({
         reply: replyText,
@@ -686,7 +710,8 @@ async function sendMessage(req, res, next) {
       status: 'question',
       startedAt: turnStartedDate,
       finishedAt: new Date(),
-      usage: answerUsage,
+      usage: answerActivityUsage(),
+      model: answerUsageKey,
       messageId: assistantMessageId,
       details: answerActivityDetails({
         reply: replyText,
@@ -1077,7 +1102,8 @@ async function sendMessage(req, res, next) {
         status: 'failed',
         startedAt: turnStartedDate,
         finishedAt: new Date(),
-        usage: answerUsage,
+        usage: answerActivityUsage(),
+        model: answerUsageKey,
         messageId: errorAssistantMessageId,
         details: answerActivityDetails({
           reply: errorMessage,
@@ -1164,7 +1190,11 @@ async function enhanceReply(req, res, next) {
   function recordEnhancementUsage(usage) {
     if (!titleModel) return Promise.resolve();
     const modelKey = `${titleModel.provider}:${titleModel.modelId}`;
-    return usageService.addUsage(req.user.id, modelKey, usage.inputTokens, usage.outputTokens)
+    const outputTokens = Math.max(0, Number(usage && usage.outputTokens) || 0);
+    const thinkingTokens = Math.min(outputTokens, Math.max(0, Number(usage && usage.reasoningTokens) || 0));
+    return usageService.addUsage(req.user.id, modelKey, usage.inputTokens, outputTokens, {
+      thinkingTokens,
+    })
       .catch((error) => console.error('Failed to save title token usage:', error.message));
   }
 
@@ -1253,6 +1283,7 @@ async function enhanceReply(req, res, next) {
         startedAt: result.startedAt || startedAt,
         finishedAt: result.finishedAt || new Date(),
         usage: result.usage,
+        model: titleModel ? `${titleModel.provider}:${titleModel.modelId}` : null,
         messageId: assistantMessageId,
         details: result.details || {},
       }));
@@ -1412,7 +1443,10 @@ async function getStats(req, res, next) {
       args: [userId, userId, userId, userId],
     });
     const counts = countsResult.rows[0] || {};
-    const usage = await usageService.getUsageStats(userId);
+    const requestedDays = req.query.days === undefined
+      ? 30
+      : Math.max(1, Math.min(371, Math.round(Number(req.query.days) || 30)));
+    const usage = await usageService.getUsageStats(userId, { days: requestedDays });
 
     res.json({
       account: {
@@ -1433,7 +1467,13 @@ async function getStats(req, res, next) {
 
 async function getStorage(req, res, next) {
   try {
-    res.json(await storageService.getStorageStats(req.user.id));
+    const days = req.query.days === undefined
+      ? 14
+      : Math.max(1, Math.min(371, Math.round(Number(req.query.days) || 14)));
+    const limit = req.query.limit === undefined
+      ? 8
+      : Math.max(1, Math.min(100, Math.round(Number(req.query.limit) || 8)));
+    res.json(await storageService.getStorageStats(req.user.id, { days, limit }));
   } catch (error) {
     next(error);
   }

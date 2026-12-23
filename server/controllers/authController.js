@@ -7,6 +7,21 @@ const conversations = require('../services/conversationService');
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_]{3,24}$/;
 const MIN_PASSWORD_LENGTH = 8;
+const PROFILE_HISTORY_LIMIT = 5;
+const PROFILE_IMAGE_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/;
+
+function parseProfileHistory(value) {
+  if (typeof value !== 'string' || !value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => typeof item === 'string' && PROFILE_IMAGE_PATTERN.test(item))
+      .slice(0, PROFILE_HISTORY_LIMIT);
+  } catch (error) {
+    return [];
+  }
+}
 
 const COOKIE_OPTIONS = {
   httpOnly: true,
@@ -127,18 +142,46 @@ async function me(req, res, next) {
   }
 }
 
+async function getProfileImageHistory(req, res, next) {
+  try {
+    const result = await db.execute({
+      sql: 'SELECT profile_image_history FROM users WHERE id = ?',
+      args: [req.user.id],
+    });
+    const row = result.rows[0] || {};
+    res.json({ profileImageHistory: parseProfileHistory(row.profile_image_history) });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function updateProfileImage(req, res, next) {
   try {
-    const { profileImage } = req.body || {};
-    if (profileImage !== null && (typeof profileImage !== 'string' || !/^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(profileImage))) {
+    const { profileImage, historyItem } = req.body || {};
+    if (profileImage !== null && (typeof profileImage !== 'string' || !PROFILE_IMAGE_PATTERN.test(profileImage))) {
       return res.status(400).json({ error: 'Choose a PNG, JPEG, or WebP image.' });
     }
     if (profileImage && profileImage.length > 1400000) {
       return res.status(413).json({ error: 'Profile image must be smaller than 1 MB.' });
     }
+    const result = await db.execute({
+      sql: 'SELECT profile_image, profile_image_history FROM users WHERE id = ?',
+      args: [req.user.id],
+    });
+    const row = result.rows[0] || {};
+    const current = row.profile_image || null;
+    let history = parseProfileHistory(row.profile_image_history);
+    if (typeof historyItem === 'string' && PROFILE_IMAGE_PATTERN.test(historyItem)) {
+      history = history.filter((item) => item !== historyItem);
+    }
+    if (profileImage !== current) {
+      history = history.filter((item) => item !== profileImage && item !== current);
+      if (current) history.unshift(current);
+      history = history.slice(0, PROFILE_HISTORY_LIMIT);
+    }
     await db.execute({
-      sql: 'UPDATE users SET profile_image = ? WHERE id = ?',
-      args: [profileImage, req.user.id],
+      sql: 'UPDATE users SET profile_image = ?, profile_image_history = ? WHERE id = ?',
+      args: [profileImage, history.length ? JSON.stringify(history) : null, req.user.id],
     });
     res.json({ profileImage });
   } catch (error) {
@@ -182,4 +225,4 @@ async function deleteAccount(req, res, next) {
   }
 }
 
-module.exports = { register, login, logout, me, updateProfileImage, deleteAccount };
+module.exports = { register, login, logout, me, getProfileImageHistory, updateProfileImage, deleteAccount };
